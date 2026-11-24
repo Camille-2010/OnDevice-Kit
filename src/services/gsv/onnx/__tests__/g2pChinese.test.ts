@@ -78,6 +78,44 @@ describe('g2pChinese', () => {
     expect(g2pChinese('一个。').phones[3]).toBe('e5');
   });
 
+  it('phrase-level: 三声连读 你好 -> ni2', () => {
+    // 你(3) 好(3) 相邻 -> 前字变 tone2
+    expect(g2pChinese('你好。').phones.slice(0, 4)).toEqual([
+      'n',
+      'i2',
+      'h',
+      'ao3',
+    ]);
+  });
+
+  it('phrase-level: 轻声词表 东西/时候 末字 tone5', () => {
+    expect(g2pChinese('这个东西。').phones.slice(-3)).toEqual(['x', 'i5', '.']);
+    // 什(sh,en2) 么(m,e5) 时(sh,ir2) 候(h,ou5)
+    expect(g2pChinese('什么时候？').phones.slice(0, 8)).toEqual([
+      'sh',
+      'en2',
+      'm',
+      'e5',
+      'sh',
+      'ir2',
+      'h',
+      'ou5',
+    ]);
+  });
+
+  it('phrase-level: 想想看 -> xiang2 xiang3（与 python 一致）', () => {
+    expect(g2pChinese('想想看。').phones.slice(0, 4)).toEqual([
+      'x',
+      'iang2',
+      'x',
+      'iang3',
+    ]);
+  });
+
+  it('phrase-level: 回来 -> lai5（来去规则）', () => {
+    expect(g2pChinese('回来。').phones[3]).toBe('ai5');
+  });
+
   it('reads 一 in number sequences per speech sandhi (一百 -> yi4)', () => {
     expect(g2pChinese('一百二十。').phones[1]).toBe('i4');
   });

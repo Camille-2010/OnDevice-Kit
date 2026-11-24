@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">OnDev Kit</string>
     <string name="download_channel_name">Model downloads</string>
+    <!-- 「操作手机」无障碍服务：系统设置里显示的名字与说明 -->
+    <string name="phone_control_service_label">操作手机服务</string>
+    <string name="phone_control_service_desc">让 AI 读取屏幕画面，并按指令替你点击、滑动。仅在「模型扩展坞 → 操作手机」开关打开时使用；可随时在系统设置中关闭。</string>
 </resources>

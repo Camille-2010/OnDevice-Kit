@@ -1,0 +1,24 @@
+<resources>
+
+    <!-- Android 12+ 的系统级开屏（starting window）属性：背景色 + 自动显示
+         launcher 图标。它由 manifest 里的主题决定、不受运行时 setTheme 影响，
+         因此基座主题固定为浅色（与出厂默认、与 majority 命中的浅色启动一致）。
+         紧接着的应用窗口背景（windowBackground）仍由 MainActivity 按持久化
+         主题切换 AppTheme.Light/Dark。 -->
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <item name="android:windowBackground">@drawable/splash_launch_light</item>
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+
+    <style name="AppTheme.Light">
+        <item name="android:windowBackground">@drawable/splash_launch_light</item>
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+    </style>
+
+    <style name="AppTheme.Dark">
+        <item name="android:windowBackground">@drawable/splash_launch_dark</item>
+        <item name="android:windowSplashScreenBackground">#0F172A</item>
+    </style>
+
+</resources>

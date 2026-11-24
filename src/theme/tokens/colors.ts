@@ -32,7 +32,7 @@ const LIGHT_ERROR = '#FF653F';
 const LIGHT_BACKGROUND = '#FAF9FF';
 const LIGHT_ON_BACKGROUND = '#111111';
 // 卡片面（全应用唯一的卡片底色：cardBg / flatCard / theme.colors.surface 都指向它）
-// 2026-10-19 由 #EAEBF0 提亮到 #F1F2F7：卡片不再偏灰，但和页面底 #FAF9FF
+// 由 #EAEBF0 提亮到 #F1F2F7：卡片不再偏灰，但和页面底 #FAF9FF
 // 仍保留约 1.07:1 的明度差 —— 再往上提卡片边界就开始糊在页面底上了。
 const LIGHT_SURFACE = '#F1F2F7';
 const LIGHT_ON_SURFACE = '#0B0C11';

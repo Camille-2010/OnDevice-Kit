@@ -35,6 +35,12 @@ export const createStyles = ({theme}: {theme: Theme}) =>
       justifyContent: 'center',
       borderWidth: 3,
       borderColor: theme.colors.background,
+      overflow: 'hidden',
+    },
+    avatarImg: {
+      width: 70,
+      height: 70,
+      borderRadius: 35,
     },
     identityText: {
       flex: 1,
@@ -45,12 +51,10 @@ export const createStyles = ({theme}: {theme: Theme}) =>
       fontWeight: '800',
       color: theme.colors.onSurface,
     },
-    meta: {
-      fontSize: 12,
-      color: theme.colors.onSurfaceVariant,
-    },
-    metaPill: {
+    bio: {
       marginTop: 4,
+      fontSize: 12.5,
+      color: theme.colors.onSurfaceVariant,
     },
 
     /* 统计：整条合并为一个大液态玻璃栏（小字胶囊保留在内部） */
@@ -118,14 +122,16 @@ export const createStyles = ({theme}: {theme: Theme}) =>
       fontSize: 14,
       fontWeight: '700',
       color: theme.colors.onSurface,
-      // 文字推到底部，上方让给居中的图标水印
+      // 文字推到底部，上方让给居中的图标水印；明确压在水印之上
       marginTop: 'auto',
+      zIndex: 1,
     },
     infoDesc: {
       fontSize: 11,
       color: theme.colors.onSurfaceVariant,
       marginTop: 4,
       lineHeight: 15,
+      zIndex: 1,
     },
     /* 功能卡图标水印：去掉图标底色，改成大而淡的水印；
        绝对定位铺满卡片、水平居中、垂直居中偏上（paddingBottom 上移），
@@ -138,10 +144,12 @@ export const createStyles = ({theme}: {theme: Theme}) =>
       bottom: 0,
       alignItems: 'center',
       justifyContent: 'center',
-      // 卡片高度不变(112)；图标 fixed 72dp（不随屏宽放大），再往上移、
-      // 提高不透明度让图标更清楚（用户反馈「看不清」）。
-      paddingBottom: 28,
-      opacity: 0.68,
+      // 卡片高度不变(112)；图标 fixed 64dp（不随屏宽放大），靠 paddingBottom 往上偏。
+      // 「三个图标再往上一点点、别压字」：28 → 36（中心上移约 4dp）。
+      // 文字 infoTitle / infoDesc 有 zIndex:1，图标层 pointerEvents="none"，
+      // 无论怎么偏，文字始终画在上层且可点击，不会被遮挡。
+      paddingBottom: 36,
+      opacity: 0.78,
     },
 
     footer: {

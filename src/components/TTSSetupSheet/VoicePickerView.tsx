@@ -18,7 +18,7 @@ import {observer} from 'mobx-react';
 
 import {ChevronRightIcon} from '../../assets/icons';
 
-// 2026-10-27：修复「更换语音 / 打开下载语音弹窗闪退」。
+// 修复「更换语音 / 打开下载语音弹窗闪退」。
 //
 // 根因：本文件用 <Sheet.ScrollView>（gorhom 的 BottomSheetKeyboardAwareScrollView），
 // 它内部调用 useContext(BottomSheetDraggableContext) 并要求放在 gorhom 的

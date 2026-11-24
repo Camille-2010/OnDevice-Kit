@@ -8,9 +8,12 @@ import com.facebook.react.uimanager.DisplayMetricsHolder
 import androidx.core.view.WindowCompat   // for edge-to-edge pre API 35
 import android.os.Build
 import android.view.WindowManager
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import java.io.File
+import org.json.JSONObject
 
 class MainActivity : ReactActivity() {
 
@@ -28,6 +31,13 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+      // 启动窗口主题必须在 super.onCreate（setContentView）前定型。
+      // 读取 JS 侧持久化的「App 实际主题」（filesDir/boot-theme.json，见
+      // src/services/bootTheme.ts）并切换 AppTheme.Light/Dark —— 开屏窗口
+      // 跟随 App 主题而不是系统主题：系统深色 + App 浅色时不再黑屏闪一下，
+      // 且「图标 + 应用名」从第一帧就在屏上（windowBackground 启动图）。
+      applyBootTheme()
+
       // Prevent react-native-screens from restoring fragments after process death
       // This fixes the "Screen fragments should never be restored" crash
       // See: https://github.com/software-mansion/react-native-screens/issues/17
@@ -53,9 +63,43 @@ class MainActivity : ReactActivity() {
       }
   }
 
+  /**
+   * 按持久化的 App 主题选择冷启动窗口样式。
+   *
+   * JS 侧（src/services/bootTheme.ts）在主题变化/回系统切换时，把
+   * uiStore.effectiveColorScheme 写进 filesDir/boot-theme.json：
+   *   {"dark": true|false}
+   * 这里读它 setTheme；读不到（首次安装/文件损坏）保持基座主题 = 浅色，
+   * 与出厂默认一致。任何异常都静默回落，绝不能阻塞启动。
+   */
+  private fun applyBootTheme() {
+      try {
+          val f = File(filesDir, "boot-theme.json")
+          if (f.exists()) {
+              val dark = JSONObject(f.readText()).optBoolean("dark", false)
+              setTheme(if (dark) R.style.AppTheme_Dark else R.style.AppTheme_Light)
+          }
+      } catch (_: Exception) {
+          // 解析失败/IO 异常 → 默认浅色启动图
+      }
+  }
+
   override fun onConfigurationChanged(newConfig: Configuration) {
       super.onConfigurationChanged(newConfig)
       fixExternalDisplayDensity()
+  }
+
+  /**
+   * App 退到后台（UI_HIDDEN = 界面已完全不可见）那一刻清掉 Fresco
+   * 图片内存缓存，降低后台常驻内存；前台 RUNNING_* 级别（5/10/15）
+   * 一律不响应，避免使用中突然清缓存导致图片闪烁重解码。
+   * 实现见 MainApplication.kt 的 clearFrescoMemoryCaches()（同包顶层函数）。
+   */
+  override fun onTrimMemory(level: Int) {
+      super.onTrimMemory(level)
+      if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+          clearFrescoMemoryCaches()
+      }
   }
 
   /**

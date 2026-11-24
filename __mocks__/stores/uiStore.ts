@@ -47,6 +47,14 @@ export const mockUiStore = {
   applyUiDefaultsOnce: jest.fn(),
   applyRandomBgDefaultOnce: jest.fn(),
   applyFrostedDefaultOnce: jest.fn(),
+  // 2026-11-13 新增的一次性默认（按系统版本选界面风格），mock 必须跟上，
+  // 否则 App 水合 effect 直接 TypeError
+  applyDeviceThemeDefaultOnce: jest.fn(),
+  // effectiveColorScheme：bootTheme 镜像写入依赖（真实实现 = colorScheme
+  // 非 system 时取自身，否则看系统深浅色；mock 固定 light，行为确定）
+  get effectiveColorScheme(): 'light' | 'dark' {
+    return 'light';
+  },
   acceptDisclaimer: jest.fn(),
   sheenEffect: true,
   frosted: true,
@@ -56,6 +64,12 @@ export const mockUiStore = {
   _language: 'en',
   disclaimerAccepted: true,
   showDownloadEntry: true,
+  // 后台留存 / 首次通知权限（2026-11-16）：App 根组件会读写这两项，
+  // mock 缺字段会让 effect 调 mark...() 直接抛错
+  backgroundKeepAlive: true,
+  notificationPermissionPrompted: false,
+  setBackgroundKeepAlive: jest.fn(),
+  markNotificationPermissionPrompted: jest.fn(),
   screenEpoch: 0,
   // Entrance 按页面 key 取各自的 epoch；mock 里给个空 Map 即可
   // （缺字段会让 Entrance 读 .get 时直接抛

@@ -1,5 +1,5 @@
-import React, {useContext, useEffect, useRef} from 'react';
-import {Animated, Pressable, View} from 'react-native';
+import React, {useContext} from 'react';
+import {Pressable, View} from 'react-native';
 import {observer} from 'mobx-react';
 
 import {useTheme} from '../../hooks';
@@ -7,193 +7,132 @@ import {chatSessionStore, ttsStore} from '../../store';
 import {L10nContext} from '../../utils';
 import {assistant, derivedText} from '../../utils/chat';
 import type {MessageType} from '../../utils/types';
-import {
-  ChevronDownIcon,
-  StopIcon,
-  VolumeOnIcon,
-  VolumeMinIcon,
-} from '../../assets/icons';
+import {ChevronDownIcon, PlayIcon, StopIcon} from '../../assets/icons';
 
 import {createStyles} from './styles';
-import {motionTiming} from '../../utils/disableMotion';
-
-const EXPAND_DURATION_MS = 220;
-// Collapsed width = speaker half only; expanded adds divider (1) + chevron (26).
-const RIGHT_SIDE_WIDTH = 27;
-
-const pickSpeakerIcon = (
-  autoSpeakEnabled: boolean,
-  isPlaying: boolean,
-  canPlay: boolean,
-) => {
-  if (isPlaying) {
-    return StopIcon;
-  }
-  return autoSpeakEnabled || canPlay ? VolumeOnIcon : VolumeMinIcon;
-};
 
 /**
- * Compact voice control. Collapses to a dimmed speaker icon when auto-speak
- * is OFF (quietly present, doesn't compete with send). Expands to a full
- * split-pill — speaker + divider + chevron — when active, playing, or when
- * setup is still needed. Hidden entirely when TTS is unavailable.
+ * 输入栏里的语音控件，固定分成两半：
+ *  · 左半 = 真正的播放键：朗读当前会话「最近一条 AI 生成内容」，播放中再点停止。
+ *    没有可朗读内容时禁用（disabled + 点击也不做任何事），绝不触发播放。
+ *  · 右半 = 音色键：打开全局 TTSSetupSheet（App.tsx 里挂载），在里面切换音色、
+ *    也能开关自动朗读（AutoSpeakRow）。
+ * 不再折叠收起，两半始终可见；TTS 在设备上不可用时整个控件隐藏。
+ * 播放半区更大且带淡强调底色，右半保持中性灰，避免两个键点混。
  */
 export const VoiceChip: React.FC = observer(() => {
   const theme = useTheme();
   const l10n = useContext(L10nContext);
   const styles = createStyles(theme);
 
-  const isAvailable = ttsStore.isTTSAvailable;
-  const currentVoice = ttsStore.currentVoice;
-  const autoSpeakEnabled = ttsStore.autoSpeakEnabled;
+  // TTS 在设备上不可用时整个控件隐藏；提前返回，不去读会话数据，
+  // 也不依赖 chatSessionStore 的 mock 形状。
+  if (!ttsStore.isTTSAvailable) {
+    return null;
+  }
+
+  const hasVoice = ttsStore.currentVoice != null;
   const playbackState = ttsStore.playbackState;
   const isPlaying =
     playbackState.mode === 'playing' || playbackState.mode === 'streaming';
 
-  const hasVoice = currentVoice != null;
-
-  // 找到当前会话里「最新一条 AI 文本」—— 语音键点击时朗读它。
-  // 放在 render 里直接读 observable，mobx 会自动追踪、消息更新时重渲染。
-  const lastAssistant: MessageType.Text | MessageType.AssistantTurn | null =
+  // messages 是 unshift 写入的：最新消息在 index 0，必须从头往后找，
+  // 倒序会拿到这个会话最旧的一条 AI 回复。严格按 activeSessionId 取，
+  // 不碰其它会话；空文本（例如刚开始流式还没吐字）直接跳过。
+  const latestAssistant: MessageType.Text | MessageType.AssistantTurn | null =
     (() => {
       const sid = chatSessionStore.activeSessionId;
       const session = sid
         ? chatSessionStore.sessions.find(s => s.id === sid)
         : undefined;
       const msgs = session?.messages ?? [];
-      for (let i = msgs.length - 1; i >= 0; i--) {
+      for (let i = 0; i < msgs.length; i++) {
         const m = msgs[i]!;
         if (
           (m.type === 'text' || m.type === 'assistant_turn') &&
-          m.author?.id === assistant.id
+          m.author?.id === assistant.id &&
+          derivedText(m).trim().length > 0
         ) {
           return m;
         }
       }
       return null;
     })();
-  const canPlay = hasVoice && lastAssistant != null;
 
-  // Expand when the user needs the whole control: active, playing, there is
-  // an AI message to read, or hasn't picked a voice yet (chevron is the only
-  // way into setup).
-  const shouldExpand = !hasVoice || autoSpeakEnabled || isPlaying || canPlay;
+  const textToSpeak = latestAssistant
+    ? derivedText(latestAssistant).trim()
+    : '';
+  const hasContent = textToSpeak.length > 0;
+  // 没有 AI 内容就不播放：按钮禁用，并在 onPress 里再兜一层防止被绕过。
+  const playDisabled = !hasContent && !isPlaying;
 
-  const progress = useRef(new Animated.Value(shouldExpand ? 1 : 0)).current;
-
-  useEffect(() => {
-    motionTiming(progress, {
-      toValue: shouldExpand ? 1 : 0,
-      duration: EXPAND_DURATION_MS,
-      useNativeDriver: false,
-    }).start();
-  }, [shouldExpand, progress]);
-
-  if (!isAvailable) {
-    return null;
-  }
-
-  const handleSpeakerPress = () => {
-    if (!hasVoice) {
-      ttsStore.openSetupSheet();
-      return;
-    }
+  const handlePlayPress = () => {
     if (isPlaying) {
       ttsStore.stop().catch(() => {});
       return;
     }
-    // 点击语音键：朗读当前会话里最新一条 AI 输出（正在输出就用当前内容）。
-    if (lastAssistant) {
-      const text = derivedText(lastAssistant);
-      if (text.trim()) {
-        const hadReasoning =
-          lastAssistant.type === 'text'
-            ? !!lastAssistant.metadata?.completionResult?.reasoning_content?.trim()
-            : (lastAssistant.steps ?? []).some(s => s.reasoningContent?.trim());
-        ttsStore
-          .play(lastAssistant.id, text, {hadReasoning, fromChat: true})
-          .catch(() => {});
-        return;
-      }
+    if (!hasContent || !latestAssistant) {
+      return;
     }
-    // 没有可朗读内容时，退回切换自动朗读。
-    ttsStore.setAutoSpeak(!autoSpeakEnabled);
+    if (!hasVoice) {
+      // 没选音色时 play() 只会报「还没有选择音色」，直接把弹窗打开更顺手。
+      ttsStore.openSetupSheet();
+      return;
+    }
+    const hadReasoning =
+      latestAssistant.type === 'text'
+        ? !!latestAssistant.metadata?.completionResult?.reasoning_content?.trim()
+        : (latestAssistant.steps ?? []).some(s => s.reasoningContent?.trim());
+    ttsStore
+      .play(latestAssistant.id, textToSpeak, {hadReasoning, fromChat: true})
+      .catch(() => {});
   };
 
-  const handleSecondaryPress = () => {
+  const handleVoicePress = () => {
     ttsStore.openSetupSheet();
   };
 
-  const CurrentSpeakerIcon = pickSpeakerIcon(
-    autoSpeakEnabled,
-    isPlaying,
-    canPlay,
-  );
-  const speakerIconColor = isPlaying
-    ? theme.colors.primary
-    : theme.colors.onSurfaceVariant;
-
-  const containerAnimStyle = {
-    backgroundColor: progress.interpolate({
-      inputRange: [0, 1],
-      outputRange: ['rgba(0,0,0,0)', theme.colors.surfaceVariant],
-    }),
-  };
-  // Icon goes from 50% (dimmed / "off") to 100% (live) as the pill opens.
-  const iconOpacity = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.5, 1],
-  });
-  const rightSideStyle = {
-    width: progress.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0, RIGHT_SIDE_WIDTH],
-    }),
-    opacity: progress,
-  };
+  // 播放半区用强调蓝 + 淡蓝底，和右侧灰色箭头拉开区别；
+  // 禁用时降为灰色并整块变淡。播放中靠 Play / Stop 图标形状区分状态。
+  const iconColor = playDisabled
+    ? theme.colors.outline
+    : theme.colors.secondary;
 
   return (
-    <Animated.View
-      style={[styles.pillContainer, containerAnimStyle]}
-      testID="voicechip">
+    <View style={styles.pillContainer} testID="voicechip">
       <Pressable
-        style={styles.pillSpeakerHalf}
-        onPress={handleSpeakerPress}
+        style={[styles.pillSpeakerHalf, playDisabled && styles.disabledHalf]}
+        onPress={handlePlayPress}
+        disabled={playDisabled}
         accessibilityRole="button"
         accessibilityLabel={
           isPlaying
             ? l10n.voiceAndSpeech.stopMessageLabel
-            : hasVoice
-              ? l10n.voiceAndSpeech.toggleAutoSpeakLabel
-              : l10n.voiceAndSpeech.openSettingsLabel
+            : l10n.voiceAndSpeech.playMessageLabel
         }
-        accessibilityState={
-          hasVoice && !isPlaying ? {selected: autoSpeakEnabled} : undefined
-        }
+        accessibilityState={{disabled: playDisabled}}
         testID="voicechip-speaker">
-        <Animated.View style={{opacity: iconOpacity}}>
-          <CurrentSpeakerIcon
-            width={18}
-            height={18}
-            stroke={speakerIconColor}
-          />
-        </Animated.View>
+        {isPlaying ? (
+          <StopIcon width={23} height={23} stroke={iconColor} />
+        ) : (
+          <PlayIcon width={23} height={23} stroke={iconColor} />
+        )}
       </Pressable>
-      <Animated.View style={[styles.pillRightSide, rightSideStyle]}>
+      <View style={styles.pillRightSide}>
         <View style={styles.pillDivider} />
         <Pressable
           style={styles.pillSecondaryHalf}
-          onPress={handleSecondaryPress}
+          onPress={handleVoicePress}
           accessibilityRole="button"
           accessibilityLabel={l10n.voiceAndSpeech.openSettingsLabel}
           testID="voicechip-secondary">
           <ChevronDownIcon
-            width={14}
-            height={14}
+            width={16}
+            height={16}
             stroke={theme.colors.onSurfaceVariant}
           />
         </Pressable>
-      </Animated.View>
-    </Animated.View>
+      </View>
+    </View>
   );
 });

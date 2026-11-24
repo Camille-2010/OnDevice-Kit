@@ -1,7 +1,7 @@
 import {Platform} from 'react-native';
 
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import Speech, {TTSEngine} from '@pocketpalai/react-native-speech';
+import Speech, {TTSEngine, AudioBuffer} from '@pocketpalai/react-native-speech';
 
 import {
   KOKORO_MODEL_BASE_URL,
@@ -363,6 +363,32 @@ export class KokoroEngine implements Engine {
     }
     await this.ensureVoiceRegistered(voice.id);
     await ttsRuntime.acquire(this, () => Speech.speak({phonemes}, voice.id));
+  }
+
+  /**
+   * 静音合成：完整合成但不播放，返回 PCM —— 供 RVC 音色转换取中间语音
+   * （文字 → 中间语音 → 换音色）。synthSilent 来自语音库的 OnDevKit patch。
+   */
+  async synthesizeSilent(
+    input: string | {phonemes: string},
+    voice: Voice,
+    opts?: {speed?: number},
+  ): Promise<AudioBuffer> {
+    if (!(await this.isInstalled())) {
+      throw new Error('Kokoro model is not installed');
+    }
+    await this.ensureVoiceRegistered(voice.id);
+    let buffer!: AudioBuffer;
+    await ttsRuntime.acquire(this, async () => {
+      const r = await Speech.synthesizeSilent(input, voice.id, {
+        speed: opts?.speed ?? 1.0,
+      });
+      if (!r) {
+        throw new Error('静音合成被中断');
+      }
+      buffer = r;
+    });
+    return buffer;
   }
 
   playStreaming(

@@ -111,6 +111,8 @@
     "autoOffloadLoadDescription": "Offload model when app is in background.",
     "autoNavigateToChat": "Auto-Navigate to Chat",
     "autoNavigateToChatDescription": "Navigate to chat when loading starts.",
+    "backgroundKeepAlive": "Keep in Background",
+    "backgroundKeepAliveDescription": "Keeps the app alive with a silent ongoing notification so Android is far less likely to kill it when you switch apps or lock the screen. Turn off to disable the background service entirely.",
     "appSettings": "App Settings",
     "language": "Language",
     "languageSheetTitle": "Language",
@@ -223,7 +225,20 @@
       "statusOwned": "Purchased",
       "statusUnlocking": "Unlocking",
       "link": "Sign in to use on other devices"
-    }
+    },
+    "memoryScopeChat": "Chat model",
+    "memoryScopeSpeech": "Speech synthesis",
+    "memoryChatReloadNotice": "Reload the chat model for changes to take effect.",
+    "idleReleaseNever": "Never",
+    "idleReleaseMinutes": "{{count}} min",
+    "ttsIdleTitle": "Release speech engine when idle",
+    "ttsIdleDescription": "Frees the speech model after playback stops for the chosen time. The engine holds ~300–700MB; the next playback reloads it (2–5s on low-end devices).",
+    "memoryFreeSection": "Free now",
+    "memoryFreeDescription": "Immediately frees local models that are not in use: speech synthesis, voice conversion, voice cloning and upscaling. Running tasks are skipped. The chat model is not affected — the \"Model loading\" page controls it.",
+    "memoryFreeButton": "Free resident models",
+    "memoryFreeNothing": "Nothing is resident right now.",
+    "memoryFreeDone": "Released {{count}} resident model(s).",
+    "memoryFreeFailed": "Failed to free: {{reason}}"
   },
   "memory": {
     "shortWarning": "Memory Warning",
@@ -239,6 +254,9 @@
       "multimodalWarningMessage": "This device may not have sufficient resources for multimodal models. Loading may cause instability. Continue anyway?",
       "combinedWarningTitle": "Performance Warning",
       "combinedWarningMessage": "This model may exceed available memory and this device may not have sufficient resources for multimodal models. Loading may cause instability. Continue anyway?",
+      "modelTooBigTitle": "Model too large to load",
+      "modelTooBigMessage": "This {{size}} model exceeds this phone's memory and won't run in chat. You can still use it in Disk Inference.",
+      "goDiskInfer": "Open Disk Inference",
       "cancel": "Cancel",
       "continue": "Continue"
     }
@@ -532,6 +550,12 @@
     "supportProject": "Support the Project",
     "supportProjectDescription": "OnDevice Kit is built on the open-source PocketPal AI project. The Star below goes to the upstream open-source repo (the original PocketPal AI source code), not to an OnDevice Kit repo:",
     "githubButton": "Star the upstream project on GitHub",
+    "openSource": "Open Source & Source Code",
+    "openSourceNote": "Only part of this project is open-sourced: the technical approach and the source code. Other parts are not public.",
+    "ourRepoLabel": "OnDevice Kit (this app) · PUBLIC",
+    "ourRepoButton": "Open our public repository",
+    "upstreamRepoLabel": "PocketPal AI (upstream original project)",
+    "upstreamRepoButton": "Open the upstream source",
     "orBy": "or by",
     "versionCopiedTitle": "Version copied",
     "versionCopiedDescription": "Version information has been copied to clipboard",
@@ -539,7 +563,24 @@
     "tourDescription": "Replay the welcome screens to see what OnDevice Kit offers.",
     "showIntroButton": "Show intro again",
     "privacyPolicy": "Privacy Policy",
-    "termsOfService": "Terms of Service"
+    "termsOfService": "Terms of Service",
+    "legalSectionLabel": "Terms & data",
+    "termsCardHint": "Includes the disclaimer and personal data rules",
+    "personalInfoTitle": "Personal information",
+    "personalInfoHint": "What this app actually collects and why",
+    "contactLabel": "Contact us",
+    "contactHint": "Questions, ideas or bug reports? Reach us below — tap the website to open it, or long-press to copy the link.",
+    "qqGroupButton": "Join the QQ group",
+    "officialSiteButton": "Visit the official website",
+    "siteCopiedTitle": "Link copied",
+    "siteCopiedDescription": "The official website link has been copied to your clipboard",
+    "cloudStatusTitle": "CloudBase",
+    "cloudTapToTest": "Tap to test connectivity",
+    "cloudTesting": "Testing…",
+    "cloudNotConfigured": "Not configured",
+    "cloudOkAnonymous": "Connected · anonymous",
+    "cloudOkLoggedIn": "Connected · logged in",
+    "cloudFailed": "Failed"
   },
   "feedback": {
     "title": "Send Feedback",
@@ -839,7 +880,11 @@
       "gatedModelIndicator": "Requires Token",
       "tokenRequired": "This model requires a Hugging Face access token",
       "searchErrorHint": "Your Hugging Face API token is invalid or expired. To continue searching, please either remove the token or disable token authentication in Settings.",
-      "disableAndRetry": "Disable Token & Retry"
+      "disableAndRetry": "Disable Token & Retry",
+      "paste": "Paste",
+      "pasteEmpty": "Clipboard is empty",
+      "savedVerified": "Saved and verified (account: {{username}})",
+      "savedUnverified": "Saved, but couldn't verify it: {{reason}}"
     },
     "modelSettingsSheet": {
       "modelSettings": "Model Settings",
@@ -1016,8 +1061,22 @@
         "benchmark": "Benchmark",
         "settings": "Settings",
         "appInfo": "App Info",
+        "devTools": "Feedback & Logs",
         "testCompletion": "Test Completion"
       },
+      "menuDescriptions": {
+        "chat": "Chat with multi-turn context",
+        "models": "Import and manage models",
+        "benchmark": "Benchmark on-device inference speed",
+        "settings": "Appearance, inference & prefs",
+        "appInfo": "Version, terms & contact",
+        "devTools": "Capture logs to report issues"
+      },
+      "brandSubtitle": "On-device AI toolbox",
+      "sectionFeatures": "Features",
+      "sectionRecent": "Recent chats",
+      "emptySessionsTitle": "No conversations yet",
+      "emptySessionsHint": "Start a chat and it will appear here",
       "deleteChatTitle": "Delete Chat",
       "deleteChatMessage": "Are you sure you want to delete this chat?",
       "select": "Select",
@@ -1045,6 +1104,25 @@
         "lastMonth": "Last month",
         "older": "Older"
       }
+    },
+    "feedback": {
+      "title": "Feedback & Logs",
+      "introTitle": "Report a problem",
+      "intro": "If something goes wrong, generate a diagnostic report and send it to us. The report only contains the app version, platform and error summaries. It never includes your chats, files, account, network addresses or any keys.",
+      "privacyTitle": "What is collected",
+      "privacyCollected": "Collected: app version, platform, error/warning summaries.",
+      "privacyExcluded": "Never collected: chats, model inputs and outputs, files, account info, device identifiers, network addresses, keys or tokens.",
+      "previewTitle": "Diagnostic report",
+      "emptyPreview": "No report yet. Tap \"Generate report\" to build one.",
+      "generate": "Generate report",
+      "copy": "Copy report",
+      "clear": "Clear logs",
+      "copied": "Report copied to clipboard",
+      "cleared": "Logs cleared",
+      "count": "{{total}} entries ({{errors}} errors / {{warnings}} warnings)",
+      "channelTitle": "Send it to us",
+      "channelHint": "Join the feedback group, then paste the report there.",
+      "joinGroup": "Join QQ group"
     },
     "usageStats": {
       "tooltip": {
@@ -1150,7 +1228,15 @@
       "error": "Error",
       "failedToLoadDetails": "Failed to load pal details",
       "failedToDownload": "Failed to download pal",
-      "notAvailable": "N/A"
+      "notAvailable": "N/A",
+      "premiumPalMessage": "This is a premium Pal.\n• If you already unlocked it with your Palshub account, sign in to access the full details.\n• Not unlocked yet? Visit palshub.ai to learn more.",
+      "buyOnPalshub": "Buy on Palshub",
+      "finalizingPurchase": "Finalizing your purchase…",
+      "processingPurchase": "Processing — unlocking shortly.",
+      "checkoutSessionExpired": "Your session expired. Please sign in again to continue.",
+      "signInAgain": "Sign in again",
+      "palNotAvailable": "This Pal isn't available for purchase right now.",
+      "checkoutFailed": "Something went wrong. Please try again."
     },
     "purchase": {
       "buy": "{{price}}",
@@ -1192,7 +1278,9 @@
         "needsMemory": "This Pal needs a device with at least {{size}} of memory for its smallest model.",
         "noModelFits": "This device doesn't have enough memory for this Pal."
       }
-    }
+    },
+    "premiumPalDescription": "A premium Pal from the palshub.ai community",
+    "premiumInfoText": "Open palshub.ai outside the app to explore more Pals"
   },
   "validation": {
     "nameRequired": "Name is required",
@@ -1351,7 +1439,9 @@
       "testWarning": "Note: Test could run for up to 2-5 minutes for larger models and cannot be interrupted once started.",
       "keepScreenOpen": "Please keep this screen open.",
       "initializingModel": "Initializing model...",
-      "modelMaxValue": "(max: {{maxValue}})"
+      "modelMaxValue": "(max: {{maxValue}})",
+      "modelLoadFailedTitle": "Failed to load model",
+      "modelLoadFailedUnknown": "The model could not be loaded. Try another model or retry."
     },
     "dialogs": {
       "advancedSettings": {

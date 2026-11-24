@@ -1,5 +1,7 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 
+import {withDownloadLock} from '../services/downloads/downloadGuard';
+
 /**
  * Utility functions for downloading and managing pal thumbnail images
  */
@@ -100,7 +102,17 @@ const getAbsoluteThumbnailPathForPal = (
  * @param imageUrl - The remote URL of the image
  * @returns Promise<string> - The filename of the downloaded image (for storage)
  */
-export const downloadPalThumbnail = async (
+export const downloadPalThumbnail = (
+  palId: string,
+  imageUrl: string,
+): Promise<string> =>
+  // 列表滚动时同一个 pal 的缩略图可能被并发请求多次；原来的
+  // `RNFS.exists → 下载` 之间跨 await，并发调用会一起判定为「不存在」。
+  withDownloadLock(getAbsoluteThumbnailPathForPal(palId, imageUrl), () =>
+    downloadPalThumbnailUnlocked(palId, imageUrl),
+  );
+
+const downloadPalThumbnailUnlocked = async (
   palId: string,
   imageUrl: string,
 ): Promise<string> => {

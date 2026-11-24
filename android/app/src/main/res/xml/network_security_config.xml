@@ -12,6 +12,21 @@
         </trust-anchors>
     </base-config>
 
+    <!-- 已知的云端服务一律禁止明文。
+         这些域名全部只提供 HTTPS，显式禁掉的意义在于：即使将来某处代码
+         把 URL 写成了 http://（或镜像地址被替换），系统会直接拒绝握手，
+         而不是静默降级成明文把 API Key 送出去。
+         用户自建服务器（任意 IP / 域名）仍走上面的 base-config，不受影响。 -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">huggingface.co</domain>
+        <domain includeSubdomains="true">hf-mirror.com</domain>
+        <domain includeSubdomains="true">tcloudbaseapp.com</domain>
+        <domain includeSubdomains="true">tencentcloudapi.com</domain>
+        <domain includeSubdomains="true">bigmodel.cn</domain>
+        <domain includeSubdomains="true">jiguang.cn</domain>
+        <domain includeSubdomains="true">jpush.cn</domain>
+    </domain-config>
+
     <!-- 仅 debug 构建信任用户安装的 CA，开发时可以用 Charles 调试；
          release 构建永远只信系统 CA。 -->
     <debug-overrides>

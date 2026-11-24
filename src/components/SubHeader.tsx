@@ -1,4 +1,4 @@
-import React, {type ReactNode} from 'react';
+import React, {useContext, type ReactNode} from 'react';
 import {
   View,
   StyleSheet,
@@ -10,7 +10,11 @@ import {Text} from 'react-native-paper';
 import LinearGradient from 'react-native-linear-gradient';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
+import Reanimated from 'react-native-reanimated';
+
 import {BackButton} from './BackButton';
+import {SceneExitContext} from './SceneEnterShell';
+import {usePinnedTopBarStyle} from './PageFade';
 import {useTheme} from '../hooks';
 import {
   HEADER_EXTRA,
@@ -60,6 +64,23 @@ export const SubHeader: React.FC<SubHeaderProps> = ({
 }) => {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // 转场钉顶：整页浮起/下沉时顶栏反向抵消位移、钉在屏幕顶部，
+  // 转场中顶部不再露出壁纸缝（壳外没有 Provider 时为 undefined，行为不变）。
+  const topBarPin = usePinnedTopBarStyle();
+  // Drawer 转场壳提供的退出动画：返回键先让整页逐渐淡出消失，结束后
+  // 再执行页面自己的 onBack（路由 goBack / 页内切换都兼容；页内切换
+  // 由 SceneEnterShell 自己把页面淡回来）。
+  // 不在 Drawer 壳内时 context 为 null，行为不变。
+  const sceneExit = useContext(SceneExitContext);
+  const handleBack = onBack
+    ? () => {
+        if (sceneExit) {
+          sceneExit.requestExit(onBack);
+          return;
+        }
+        onBack();
+      }
+    : () => {};
 
   const titleStyle: TextStyle = {
     color: theme.colors.onSurface,
@@ -69,63 +90,68 @@ export const SubHeader: React.FC<SubHeaderProps> = ({
   };
 
   return (
-    <SurfaceCard
-      style={[
-        styles.header,
-        {
-          backgroundColor: headerTranslucent(theme, headerBg(theme)),
-          height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
-          paddingTop: insets.top,
-          paddingBottom: HEADER_EXTRA,
-          borderBottomLeftRadius: headerBottomRadius(),
-          borderBottomRightRadius: headerBottomRadius(),
-          borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
-          borderBottomColor: theme.colors.outlineVariant,
-        },
-        style,
-      ]}>
-      {uiStore.sheenEffect ? (
-        <>
-          <View pointerEvents="none" style={styles.highlight}>
-            <LinearGradient
-              colors={
-                theme.dark
-                  ? [
-                      'rgba(248,250,252,0)',
-                      'rgba(248,250,252,0.2)',
-                      'rgba(248,250,252,0)',
-                    ]
-                  : [
-                      'rgba(255,255,255,0)',
-                      'rgba(255,255,255,0.45)',
-                      'rgba(255,255,255,0)',
-                    ]
-              }
-              start={{x: 0, y: 0}}
-              end={{x: 1, y: 0}}
-              style={StyleSheet.absoluteFill}
-            />
-          </View>
-          <GlassSheen dark={theme.dark} />
-        </>
-      ) : null}
-      {onBack ? (
-        <BackButton onPress={onBack} iconSize={HEADER_ICON_SIZE} />
-      ) : null}
-      <View style={styles.titleWrap}>
-        <Text style={titleStyle} numberOfLines={1}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text
-            style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}
-            numberOfLines={1}>
-            {subtitle}
-          </Text>
+    <Reanimated.View style={topBarPin}>
+      <SurfaceCard
+        // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
+        staticFrost
+        style={[
+          styles.header,
+          {
+            backgroundColor: headerTranslucent(theme, headerBg(theme)),
+            height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
+            paddingTop: insets.top,
+            paddingBottom: HEADER_EXTRA,
+            borderBottomLeftRadius: headerBottomRadius(),
+            borderBottomRightRadius: headerBottomRadius(),
+            borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
+            borderBottomColor: theme.colors.outlineVariant,
+          },
+          style,
+        ]}>
+        {uiStore.sheenEffect ? (
+          <>
+            <View pointerEvents="none" style={styles.highlight}>
+              <LinearGradient
+                colors={
+                  // 静态层降为环境底光：光带扫过时两层叠加不再爆亮
+                  theme.dark
+                    ? [
+                        'rgba(248,250,252,0)',
+                        'rgba(248,250,252,0.08)',
+                        'rgba(248,250,252,0)',
+                      ]
+                    : [
+                        'rgba(255,255,255,0)',
+                        'rgba(255,255,255,0.16)',
+                        'rgba(255,255,255,0)',
+                      ]
+                }
+                start={{x: 0, y: 0}}
+                end={{x: 1, y: 0}}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+            <GlassSheen dark={theme.dark} />
+          </>
         ) : null}
-      </View>
-      {right ? <View style={styles.right}>{right}</View> : null}
-    </SurfaceCard>
+        {onBack ? (
+          <BackButton onPress={handleBack} iconSize={HEADER_ICON_SIZE} />
+        ) : null}
+        <View style={styles.titleWrap}>
+          <Text style={titleStyle} numberOfLines={1}>
+            {title}
+          </Text>
+          {subtitle ? (
+            <Text
+              style={[styles.subtitle, {color: theme.colors.onSurfaceVariant}]}
+              numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+        {right ? <View style={styles.right}>{right}</View> : null}
+      </SurfaceCard>
+    </Reanimated.View>
   );
 };
 

@@ -17,6 +17,7 @@ import {
 } from '@flyerhq/react-native-link-preview';
 
 import {useTheme} from '../../hooks';
+import {openExternalUrl} from '../../utils/externalUrl';
 
 import {styles} from './styles';
 import {MarkdownView} from '../MarkdownView';
@@ -113,7 +114,10 @@ export const TextMessage = ({
   const handleEmailPress = (email: string) => {
     try {
       Linking.openURL(`mailto:${email}`);
-    } catch {}
+    } catch (error) {
+      // 设备上没有邮件客户端时会抛错，提示一下而不是静默失败。
+      console.log('[TextMessage] 打开邮件客户端失败', error);
+    }
   };
 
   const handlePreviewDataFetched = (data: PreviewData) => {
@@ -128,8 +132,9 @@ export const TextMessage = ({
 
   const handleUrlPress = (url: string) => {
     const uri = url.toLowerCase().startsWith('http') ? url : `https://${url}`;
-
-    Linking.openURL(uri);
+    // 统一走 scheme 白名单（http/https/mailto/tel），并吞掉打开失败，
+    // 避免不可信链接被原样交给系统、或产生未处理的 Promise 拒绝。
+    void openExternalUrl(uri);
   };
 
   const renderPreviewDescription = (description: string) => {

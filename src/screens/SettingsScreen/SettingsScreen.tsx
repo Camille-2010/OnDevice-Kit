@@ -1,16 +1,32 @@
 import React, {useState, useEffect, useRef, useContext} from 'react';
 import {AppIcon, AppIconName} from '../../components/AppIcon';
 import {BackButton} from '../../components/BackButton';
+import {Dialog} from '../../components/Dialog';
 import {Entrance} from '../../components/Entrance';
+import {
+  usePageFade,
+  usePinnedTopBarStyle,
+  PAGE_FADE,
+} from '../../components/PageFade';
 import {
   HEADER_EXTRA,
   HEADER_HEIGHT,
+  HEADER_ICON_SIZE,
   buttonRing,
+  cardRadius,
   dialogGlassTint,
+  glassButton,
 } from '../../theme/cards';
 import {PAGE_BACKGROUNDS, getPageBackground} from '../../theme/pageBackgrounds';
+import {miuixMaterialMode} from '../../theme/frosted';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import Share from 'react-native-share';
+// 页面级转场（usePageFade）的动画样式必须挂在 Reanimated 的 View 上，
+// 详情见下面 contentTransition 处的注释。RN 自带的 Animated 仍用于
+// 语言/配色选择器里的滚动与弹性动画。
+import Reanimated from 'react-native-reanimated';
+import NativeContentUri from '../../specs/NativeContentUri';
+import NativeKeepAlive from '../../specs/NativeKeepAlive';
 import {
   Animated,
   Easing,
@@ -20,6 +36,7 @@ import {
   FlatList,
   TouchableWithoutFeedback,
   Keyboard,
+  Pressable,
   Modal,
   TextInput as RNTextInput,
   Alert,
@@ -30,6 +47,7 @@ import {
 } from 'react-native';
 
 import {debounce} from 'lodash';
+import Clipboard from '@react-native-clipboard/clipboard';
 import {observer} from 'mobx-react-lite';
 import {toJS} from 'mobx';
 import {SafeAreaView, useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -45,7 +63,22 @@ import {
 import {GlassButton as Button} from '../../components/GlassButton';
 
 import {CpuChipIcon, ShareIcon, LinkExternalIcon} from '../../assets/icons';
-
+import DeviceInfo from 'react-native-device-info';
+import {APP_REPO_URL} from '../../services/appUpdate';
+import {
+  ApkDownloadError,
+  OFFICIAL_SITE_URL,
+  cancelActiveApkDownload,
+  checkOfficialSiteUpdate,
+  downloadOfficialApk,
+  type DownloadProgress,
+  type SiteDownloadInfo,
+} from '../../services/officialSiteUpdate';
+import {
+  formatVersionDate,
+  listVersionHistory,
+  type VersionHistoryEntry,
+} from '../../services/versionHistory';
 import {
   TextInput,
   Menu,
@@ -53,6 +86,7 @@ import {
   SearchProviderKeySheet,
   InputSlider,
   RemoteModelSheet,
+  Sheet,
 } from '../../components';
 import {AuthSheet} from '../../components/PalsHub';
 import {PurchasesCard} from './PurchasesCard';
@@ -60,6 +94,8 @@ import {PurchasesCard} from './PurchasesCard';
 import {useTheme} from '../../hooks';
 
 import {createStyles} from './styles';
+import {THANKS_LEAD, THANKS_PARAGRAPHS} from '../../content/credits';
+import {DesignCredit} from '../../components/DesignCredit';
 import {CacheTypeMenuRow, useMenuAnchor} from './CacheTypeMenuRow';
 import {Popover} from '../../components/Popover';
 
@@ -74,8 +110,14 @@ import {
   searchProviderStore,
   serverStore,
   purchaseStore,
+  userStore,
+  chatSessionStore,
+  memoryTuningStore,
+  modelDockStore,
 } from '../../store';
+import {releaseAllSlotsNow} from '../../services/modelMemory/idleRelease';
 import {authService} from '../../services';
+import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
 import type {SearchProviderId} from '../../services/search/types';
 
 import {CacheType, ModelType} from '../../utils/types';
@@ -87,7 +129,11 @@ import {
 } from '../../utils';
 import {AvailableLanguage, languageDisplayNames, t} from '../../locales';
 import {checkGpuSupport} from '../../utils/deviceCapabilities';
-import {exportLegacyChatSessions} from '../../utils/exportUtils';
+import {
+  exportLegacyChatSessions,
+  exportChatSessionsByFormat,
+  type ChatExportFormat,
+} from '../../utils/exportUtils';
 import {getDeviceOptions, DeviceOption} from '../../utils/deviceSelection';
 import {
   inferBackendType,
@@ -95,10 +141,19 @@ import {
   getAllowedCacheTypeVOptions,
 } from '../../utils/flashAttnCompatibility';
 import {KeyboardAwareScrollView} from 'react-native-keyboard-controller';
-import {motionTiming, motionSpring} from '../../utils/disableMotion';
+import {
+  motionTiming,
+  motionSpring,
+  MOTION_ENABLED,
+} from '../../utils/disableMotion';
+import {BEZIER} from '../../theme/motion';
 import {SurfaceCard, GlassTextField} from '../../components/GlassSurface';
+import {SectionLabel} from '../../components/SectionLabel';
+import {SliderRow} from '../../components/SliderRow/SliderRow';
 import {PillLabel} from '../../components/PillLabel';
 import {verifyHfToken} from '../../api/hf';
+import {openExternalUrl} from '../../utils/externalUrl';
+import {ROUTES} from '../../utils/navigationConstants';
 
 type SettingsSubPage =
   | 'list'
@@ -112,7 +167,10 @@ type SettingsSubPage =
   | 'api'
   | 'account'
   | 'data'
-  | 'layout';
+  | 'layout'
+  // 「关于」下的两个二级页：版本与开源 / 关于我们
+  | 'about-app'
+  | 'about-us';
 
 // OpenCL documentation URL (not localized)
 const OPENCL_DOCS_URL =
@@ -162,12 +220,6 @@ async function probeOpenAiService(
 const FrostedInput: React.FC<
   React.ComponentProps<typeof GlassTextField>
 > = props => <GlassTextField tintOpacity={0.7} blur forceFrosted {...props} />;
-
-/**
- * 二级页转场的「地板透明度」：切换时内容只压暗到这里，绝不淡到 0。
- * 淡到 0 会整页露出底色（浅色主题 = #FAF9FF），就是「白屏闪一下」。
- */
-const SUBPAGE_FADE_FLOOR = 0.45;
 
 // 关键色（应用强调色）可选值；null = 用主题默认那套蓝
 const KEY_COLORS: {value: string | null; label: string}[] = [
@@ -242,6 +294,16 @@ const usePickerAnim = (visible: boolean) => {
   return {anim, close};
 };
 
+/**
+ * 「内存」页里各功能的闲置释放时间选项（分钟，0 = 不释放）。
+ * 只给 4 档：1 分钟太短容易在连续操作中途被收走，30 分钟以上等于没开。
+ */
+const IDLE_MINUTE_CHOICES = [0, 1, 5, 30];
+
+/** 「关于我们」→ 开发者简介。较长，抽成常量避免 JSX 里换行带出多余空格 */
+const DEVELOPER_BIO =
+  'OnDevKit的主要开发者，前后端运营者，一位成分复杂的高中生';
+
 export const SettingsScreen: React.FC = observer(() => {
   const l10n = useContext(L10nContext);
   const theme = useTheme();
@@ -254,11 +316,17 @@ export const SettingsScreen: React.FC = observer(() => {
   // （只有真正的液态玻璃才会出真玻璃；标准 / MIUIX 下保持原来的「蓝杠 + 文字」）。
   const isLiquidGlass = uiStore.themeStyle === 'liquid-glass';
 
-  // 分组小标题：液态玻璃下是玻璃胶囊，其余风格保持原样（蓝杠 + 加粗文字）。
+  // 分组小标题：液态玻璃 / MIUIX（含磨砂开关两种材质态）都渲染成玻璃胶囊
+  // —— 与首页小标题统一。浮在壁纸上的小标题没有胶囊底的话，磨砂状态下
+  // 就是「裸竖杠 + 文字」（用户反馈「小标题没有对应的背景」）。
+  // MIUIX 下 PillLabel 自带材质路径：开磨砂=磨砂材质胶囊、关磨砂=实底板，
+  // 无需这里区分；标准风格保持「蓝杠 + 加粗文字」。
   // 玻璃胶囊和上下的大玻璃卡片之间留足间距（marginTop/marginBottom），
   // 否则两块玻璃会糊成一片、分不清层级。
+  // ⚠️ 卡片内部的小标题（renderSectionLabel）不套胶囊——卡本体就是背景，
+  // 与首页「SectionLabel 在卡内 pill=false」的惯例一致。
   const renderGroupTitle = (title: string) =>
-    isLiquidGlass ? (
+    isRounded ? (
       <PillLabel radius={14} style={styles.glassSectionTitle}>
         <View style={styles.glassSectionTitleInner}>
           <View style={styles.glassSectionTitleMarker} />
@@ -287,6 +355,85 @@ export const SettingsScreen: React.FC = observer(() => {
         {title}
       </Text>
     );
+  /**
+   * 「关于」两个二级页的分组小标题：直接复用全局 SectionLabel，
+   * 与「内存」页、语音页、个人信息清单页等其它页面保持完全一致
+   * （蓝色竖杠 + 主题色文字，液态玻璃下自带玻璃胶囊底）。
+   */
+  const renderAboutSectionLabel = (title: string) => (
+    <SectionLabel title={title} style={styles.aboutSectionLabel} />
+  );
+
+  /**
+   * 「内存」页专用：本地模型闲置多久后自动释放。
+   *
+   * 0 = 不释放。这几个值是分钟数，直接对应调度器里的毫秒计时，
+   * 不做「开关 + 时间」两级控件——二级页里再套一层开关，用户要读两行
+   * 才知道现在到底会不会释放，不如一行选项直白。
+   */
+  const renderIdleReleaseRow = (
+    key: string,
+    title: string,
+    description: string,
+    value: number,
+    onChange: (minutes: number) => void,
+  ) => (
+    <View style={styles.modelInitItemContainer}>
+      <Text variant="titleMedium" style={styles.textLabel}>
+        {title}
+      </Text>
+      <Text variant="labelSmall" style={styles.modelInitDescription}>
+        {description}
+      </Text>
+      {/* 真磨砂玻璃选项：每档是一块独立的磨砂玻璃（forceFrosted + 真实模糊），
+          选中态靠关键色淡色调 + 一圈关键色描边 + 加粗文字表达。刻意不用 paper
+          的 SegmentedButtons —— 它是一整条 Material 实底分段条，放在全玻璃材质
+          的设置页里像贴上去的塑料片，也和白卡内的磨砂卡片不同源。 */}
+      <View style={styles.idleReleaseRow}>
+        {IDLE_MINUTE_CHOICES.map(minutes => {
+          const active = minutes === value;
+          return (
+            <SurfaceCard
+              key={minutes}
+              forceFrosted
+              blur
+              blurAmount={18}
+              blurRounds={3}
+              radius={13}
+              rimWidth={1.6}
+              tint={
+                active ? theme.colors.secondary : theme.colors.surfaceVariant
+              }
+              tintOpacity={active ? 0.42 : 0.72}
+              style={[
+                styles.idleReleaseChip,
+                active && styles.idleReleaseChipActive,
+              ]}
+              contentStyle={styles.idleReleaseChipInner}
+              onPress={() => onChange(minutes)}
+              testID={`idle-release-${key}-${minutes}`}
+              accessibilityRole="button"
+              accessibilityState={{selected: active}}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.idleReleaseText,
+                  active &&
+                    (miuixMaterialMode()
+                      ? styles.idleReleaseTextActiveSolid
+                      : styles.idleReleaseTextActive),
+                ]}>
+                {minutes === 0
+                  ? l10n.settings.idleReleaseNever
+                  : t(l10n.settings.idleReleaseMinutes, {count: minutes})}
+              </Text>
+            </SurfaceCard>
+          );
+        })}
+      </View>
+    </View>
+  );
+
   const isFocused = useIsFocused();
   const navigation = useNavigation<any>();
   const route = useRoute();
@@ -294,8 +441,227 @@ export const SettingsScreen: React.FC = observer(() => {
   // 只有作为 Drawer 的「设置」路由时才需要管它自带的标题栏
   const isDrawerRoute = route.name === 'Settings';
   const [showStylePicker, setShowStylePicker] = useState(false);
+  // 磨砂材质二选一（半透明 / 实底）：接 UIStore，真正影响磨砂渲染。
+  // 半透明 = 静态磨砂贴纸（糊壁纸 + 半透明 tint，纯净只留磨砂、最省）；
+  // 实底 = 不透明磨砂板（壁纸不透进来）。两者都零逐帧 GPU、不卡。
+  // 默认半透明（store 出厂值 true），选择会持久化。
+  const frostedMaterial: 'translucent' | 'solid' = uiStore.frostedTranslucent
+    ? 'translucent'
+    : 'solid';
+  const setFrostedMaterial = (v: 'translucent' | 'solid') =>
+    uiStore.setFrostedTranslucent(v === 'translucent');
+  // 手动切到「液态玻璃」前的风险提醒（2026-11-15）：液态玻璃对性能要求更高，
+  // 部分机型会卡顿 / 显示不稳定，先确认再切换。默认主题应用、持久化恢复、
+  // 重复点选当前风格都不会弹。
+  const [showLiquidGlassWarning, setShowLiquidGlassWarning] = useState(false);
+  const liquidGlassWarningTimer = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  useEffect(
+    () => () => {
+      if (liquidGlassWarningTimer.current) {
+        clearTimeout(liquidGlassWarningTimer.current);
+      }
+    },
+    [],
+  );
   const [showLanguagePicker, setShowLanguagePicker] = useState(false);
   const [showKeyColorPicker, setShowKeyColorPicker] = useState(false);
+
+  /* ---------------- 数据管理：导出主对话（2026-11-10） ----------------
+     范围刻意锁死在「主对话」这一条：
+       · 优先当前 activeSessionId；
+       · 没有 active 时退回最近一条会话（sessions 已按时间倒序）；
+       · 绝不提供「全部会话」入口，避免把别的会话混进同一个文件。
+     格式三选一：Markdown / JSON / 纯文本。 */
+  const [exportFormat, setExportFormat] =
+    useState<ChatExportFormat>('markdown');
+  const [exporting, setExporting] = useState(false);
+  /**
+   * 导出范围：
+   *   current —— 当前主对话（默认）
+   *   single  —— 指定某一条历史对话（弹 Sheet 选）
+   *   recent  —— 最近 N 条（N 可自定义，或全部）
+   */
+  const [exportScope, setExportScope] = useState<
+    'current' | 'single' | 'recent'
+  >('current');
+  const [pickedSessionId, setPickedSessionId] = useState<string | null>(null);
+  const [recentCount, setRecentCount] = useState<number | 'all'>(5);
+  const [showSessionPicker, setShowSessionPicker] = useState(false);
+
+  const mainSession =
+    chatSessionStore.sessions.find(
+      s => s.id === chatSessionStore.activeSessionId,
+    ) ?? chatSessionStore.sessions[0];
+
+  /** 最终要导出的会话 id 列表（顺序 = 文件内顺序，最近在前） */
+  const exportSessionIds = React.useMemo(() => {
+    const all = chatSessionStore.sessions;
+    if (exportScope === 'current') {
+      return mainSession ? [mainSession.id] : [];
+    }
+    if (exportScope === 'single') {
+      return pickedSessionId ? [pickedSessionId] : [];
+    }
+    const n =
+      recentCount === 'all' ? all.length : Math.min(recentCount, all.length);
+    return all.slice(0, n).map(s => s.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    exportScope,
+    pickedSessionId,
+    recentCount,
+    mainSession?.id,
+    chatSessionStore.sessions.length,
+  ]);
+
+  const pickedSession = chatSessionStore.sessions.find(
+    s => s.id === pickedSessionId,
+  );
+
+  /* ---------------- 关于：版本 / 开源 / 致谢（2026-11-10） ---------------- */
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  /** 非 null = 正在下载 APK（同时驱动进度弹窗） */
+  const [updateDownloading, setUpdateDownloading] = useState<{
+    version?: string;
+  } | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<DownloadProgress>({
+    bytesWritten: 0,
+    contentLength: 0,
+    ratio: 0,
+  });
+  const appVersion = DeviceInfo.getVersion();
+  const appBuild = DeviceInfo.getBuildNumber();
+  // 版本历史（App 启动时已由 versionHistory.recordCurrentVersion 记录，
+  // 这里只读）：每张小卡 = 一个用过的版本 + 下载更新日期。
+  const [versionHistory, setVersionHistory] = useState<VersionHistoryEntry[]>(
+    () => listVersionHistory(),
+  );
+
+  const openLink = (url: string) => {
+    Linking.openURL(url).catch(() => {});
+  };
+
+  /** 下载完成后交给系统打开安装包；部分 ROM 不给 ACTION_SEND 安装，catch 里给手动路径 */
+  const openDownloadedApk = (path: string) => {
+    Share.open({
+      url: `file://${path}`,
+      type: 'application/vnd.android.package-archive',
+      failOnCancel: false,
+      // 除了「分享」，把能 VIEW 该 MIME 的应用（系统包安装器）也列进选择器
+      showAppsToView: true,
+    }).catch(() => {
+      Alert.alert(
+        '请手动安装',
+        `安装包已存到：\n${path}\n\n到「文件管理 → 下载」里点开它即可安装。`,
+      );
+    });
+  };
+
+  /** 真正下载 APK 到手机（进度弹窗可取消） */
+  const startUpdateDownload = async (info: SiteDownloadInfo) => {
+    setUpdateDownloading({version: info.version});
+    setUpdateProgress({bytesWritten: 0, contentLength: 0, ratio: 0});
+    try {
+      const path = await downloadOfficialApk(info, setUpdateProgress);
+      setUpdateDownloading(null);
+      Alert.alert(
+        '下载完成',
+        `安装包已保存到：\n${path}\n\n点「打开安装包」按系统提示安装；若没弹出，到「文件管理 → 下载」里点这个 APK。`,
+        [
+          {text: '稍后', style: 'cancel'},
+          {text: '打开安装包', onPress: () => openDownloadedApk(path)},
+        ],
+      );
+    } catch (err) {
+      setUpdateDownloading(null);
+      if (err instanceof ApkDownloadError && err.code === 'cancelled') {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      Alert.alert('下载失败', `${msg}\n\n也可以直接到官网下载。`, [
+        {text: '取消', style: 'cancel'},
+        {text: '打开官网', onPress: () => openLink(OFFICIAL_SITE_URL)},
+      ]);
+    }
+  };
+
+  /**
+   * 「检测更新」：访问官网（download.json 或首页下载链接）→ 比对版本 →
+   * 询问后把 APK 直接下到手机。官网还没配好直链时明确告知原因，不再空转。
+   */
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) {
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      const result = await checkOfficialSiteUpdate();
+      if (result.status === 'ready') {
+        const {info} = result;
+        Alert.alert(
+          info.version ? `发现新版本 v${info.version}` : '官网有安装包',
+          `当前 v${result.currentVersion}。${info.notes ? `\n${info.notes}` : ''}\n\n下载到手机「下载 / Download」目录。`,
+          [
+            {text: '稍后', style: 'cancel'},
+            {text: '打开官网', onPress: () => openLink(OFFICIAL_SITE_URL)},
+            {text: '下载', onPress: () => startUpdateDownload(info)},
+          ],
+        );
+      } else if (result.status === 'latest') {
+        // 2026-11-13 用户定稿：确认是最新版就只提示，不再给「仍然下载」入口
+        // （以前担心官网版本号没跟着 APK 改而留的通道，按需求移除）。
+        Alert.alert(
+          '当前已是最新版本',
+          `当前 v${result.currentVersion} 已是官网最新版。`,
+        );
+      } else if (result.status === 'no-apk-link') {
+        Alert.alert(
+          '官网尚未配置安装包直链',
+          `${result.reason ?? ''}\n\n把官网「Android 安装包」改成 123 云盘直链后，这里就能直接下载到手机。`,
+          [
+            {text: '取消', style: 'cancel'},
+            {
+              text: '打开官网',
+              onPress: () => openLink(result.candidateUrl ?? OFFICIAL_SITE_URL),
+            },
+          ],
+        );
+      } else {
+        Alert.alert('检测失败', `${result.error}，请检查网络后重试。`, [
+          {text: '取消', style: 'cancel'},
+          {text: '打开官网', onPress: () => openLink(OFFICIAL_SITE_URL)},
+        ]);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleExportMainSession = async () => {
+    if (!exportSessionIds.length) {
+      Alert.alert(
+        '没有可导出的对话',
+        exportScope === 'single'
+          ? '请先选择一条要导出的历史对话。'
+          : '请先回到对话页开始一段对话，再来导出。',
+      );
+      return;
+    }
+    setExporting(true);
+    try {
+      await exportChatSessionsByFormat(exportSessionIds, exportFormat);
+    } catch (error) {
+      console.error('导出聊天记录失败:', error);
+      Alert.alert(
+        '导出失败',
+        error instanceof Error ? error.message : '无法生成导出文件，请重试。',
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // 语言选项：中文永远排第一位
   const languageOptions = React.useMemo(() => {
@@ -434,58 +800,105 @@ export const SettingsScreen: React.FC = observer(() => {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   // 设置页二级导航：list = 一级列表，其余为各分组详情页
   const [subPage, setSubPage] = useState<SettingsSubPage>('list');
-  // 「AI 服务 → 远程模型服务器」的添加弹窗
-  const [showRemoteModelSheet, setShowRemoteModelSheet] = useState(false);
-  const transitionOpacity = useRef(new Animated.Value(1)).current;
-  const transitionX = useRef(new Animated.Value(0)).current;
+  // 进入「版本与开源」子页时刷新版本历史：兜住「设置页比 App 启动 effect
+  // 先挂载、首装当次会话读不到刚记录的第一条」的时序。
+  useEffect(() => {
+    if (subPage === 'about-app') {
+      setVersionHistory(listVersionHistory());
+    }
+  }, [subPage]);
 
-  useEffect(
-    () => () => {
-      transitionOpacity.stopAnimation();
-      transitionX.stopAnimation();
-    },
-    [transitionOpacity, transitionX],
-  );
-
-  const goSubPage = (p: typeof subPage) => {
-    if (p === subPage) {
+  /**
+   * 数据管理页：主对话的真实消息条数。
+   *
+   * 不能直接用 `mainSession.messages.length` —— 会话列表是懒加载的，
+   * 非当前会话的 messages 往往是空数组，会把「共 N 条消息」显示成 0，
+   * 用户会以为导出坏了。这里进页面时按 id 查一次仓库拿准数。
+   */
+  const [mainSessionMessageCount, setMainSessionMessageCount] = useState(0);
+  const mainSessionId = mainSession?.id;
+  React.useEffect(() => {
+    let cancelled = false;
+    if (subPage !== 'data' || !mainSessionId) {
+      setMainSessionMessageCount(0);
       return;
     }
-    transitionOpacity.stopAnimation();
-    transitionX.stopAnimation();
-    // 透明度只降到 SUBPAGE_FADE_FLOOR，不降到 0：
-    // 降到 0 的那一帧整页内容消失、露出底色（浅色主题 #FAF9FF），
-    // 就是「进二级页先闪一下白屏」的来源。留一点内容在，
-    // 观感变成「压暗一下再弹回来」。
-    transitionOpacity.setValue(SUBPAGE_FADE_FLOOR);
-    transitionX.setValue(p === 'list' ? -18 : 18);
-    setSubPage(p);
-    scrollRef.current?.scrollTo({y: 0, animated: false});
-    // 通知 Entrance 重播：进二级页时列表区块要有入场动画。
-    // 只重播设置页自己（'settings'）—— 全局广播会让其它页面几十个区块
-    // 同时起动画，看起来就是「动画播了两遍」而且还很卡。
-    uiStore.replayScreenEnter('settings');
-    // 先让出一帧，等 React 把新的二级页提交并布局完，再开始淡入。
-    // 不让帧的话 native 侧拿到的还是旧布局，第一帧会闪一下 —— 这就是
-    // 「进设置二级页顿一下」的来源。
-    requestAnimationFrame(() => {
-      Animated.parallel([
-        motionTiming(transitionOpacity, {
-          toValue: 1,
-          duration: 170,
-          // 必须 false：上面刚 setValue(SUBPAGE_FADE_FLOOR) 过，
-          // 混用原生驱动会抛 "has been moved to native"，动画不执行、
-          // 内容永久停在压暗且偏移的位置（进设置二级页就再也不动了）。
-          useNativeDriver: false,
-        }),
-        motionSpring(transitionX, {
-          toValue: 0,
-          speed: 22,
-          bounciness: 3,
-          useNativeDriver: false,
-        }),
-      ]).start();
-    });
+    chatSessionRepository
+      .getSessionById(mainSessionId)
+      .then(data => {
+        if (!cancelled) {
+          setMainSessionMessageCount(data?.messages?.length ?? 0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMainSessionMessageCount(0);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [subPage, mainSessionId]);
+  // 云端 TTS 语速输入的草稿态:null = 跟随 store(失焦清理见 onBlur)
+  const [speedDraft, setSpeedDraft] = useState<string | null>(null);
+  // 「AI 服务 → 远程模型服务器」的添加弹窗
+  const [showRemoteModelSheet, setShowRemoteModelSheet] = useState(false);
+  /**
+   * ⚠️ 2026-11-10 二级页转场换用项目统一的 PageFade（Reanimated，UI 线程）。
+   *
+   * 旧实现（2026-11-05）：RN Animated + useNativeDriver:false 的 JS 逐帧
+   * opacity（210ms，无位移）——JS 逐帧驱动正是设置二级页「掉帧/发闷」
+   * 的根因，且与全 App 其余二级页（translateY+opacity 的 PageFade）不一致。
+   *
+   * 现在：与 DiskChatView 等页面同款 usePageFade——淡化+上浮、UI 线程
+   * 插值、时长/幅度随 PAGE_FADE 全局调参。透明度依旧不归 0（PageFade
+   * 内置 floor），不会闪白屏；SUBPAGE_FADE_FLOOR 与 JS 驱动一并移除。
+   */
+  const pageFade = usePageFade();
+  // 转场钉顶：二级页淡出/浮起时顶栏反向抵消位移、钉在屏幕顶部，
+  // 转场中顶部不再露出壁纸缝。直接传本页壳的 progress，免挂 Provider。
+  const topBarPin = usePinnedTopBarStyle(pageFade.progress);
+
+  const subPageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subTransitionBusy = useRef(false);
+
+  const goSubPage = (p: typeof subPage) => {
+    if (p === subPage || subTransitionBusy.current) {
+      return;
+    }
+    subTransitionBusy.current = true;
+    /**
+     * 两阶段转场：淡出（卡片在原地渐隐下沉，不再瞬间消失）→ 动画完成
+     * 回调在 UI 线程精确触发换内容与复位滚动（零定时器抖动）→ 淡入浮起。
+     * playIn 不归零、从当前进度平滑接续，与淡出曲线首尾速度相连——
+     * 两段读起来是一次连贯动作。旧实现 setImmediate(0) 让旧内容一帧内
+     * 跳到淡化态（卡片「凭空消失」），且 setTimeout 交接有抖动悬停。
+     */
+    // 双保险交接：playOut 的完成回调（运行时精确到帧）+ 定时器兜底
+    // （jest 的 Reanimated mock 不触发完成回调，回调不来时兜底换页）。
+    // swapped 标志保证只换一次。
+    let swapped = false;
+    const doSwap = () => {
+      if (swapped) {
+        return;
+      }
+      swapped = true;
+      setSubPage(p);
+      scrollRef.current?.scrollTo({y: 0, animated: false});
+      requestAnimationFrame(() => {
+        pageFade.playIn();
+        subTransitionBusy.current = false;
+      });
+    };
+    if (MOTION_ENABLED) {
+      pageFade.playOut(doSwap);
+      subPageTimer.current = setTimeout(
+        doSwap,
+        Math.round(PAGE_FADE.exit * 0.92),
+      );
+    } else {
+      doSwap();
+    }
   };
 
   // ── 深链进入二级页 ──
@@ -522,6 +935,8 @@ export const SettingsScreen: React.FC = observer(() => {
     account: '账户与安全',
     data: '数据',
     layout: '布局',
+    'about-app': '版本与开源',
+    'about-us': '关于我们',
   };
   const inputRef = useRef<RNTextInput>(null);
   const keyCacheMenu = useMenuAnchor();
@@ -529,6 +944,8 @@ export const SettingsScreen: React.FC = observer(() => {
   const draftKeyCacheMenu = useMenuAnchor();
   const draftValueCacheMenu = useMenuAnchor();
   const [showDraftModelMenu, setShowDraftModelMenu] = useState(false);
+  /** 一键获取云端备份的进行中状态（仅本页按钮用）。 */
+  const [vaultBusy, setVaultBusy] = useState(false);
   const [showHfTokenDialog, setShowHfTokenDialog] = useState(false);
   const [showAuthSheet, setShowAuthSheet] = useState(false);
   const [showSearchProviderMenu, setShowSearchProviderMenu] = useState(false);
@@ -540,6 +957,36 @@ export const SettingsScreen: React.FC = observer(() => {
     username?: string;
     reason?: string;
   } | null>(null);
+
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const copyTokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /* ---------------- 内存页：立即释放常驻模型 ---------------- */
+  const [releasingMemory, setReleasingMemory] = useState(false);
+  const [releaseResult, setReleaseResult] = useState<string | null>(null);
+
+  const handleReleaseMemoryNow = async () => {
+    setReleasingMemory(true);
+    setReleaseResult(null);
+    try {
+      const released = await releaseAllSlotsNow();
+      if (released.length === 0) {
+        setReleaseResult(l10n.settings.memoryFreeNothing);
+      } else {
+        setReleaseResult(
+          t(l10n.settings.memoryFreeDone, {count: released.length}),
+        );
+      }
+    } catch (err) {
+      setReleaseResult(
+        t(l10n.settings.memoryFreeFailed, {
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setReleasingMemory(false);
+    }
+  };
 
   const handleTestToken = async () => {
     if (!hfStore.isTokenPresent) {
@@ -569,6 +1016,43 @@ export const SettingsScreen: React.FC = observer(() => {
       setTestingToken(false);
     }
   };
+
+  /**
+   * 复制令牌到剪贴板。
+   * 令牌是明文 Secret：只应「用一次」，所以复制后 2 秒把按钮状态回退，
+   * 并在文案里提醒清空剪贴板。定时器在卸载时清理，避免 setState-after-unmount。
+   */
+  const handleCopyToken = () => {
+    const token = hfStore.hfToken;
+    if (!token) {
+      return;
+    }
+    Clipboard.setString(token);
+    setTokenCopied(true);
+    if (copyTokenTimerRef.current) {
+      clearTimeout(copyTokenTimerRef.current);
+    }
+    copyTokenTimerRef.current = setTimeout(() => {
+      setTokenCopied(false);
+      copyTokenTimerRef.current = null;
+    }, 2000);
+  };
+
+  useEffect(
+    () => () => {
+      if (copyTokenTimerRef.current) {
+        clearTimeout(copyTokenTimerRef.current);
+        copyTokenTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  /** 打开 huggingface.co 的令牌管理页（固定官方地址，仍走统一的外链白名单）。 */
+  const openHfTokenPage = () => {
+    openExternalUrl('https://huggingface.co/settings/tokens');
+  };
+
   // 云端对话 / 云端语音 / 云端图像 的「测试连接」状态
   const [testingChat, setTestingChat] = useState(false);
   const [chatTest, setChatTest] = useState<{ok: boolean; msg: string} | null>(
@@ -600,6 +1084,28 @@ export const SettingsScreen: React.FC = observer(() => {
     );
     setTtsTest({ok: r.ok, msg: r.message});
     setTestingTts(false);
+  };
+
+  // 2026-11-22 全语音功能接入：下载上一次云端 TTS 合成结果到公共 Download 目录
+  const [downloadingTts, setDownloadingTts] = useState(false);
+  const [ttsDlMsg, setTtsDlMsg] = useState<string | null>(null);
+  const handleDownloadTts = async () => {
+    if (downloadingTts) {
+      return;
+    }
+    setDownloadingTts(true);
+    try {
+      const dest = await cloudTTSStore.downloadResult();
+      setTtsDlMsg(
+        dest
+          ? `已保存到 Download：${dest.split('/').pop()}`
+          : (cloudTTSStore.error ?? '还没有可下载的合成结果'),
+      );
+    } catch (e: any) {
+      setTtsDlMsg(e?.message ?? '下载失败');
+    } finally {
+      setDownloadingTts(false);
+    }
   };
 
   const handleTestImage = async () => {
@@ -688,6 +1194,9 @@ export const SettingsScreen: React.FC = observer(() => {
   useEffect(() => {
     return () => {
       debouncedUpdateStore.cancel();
+      if (subPageTimer.current) {
+        clearTimeout(subPageTimer.current);
+      }
     };
   }, [debouncedUpdateStore]);
 
@@ -1025,7 +1534,7 @@ export const SettingsScreen: React.FC = observer(() => {
         {
           id: 'memory',
           title: '内存',
-          description: '内存锁定、内存映射与缓存',
+          description: '各功能的模型驻留与闲置释放',
           icon: 'memory',
           color: '#10B981',
           route: 'memory',
@@ -1067,15 +1576,15 @@ export const SettingsScreen: React.FC = observer(() => {
         {
           id: 'data',
           title: '数据管理',
-          description: '导出旧版聊天会话',
+          description: '导出主对话聊天记录（Markdown / JSON / 文本）',
           icon: 'database',
           color: '#EC4899',
           route: 'data',
         },
         {
           id: 'layout',
-          title: '资源下载按钮',
-          description: '主页显示模型下载入口',
+          title: '首页快捷卡片',
+          description: '主页「快捷入口」两张卡片的显示开关',
           icon: 'box',
           color: '#14B8A6',
           route: 'layout',
@@ -1104,28 +1613,52 @@ export const SettingsScreen: React.FC = observer(() => {
       : 9 / 16);
 
   const downloadCurrentBg = async () => {
-    const opt = getPageBackground(uiStore.homeBgIndex);
+    // 「当前图片」= 首页正在显示的那张（开了随机也用同一张），而不是上次手选下标
+    const opt = currentPageBg;
     const src = Image.resolveAssetSource(opt.source);
     const fname = `page_bg_${Date.now()}.jpg`;
-    const dest = `${RNFS.DownloadDirectoryPath}/${fname}`;
+    // 先落到 App 私有缓存（任何权限都不用），再交给原生 MediaStore 写相册
+    const cachePath = `${RNFS.CachesDirectoryPath}/${fname}`;
     try {
       if (src.uri.startsWith('http')) {
         const res = await RNFS.downloadFile({
           fromUrl: src.uri,
-          toFile: dest,
+          toFile: cachePath,
         }).promise;
         if (res.statusCode && res.statusCode >= 400) {
           throw new Error(`HTTP ${res.statusCode}`);
         }
       } else {
-        await RNFS.copyFile(src.uri.replace(/^file:\/\//, ''), dest);
+        await RNFS.copyFile(src.uri.replace(/^file:\/\//, ''), cachePath);
       }
-      try {
-        (RNFS as any).scanFile?.(dest);
-      } catch {
-        // 媒体扫描失败不影响文件已落盘
+
+      // 原生 MediaStore 直存相册：免存储权限，写完立即出现在相册
+      if (NativeContentUri) {
+        await NativeContentUri.saveImageToGallery(cachePath);
+        Alert.alert('已保存到相册', '相册 / Pictures/OnDeviceKit', [
+          {
+            text: '分享',
+            onPress: () =>
+              Share.open({
+                url: `file://${cachePath}`,
+                type: 'image/jpeg',
+                failOnCancel: false,
+              }),
+          },
+          {text: '好'},
+        ]);
+        return;
       }
-      Alert.alert('已下载', `已保存到：\n${dest}`, [
+
+      // 老 APK（无原生模块）：退回 Pictures 目录 + 媒体扫描
+      const albumDir = `${
+        RNFS.PicturesDirectoryPath ?? RNFS.DownloadDirectoryPath
+      }/OnDeviceKit`;
+      const dest = `${albumDir}/${fname}`;
+      await RNFS.mkdir(albumDir).catch(() => {});
+      await RNFS.copyFile(cachePath, dest);
+      await RNFS.scanFile(dest).catch(() => {});
+      Alert.alert('已保存到相册', `Pictures/OnDeviceKit/${fname}`, [
         {
           text: '分享',
           onPress: () =>
@@ -1138,6 +1671,7 @@ export const SettingsScreen: React.FC = observer(() => {
         {text: '好'},
       ]);
     } catch (e) {
+      // 兜底：写相册失败时直接走系统分享（仍可保存到相册）
       try {
         await Share.open({
           url: src.uri,
@@ -1145,46 +1679,59 @@ export const SettingsScreen: React.FC = observer(() => {
           failOnCancel: false,
         });
       } catch {
-        Alert.alert('下载失败', String(e));
+        Alert.alert('保存失败', String(e));
       }
     }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
-      <Animated.View
-        style={[
-          styles.contentTransition,
-          {
-            opacity: transitionOpacity,
-            transform: [{translateX: transitionX}],
-          },
-        ]}>
+      {/*
+        ⚠️ 必须用 Reanimated 的 Animated.View，不能用 react-native 的。
+        PageFade 返回的是 useAnimatedStyle 的 handle；一旦把它塞进 RN 原生
+        host 的 style，RN dev 的 deepFreezeAndThrowOnMutationInDev 会把整个
+        handle 深冻结（连 styleUpdaterContainer 一起），Reanimated 随后执行
+        `styleUpdaterContainer.current = fun` 就抛
+        「set the key `current` ... frozen」→ 打开设置页红屏。
+        与 SceneEnterShell / DiskChatView 保持同一写法。
+      */}
+      <Reanimated.View
+        renderToHardwareTextureAndroid={pageFade.hardwareTex}
+        style={[styles.contentTransition, pageFade.animatedStyle]}>
         {/* 顶栏：主列表与子页统一用玻璃 SurfaceCard（液态玻璃模式下是真玻璃）。
-          主列表无返回键、标题左对齐；子页带返回键。 */}
-        <SurfaceCard
-          scaleOnAnyTouch
-          style={[
-            styles.subHeader,
-            // 与主屏幕顶部栏同一套尺寸：
-            // 高度 = 状态栏高度(仅 Drawer 路由) + 基准高度 + 向下加长
-            {
-              height:
-                HEADER_HEIGHT + (isDrawerRoute ? insets.top : 0) + HEADER_EXTRA,
-              paddingTop: isDrawerRoute ? insets.top : 0,
-              paddingBottom: HEADER_EXTRA,
-            },
-          ]}>
-          {subPage !== 'list' && (
-            <BackButton onPress={() => goSubPage('list')} />
-          )}
-          <Text style={styles.subHeaderTitle}>
-            {subPage === 'list'
-              ? l10n.screenTitles.settings
-              : detailTitles[subPage]}
-          </Text>
-          <View style={styles.subHeaderSpacer} />
-        </SurfaceCard>
+          主列表无返回键、标题左对齐；子页带返回键。
+          Reanimated.View 包一层做「转场钉顶」（topBarPin 反向抵消整壳
+          的浮起位移，转场中顶部不露壁纸缝）。 */}
+        <Reanimated.View style={topBarPin}>
+          <SurfaceCard
+            scaleOnAnyTouch
+            style={[
+              styles.subHeader,
+              // 与主屏幕顶部栏同一套尺寸：
+              // 高度 = 状态栏高度(仅 Drawer 路由) + 基准高度 + 向下加长
+              {
+                height:
+                  HEADER_HEIGHT +
+                  (isDrawerRoute ? insets.top : 0) +
+                  HEADER_EXTRA,
+                paddingTop: isDrawerRoute ? insets.top : 0,
+                paddingBottom: HEADER_EXTRA,
+              },
+            ]}>
+            {subPage !== 'list' && (
+              <BackButton
+                onPress={() => goSubPage('list')}
+                iconSize={HEADER_ICON_SIZE}
+              />
+            )}
+            <Text style={styles.subHeaderTitle}>
+              {subPage === 'list'
+                ? l10n.screenTitles.settings
+                : detailTitles[subPage]}
+            </Text>
+            <View style={styles.subHeaderSpacer} />
+          </SurfaceCard>
+        </Reanimated.View>
         <TouchableWithoutFeedback
           onPress={handleOutsidePress}
           accessible={false}>
@@ -1195,20 +1742,37 @@ export const SettingsScreen: React.FC = observer(() => {
             {subPage === 'list' && (
               <>
                 <Entrance index={0} screenKey="settings">
-                  <SurfaceCard scaleOnAnyTouch style={styles.accountCard}>
-                    <View style={styles.accountAvatar}>
-                      <Icon
-                        source="account-circle-outline"
-                        size={30}
-                        color={theme.colors.secondary}
-                      />
-                    </View>
-                    <View style={styles.accountTextWrap}>
-                      <Text style={styles.accountName}>本地 AI 用户</Text>
+                  <SurfaceCard
+                    scaleOnAnyTouch
+                    style={styles.accountCard}
+                    onPress={() => navigation.navigate('AccountProfile')}>
+                    <TouchableOpacity
+                      style={styles.accountAvatar}
+                      onPress={() => navigation.navigate('AccountProfile')}
+                      activeOpacity={0.8}
+                      accessibilityRole="imagebutton"
+                      accessibilityLabel="查看个人资料">
+                      {userStore.avatarUri ? (
+                        <Image
+                          source={{uri: userStore.avatarUri}}
+                          style={styles.accountAvatarImg}
+                        />
+                      ) : (
+                        <AppIcon name="spark" size={24} color="#7A5B00" />
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.accountTextWrap}
+                      onPress={() => navigation.navigate('AccountProfile')}
+                      activeOpacity={0.7}
+                      accessibilityRole="button">
+                      <Text style={styles.accountName}>
+                        {userStore.displayName}
+                      </Text>
                       <Text style={styles.accountMeta}>
                         本地离线 · 云端可选
                       </Text>
-                    </View>
+                    </TouchableOpacity>
                     <Icon
                       source="chevron-right"
                       size={22}
@@ -1294,6 +1858,311 @@ export const SettingsScreen: React.FC = observer(() => {
                     </View>
                   </Entrance>
                 ))}
+
+                {/*
+                  协议与清单（2026-11-10 新增）：从「关于应用」搬过来的那两张卡，
+                  外观（title + hint + 右箭头）与 AboutScreen 完全一致，点击行为
+                  也一样 —— 分别进「服务条款」和「个人信息清单」两个二级页。
+                  放在一级列表最末尾：属于低频但需要随手能翻到的合规信息。
+                */}
+                <Entrance
+                  index={settingsSections.length + 1}
+                  screenKey="settings">
+                  <View>
+                    {renderGroupTitle(l10n.about.legalSectionLabel)}
+
+                    <SurfaceCard
+                      scaleOnAnyTouch
+                      style={[styles.card, styles.legalCard]}>
+                      <TouchableOpacity
+                        activeOpacity={0.6}
+                        style={styles.legalCardRow}
+                        accessibilityRole="button"
+                        onPress={() => navigation.navigate(ROUTES.TERMS)}>
+                        <View style={styles.legalCardText}>
+                          <Text style={styles.legalCardTitle}>
+                            {l10n.about.termsOfService}
+                          </Text>
+                          <Text style={styles.legalCardHint}>
+                            {l10n.about.termsCardHint}
+                          </Text>
+                        </View>
+                        <Icon
+                          source="chevron-right"
+                          size={22}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </TouchableOpacity>
+                    </SurfaceCard>
+
+                    <SurfaceCard
+                      scaleOnAnyTouch
+                      style={[styles.card, styles.legalCard]}>
+                      <TouchableOpacity
+                        activeOpacity={0.6}
+                        style={styles.legalCardRow}
+                        accessibilityRole="button"
+                        onPress={() =>
+                          navigation.navigate(ROUTES.PERSONAL_INFO)
+                        }>
+                        <View style={styles.legalCardText}>
+                          <Text style={styles.legalCardTitle}>
+                            {l10n.about.personalInfoTitle}
+                          </Text>
+                          <Text style={styles.legalCardHint}>
+                            {l10n.about.personalInfoHint}
+                          </Text>
+                        </View>
+                        <Icon
+                          source="chevron-right"
+                          size={22}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </TouchableOpacity>
+                    </SurfaceCard>
+                  </View>
+                </Entrance>
+
+                {/* 关于（2026-11-10 新增）：一级列表只放两个入口，内容各自进二级页 */}
+                <Entrance
+                  index={settingsSections.length + 2}
+                  screenKey="settings">
+                  <View>
+                    {renderGroupTitle('关于')}
+                    <SurfaceCard scaleOnAnyTouch style={styles.settingsGroup}>
+                      <TouchableOpacity
+                        style={styles.entryRow}
+                        accessibilityRole="button"
+                        testID="settings-entry-about-app"
+                        onPress={() => goSubPage('about-app')}>
+                        <View style={styles.entryIconPlain}>
+                          <AppIcon
+                            name="info"
+                            size={25}
+                            color={theme.colors.onSurface}
+                            strokeWidth={1.6}
+                          />
+                        </View>
+                        <View style={styles.entryTextWrap}>
+                          <Text style={styles.entryTitle}>版本与开源</Text>
+                          <Text style={styles.entryDesc} numberOfLines={2}>
+                            当前版本 · 检测更新 · 仓库地址
+                          </Text>
+                        </View>
+                        <Icon
+                          source="chevron-right"
+                          size={22}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </TouchableOpacity>
+
+                      <View style={styles.groupDivider} />
+
+                      <TouchableOpacity
+                        style={styles.entryRow}
+                        accessibilityRole="button"
+                        testID="settings-entry-about-us"
+                        onPress={() => goSubPage('about-us')}>
+                        <View style={styles.entryIconPlain}>
+                          <AppIcon
+                            name="spark"
+                            size={25}
+                            color={theme.colors.onSurface}
+                            strokeWidth={1.6}
+                          />
+                        </View>
+                        <View style={styles.entryTextWrap}>
+                          <Text style={styles.entryTitle}>关于我们</Text>
+                          <Text style={styles.entryDesc} numberOfLines={2}>
+                            开发者与致谢
+                          </Text>
+                        </View>
+                        <Icon
+                          source="chevron-right"
+                          size={22}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </TouchableOpacity>
+                    </SurfaceCard>
+                  </View>
+                </Entrance>
+              </>
+            )}
+
+            {/* 关于 → 二级页：版本与开源 */}
+            {subPage === 'about-app' && (
+              <>
+                {renderAboutSectionLabel('版本与开源')}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  style={[styles.settingsGroup, styles.aboutGroupGap]}>
+                  <View style={styles.aboutCardInner}>
+                    <View style={styles.aboutVersionRow}>
+                      <View style={styles.aboutVersionText}>
+                        <Text style={styles.entryTitle}>当前版本</Text>
+                        <Text style={styles.entryDesc}>
+                          v{appVersion}（{appBuild}）
+                        </Text>
+                      </View>
+                      <Button
+                        mode="text"
+                        textColor={theme.colors.primary}
+                        loading={checkingUpdate}
+                        disabled={checkingUpdate}
+                        onPress={handleCheckUpdate}
+                        style={glassButton(theme, 'outlined')}>
+                        检测更新
+                      </Button>
+                    </View>
+
+                    <View style={styles.groupDivider} />
+
+                    <TouchableOpacity
+                      style={[styles.entryRow, styles.aboutEntryRow]}
+                      accessibilityRole="button"
+                      accessibilityLabel="打开 OnDevice Kit 开源仓库"
+                      onPress={() => openLink(APP_REPO_URL)}>
+                      <View style={styles.entryIconPlain}>
+                        <AppIcon
+                          name="github"
+                          size={24}
+                          color={theme.colors.onSurface}
+                          strokeWidth={1.6}
+                        />
+                      </View>
+                      <View style={styles.entryTextWrap}>
+                        <Text style={styles.entryTitle}>
+                          OnDevice Kit 开源仓库
+                        </Text>
+                        <Text style={styles.entryDesc} numberOfLines={1}>
+                          {APP_REPO_URL}
+                        </Text>
+                      </View>
+                      <Icon
+                        source="chevron-right"
+                        size={22}
+                        color={theme.colors.onSurfaceVariant}
+                      />
+                    </TouchableOpacity>
+
+                    <View style={styles.groupDivider} />
+
+                    <TouchableOpacity
+                      style={[styles.entryRow, styles.aboutEntryRow]}
+                      accessibilityRole="button"
+                      accessibilityLabel="打开上游项目 PocketPal AI 仓库"
+                      onPress={() =>
+                        openLink('https://github.com/a-ghorbani/pocketpal-ai')
+                      }>
+                      <View style={styles.entryIconPlain}>
+                        <AppIcon
+                          name="openNew"
+                          size={24}
+                          color={theme.colors.onSurface}
+                          strokeWidth={1.6}
+                        />
+                      </View>
+                      <View style={styles.entryTextWrap}>
+                        <Text style={styles.entryTitle}>
+                          上游项目 PocketPal AI
+                        </Text>
+                        <Text style={styles.entryDesc} numberOfLines={1}>
+                          github.com/a-ghorbani/pocketpal-ai
+                        </Text>
+                      </View>
+                      <Icon
+                        source="chevron-right"
+                        size={22}
+                        color={theme.colors.onSurfaceVariant}
+                      />
+                    </TouchableOpacity>
+
+                    <View style={styles.groupDivider} />
+                    <DesignCredit style={styles.aboutCreditNote} />
+                  </View>
+                </SurfaceCard>
+
+                {/* 历史版本：每个用过的版本一张独立小卡，小字=下载更新日期。
+                    空列表（极端异常时 versionHistory 记录失败）就整块不渲染。 */}
+                {versionHistory.length > 0 && (
+                  <>
+                    {renderAboutSectionLabel('历史版本')}
+                    {versionHistory.map(item => (
+                      <SurfaceCard
+                        key={`${item.version}-${item.timestamp}`}
+                        scaleOnAnyTouch
+                        style={[styles.settingsGroup, styles.aboutGroupGap]}>
+                        <View style={styles.aboutCardInner}>
+                          <View
+                            style={[styles.entryRow, styles.aboutEntryRow]}>
+                            <View style={styles.entryTextWrap}>
+                              <Text style={styles.entryTitle}>
+                                v{item.version}
+                                {item.version === appVersion ? ' · 当前' : ''}
+                              </Text>
+                              <Text style={styles.entryDesc}>
+                                {formatVersionDate(item.timestamp)}
+                                下载更新
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      </SurfaceCard>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+
+            {/* 关于 → 二级页：关于我们（开发者资料 + 致谢） */}
+            {subPage === 'about-us' && (
+              <>
+                {renderAboutSectionLabel('开发者')}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  style={[styles.settingsGroup, styles.aboutGroupGap]}>
+                  <View
+                    style={[
+                      styles.aboutCardInner,
+                      styles.aboutDeveloperCardInner,
+                    ]}>
+                    {/* 结构同「我的」页 identityRow，但整体收紧一档：
+                        64dp 圆形头像 + 加粗名字 + 两行灰色简介。 */}
+                    <View style={styles.aboutDeveloperRow}>
+                      <View style={styles.aboutDeveloperAvatar}>
+                        <Image
+                          source={require('../../assets/images/developer-luminfade.jpg')}
+                          style={styles.aboutDeveloperAvatarImg}
+                          resizeMode="cover"
+                          accessibilityLabel="LuminFade 的头像"
+                        />
+                      </View>
+                      <View style={styles.aboutDeveloperText}>
+                        <Text style={styles.aboutDeveloperName}>LuminFade</Text>
+                        <Text
+                          style={styles.aboutDeveloperBio}
+                          numberOfLines={2}>
+                          {DEVELOPER_BIO}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </SurfaceCard>
+
+                {renderAboutSectionLabel('致谢')}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  style={[styles.settingsGroup, styles.aboutGroupGap]}>
+                  <View style={styles.aboutCardInner}>
+                    <Text style={styles.aboutThanksLead}>{THANKS_LEAD}</Text>
+                    {THANKS_PARAGRAPHS.map((paragraph, index) => (
+                      <Text key={index} style={styles.aboutThanksBody}>
+                        {paragraph}
+                      </Text>
+                    ))}
+                    <DesignCredit style={styles.aboutThanksBody} />
+                  </View>
+                </SurfaceCard>
               </>
             )}
             {/* 分组：外观 */}
@@ -1371,7 +2240,7 @@ export const SettingsScreen: React.FC = observer(() => {
                     <View style={styles.entryTextWrap}>
                       <Text style={styles.entryTitle}>下载当前图片</Text>
                       <Text style={styles.entryDesc} numberOfLines={2}>
-                        保存当前背景图到手机下载目录
+                        保存当前背景图到相册（Pictures/OnDeviceKit）
                       </Text>
                     </View>
                     <Icon
@@ -1721,7 +2590,7 @@ export const SettingsScreen: React.FC = observer(() => {
                             variant="labelSmall"
                             style={styles.textDescription}>
                             {uiStore.themeStyle === 'rounded'
-                              ? '开启后首页叠加半透明顶栏与卡片（毛玻璃）；关闭则恢复实底'
+                              ? '开启后叠加半透明顶栏与卡片（毛玻璃）；关闭则恢复不透明实底，浅色为纯白、深色为深实色'
                               : '仅在「界面风格 → MIUIX」下生效，切换为 MIUIX 后即可开启'}
                           </Text>
                         </View>
@@ -1732,6 +2601,53 @@ export const SettingsScreen: React.FC = observer(() => {
                           onValueChange={v => uiStore.setFrosted(v)}
                         />
                       </View>
+
+                      {/* 磨砂材质：开启磨砂后才出现的一行二选一按键。
+                          半透明 = 静态磨砂贴纸（糊壁纸 + 半透明 tint，纯净只留磨砂）；
+                          实底 = 不透明磨砂板。两者都零逐帧 GPU、流畅省电。
+                          写入 UIStore 并持久化，复用主题模式那组分段的圆角样式。 */}
+                      {uiStore.frosted && (
+                        <View style={styles.frostedMaterialRow}>
+                          <View style={styles.segOuterBox}>
+                            <TouchableOpacity
+                              testID="frosted-material-translucent"
+                              style={[
+                                styles.segBtn,
+                                frostedMaterial === 'translucent' &&
+                                  styles.segBtnActive,
+                              ]}
+                              onPress={() => setFrostedMaterial('translucent')}
+                              activeOpacity={0.6}>
+                              <Text
+                                style={[
+                                  styles.segBtnText,
+                                  frostedMaterial === 'translucent' &&
+                                    styles.segBtnTextActive,
+                                ]}>
+                                半透明
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              testID="frosted-material-solid"
+                              style={[
+                                styles.segBtn,
+                                frostedMaterial === 'solid' &&
+                                  styles.segBtnActive,
+                              ]}
+                              onPress={() => setFrostedMaterial('solid')}
+                              activeOpacity={0.6}>
+                              <Text
+                                style={[
+                                  styles.segBtnText,
+                                  frostedMaterial === 'solid' &&
+                                    styles.segBtnTextActive,
+                                ]}>
+                                实底
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      )}
 
                       {/* Display Memory Usage (iOS only) */}
                       {Platform.OS === 'ios' && (
@@ -1836,6 +2752,10 @@ export const SettingsScreen: React.FC = observer(() => {
                 {/* 页面内的「模型」分组标题和卡片标题「模型初始化设置」都去掉了：
               顶部栏本来就有「模型」，同一屏里重复两遍只是白占三行；
               去掉之后整页内容自然往上顶了一截。 */}
+                <SectionLabel
+                  title="以下设置仅对对话模型生效"
+                  style={styles.modelInitScopeLabel}
+                />
                 <SurfaceCard
                   scaleOnAnyTouch
                   paper
@@ -1928,7 +2848,11 @@ export const SettingsScreen: React.FC = observer(() => {
                               {l10n.settings.openCLQuantizationNote}
                             </Text>
                             <TouchableOpacity
-                              onPress={() => Linking.openURL(OPENCL_DOCS_URL)}
+                              onPress={() =>
+                                Linking.openURL(OPENCL_DOCS_URL).catch(
+                                  () => undefined,
+                                )
+                              }
                               style={styles.linkContainer}>
                               <Text
                                 variant="labelSmall"
@@ -2001,16 +2925,15 @@ export const SettingsScreen: React.FC = observer(() => {
                       <View style={styles.advancedSettingsContent}>
                         {/* Batch Size Slider */}
                         <View style={styles.modelInitItemContainer}>
-                          <InputSlider
-                            testID="batch-size-slider"
+                          <SliderRow
                             label={l10n.settings.batchSize}
                             value={modelStore.contextInitParams.n_batch}
-                            onValueChange={value =>
-                              modelStore.setNBatch(Math.round(value))
-                            }
                             min={1}
                             max={4096}
                             step={1}
+                            onValue={value =>
+                              modelStore.setNBatch(Math.round(value))
+                            }
                           />
                           <Text
                             variant="labelSmall"
@@ -2029,16 +2952,15 @@ export const SettingsScreen: React.FC = observer(() => {
 
                         {/* Physical Batch Size Slider */}
                         <View style={styles.modelInitItemContainer}>
-                          <InputSlider
-                            testID="ubatch-size-slider"
+                          <SliderRow
                             label={l10n.settings.physicalBatchSize}
                             value={modelStore.contextInitParams.n_ubatch}
-                            onValueChange={value =>
-                              modelStore.setNUBatch(Math.round(value))
-                            }
                             min={1}
                             max={4096}
                             step={1}
+                            onValue={value =>
+                              modelStore.setNUBatch(Math.round(value))
+                            }
                           />
                           <Text
                             variant="labelSmall"
@@ -2063,16 +2985,15 @@ export const SettingsScreen: React.FC = observer(() => {
 
                         {/* Thread Count Slider */}
                         <View style={styles.modelInitItemContainer}>
-                          <InputSlider
-                            testID="thread-count-slider"
+                          <SliderRow
                             label={l10n.settings.cpuThreads}
                             value={modelStore.contextInitParams.n_threads}
-                            onValueChange={value =>
-                              modelStore.setNThreads(Math.round(value))
-                            }
                             min={1}
                             max={modelStore.max_threads}
                             step={1}
+                            onValue={value =>
+                              modelStore.setNThreads(Math.round(value))
+                            }
                           />
                           <Text
                             variant="labelSmall"
@@ -2087,19 +3008,19 @@ export const SettingsScreen: React.FC = observer(() => {
 
                         {/* Image Max Tokens Slider */}
                         <View style={styles.modelInitItemContainer}>
-                          <InputSlider
+                          <SliderRow
                             testID="image-max-tokens-slider"
                             label={l10n.settings.imageMaxTokens}
                             value={
                               modelStore.contextInitParams.image_max_tokens ??
                               512
                             }
-                            onValueChange={value =>
-                              modelStore.setImageMaxTokens(Math.round(value))
-                            }
                             min={256}
                             max={4096}
                             step={1}
+                            onValue={value =>
+                              modelStore.setImageMaxTokens(Math.round(value))
+                            }
                           />
                           <Text
                             variant="labelSmall"
@@ -2131,18 +3052,11 @@ export const SettingsScreen: React.FC = observer(() => {
                               ? l10n.settings.flashAttentionIOSDescription
                               : l10n.settings.flashAttentionAndroidDescription}
                           </Text>
-                          <SegmentedButtons
-                            value={
-                              modelStore.contextInitParams.flash_attn_type ??
-                              (Platform.OS === 'ios' ? 'auto' : 'off')
-                            }
-                            onValueChange={value =>
-                              modelStore.setFlashAttnType(
-                                value as 'auto' | 'on' | 'off',
-                              )
-                            }
-                            density="high"
-                            buttons={(() => {
+                          <View style={styles.flashAttnRow}>
+                            {(() => {
+                              const current =
+                                modelStore.contextInitParams.flash_attn_type ??
+                                (Platform.OS === 'ios' ? 'auto' : 'off');
                               const currentDeviceId = getCurrentDeviceId();
                               const currentDevice = deviceOptions.find(
                                 opt => opt.id === currentDeviceId,
@@ -2153,27 +3067,60 @@ export const SettingsScreen: React.FC = observer(() => {
                                   'on',
                                   'off',
                                 ];
-
                               return [
                                 {
-                                  value: 'auto',
+                                  value: 'auto' as const,
                                   label: l10n.settings.flashAttentionAuto,
-                                  disabled: !validTypes.includes('auto'),
                                 },
                                 {
-                                  value: 'on',
+                                  value: 'on' as const,
                                   label: l10n.settings.flashAttentionOn,
-                                  disabled: !validTypes.includes('on'),
                                 },
                                 {
-                                  value: 'off',
+                                  value: 'off' as const,
                                   label: l10n.settings.flashAttentionOff,
-                                  disabled: !validTypes.includes('off'),
                                 },
-                              ];
+                              ].map(opt => {
+                                const active = current === opt.value;
+                                const disabled = !validTypes.includes(
+                                  opt.value,
+                                );
+                                return (
+                                  <SurfaceCard
+                                    key={opt.value}
+                                    forceFrosted
+                                    blur
+                                    blurAmount={18}
+                                    blurRounds={3}
+                                    radius={14}
+                                    rimWidth={1.6}
+                                    tint={
+                                      active
+                                        ? theme.colors.secondary
+                                        : undefined
+                                    }
+                                    tintOpacity={active ? 0.26 : undefined}
+                                    style={[
+                                      styles.flashAttnCard,
+                                      disabled && styles.flashAttnCardDisabled,
+                                    ]}
+                                    contentStyle={styles.flashAttnCardInner}
+                                    disabled={disabled}
+                                    onPress={() =>
+                                      modelStore.setFlashAttnType(opt.value)
+                                    }>
+                                    <Text
+                                      style={[
+                                        styles.flashAttnText,
+                                        active && styles.flashAttnTextActive,
+                                      ]}>
+                                      {opt.label}
+                                    </Text>
+                                  </SurfaceCard>
+                                );
+                              });
                             })()}
-                            style={styles.segmentedButtons}
-                          />
+                          </View>
                         </View>
 
                         <CacheTypeMenuRow
@@ -2457,16 +3404,19 @@ export const SettingsScreen: React.FC = observer(() => {
             {/* 分组：内存 */}
             {subPage === 'memory' && (
               <>
-                {/* Memory Settings */}
+                {/* ① 对话模型：llama.cpp 的装载策略 */}
+                <SectionLabel
+                  title={l10n.settings.memoryScopeChat}
+                  style={styles.memorySectionLabel}
+                />
                 <SurfaceCard
                   scaleOnAnyTouch
                   paper
                   elevation={0}
                   style={styles.card}>
-                  <Card.Title title={l10n.settings.memorySettings} />
                   <Card.Content style={styles.cardContent}>
-                    <View style={styles.settingItemContainer}>
-                      {/* Use Memory Lock */}
+                    {/* Use Memory Lock */}
+                    <View style={styles.modelInitItemContainer}>
                       <View style={styles.switchContainer}>
                         <View style={styles.textContainer}>
                           <Text variant="titleMedium" style={styles.textLabel}>
@@ -2474,7 +3424,7 @@ export const SettingsScreen: React.FC = observer(() => {
                           </Text>
                           <Text
                             variant="labelSmall"
-                            style={styles.textDescription}>
+                            style={styles.modelInitDescription}>
                             {l10n.settings.useMlockDescription}
                           </Text>
                         </View>
@@ -2487,7 +3437,7 @@ export const SettingsScreen: React.FC = observer(() => {
                     </View>
 
                     {/* Memory Mapping */}
-                    <View style={styles.settingItemContainer}>
+                    <View style={styles.modelInitItemContainer}>
                       <View style={styles.switchContainer}>
                         <View style={styles.textContainer}>
                           <Text variant="titleMedium" style={styles.textLabel}>
@@ -2495,7 +3445,7 @@ export const SettingsScreen: React.FC = observer(() => {
                           </Text>
                           <Text
                             variant="labelSmall"
-                            style={styles.textDescription}>
+                            style={styles.modelInitDescription}>
                             {l10n.settings.useMmapDescription}
                           </Text>
                         </View>
@@ -2514,7 +3464,7 @@ export const SettingsScreen: React.FC = observer(() => {
 
                     {/* Enable Weight Repacking (Android only) */}
                     {Platform.OS === 'android' && (
-                      <View style={styles.settingItemContainer}>
+                      <View style={styles.modelInitItemContainer}>
                         <View style={styles.switchContainer}>
                           <View style={styles.textContainer}>
                             <Text
@@ -2524,7 +3474,7 @@ export const SettingsScreen: React.FC = observer(() => {
                             </Text>
                             <Text
                               variant="labelSmall"
-                              style={styles.textDescription}>
+                              style={styles.modelInitDescription}>
                               {l10n.settings.weightRepackingDescription}
                             </Text>
                           </View>
@@ -2544,9 +3494,67 @@ export const SettingsScreen: React.FC = observer(() => {
                       </View>
                     )}
 
-                    <Text variant="labelSmall" style={styles.textDescription}>
-                      {l10n.settings.modelReloadNotice}
+                    <Text
+                      variant="labelSmall"
+                      style={styles.modelInitDescription}>
+                      {l10n.settings.memoryChatReloadNotice}
                     </Text>
+                  </Card.Content>
+                </SurfaceCard>
+
+                {/* ② 语音合成 */}
+                <SectionLabel
+                  title={l10n.settings.memoryScopeSpeech}
+                  style={styles.memorySectionLabel}
+                />
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  paper
+                  elevation={0}
+                  style={styles.card}>
+                  <Card.Content style={styles.cardContent}>
+                    {renderIdleReleaseRow(
+                      'tts',
+                      l10n.settings.ttsIdleTitle,
+                      l10n.settings.ttsIdleDescription,
+                      memoryTuningStore.ttsIdleMinutes,
+                      memoryTuningStore.setTtsIdleMinutes,
+                    )}
+                  </Card.Content>
+                </SurfaceCard>
+
+                {/* ③ 立即释放（不必等闲置计时） */}
+                <SectionLabel
+                  title={l10n.settings.memoryFreeSection}
+                  style={styles.memorySectionLabel}
+                />
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  paper
+                  elevation={0}
+                  style={styles.card}>
+                  <Card.Content style={styles.cardContent}>
+                    <Text
+                      variant="labelSmall"
+                      style={styles.modelInitDescription}>
+                      {l10n.settings.memoryFreeDescription}
+                    </Text>
+                    <Button
+                      testID="memory-release-now-button"
+                      mode="contained"
+                      onPress={handleReleaseMemoryNow}
+                      loading={releasingMemory}
+                      disabled={releasingMemory}
+                      style={styles.memoryFreeButton}>
+                      {l10n.settings.memoryFreeButton}
+                    </Button>
+                    {releaseResult ? (
+                      <Text
+                        variant="labelSmall"
+                        style={styles.memoryFreeResult}>
+                        {releaseResult}
+                      </Text>
+                    ) : null}
                   </Card.Content>
                 </SurfaceCard>
               </>
@@ -2602,6 +3610,49 @@ export const SettingsScreen: React.FC = observer(() => {
                           onValueChange={value =>
                             uiStore.setAutoNavigateToChat(value)
                           }
+                        />
+                      </View>
+                    </View>
+                  </Card.Content>
+                </SurfaceCard>
+
+                {/*
+                  后台留存：独立一张小卡片。
+                  开启时用一条 IMPORTANCE_MIN 的静默常驻通知把进程钉在后台，
+                  系统内存吃紧时优先杀「没有前台服务」的进程 → 明显更难被杀。
+                  ⚠️ 开关的副作用必须在这里立即下发：ModelStore 只在 AppState
+                  变化时读这个值，用户在设置里关掉后如果不再切后台，服务会
+                  一直挂着 —— 所以关闭时立刻 setWanted(false) + stop()。
+                */}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  paper
+                  elevation={0}
+                  style={styles.card}
+                  testID="background-keep-alive-card">
+                  <Card.Title title={l10n.settings.backgroundKeepAlive} />
+                  <Card.Content style={styles.cardContent}>
+                    <View style={styles.settingItemContainer}>
+                      <View style={styles.switchContainer}>
+                        <View style={styles.textContainer}>
+                          <Text
+                            variant="labelSmall"
+                            style={styles.textDescription}>
+                            {l10n.settings.backgroundKeepAliveDescription}
+                          </Text>
+                        </View>
+                        <Switch
+                          testID="background-keep-alive-switch"
+                          value={uiStore.backgroundKeepAlive}
+                          onValueChange={value => {
+                            uiStore.setBackgroundKeepAlive(value);
+                            if (Platform.OS === 'android') {
+                              NativeKeepAlive?.setWanted?.(value);
+                              if (!value) {
+                                NativeKeepAlive?.stop();
+                              }
+                            }
+                          }}
                         />
                       </View>
                     </View>
@@ -2843,6 +3894,108 @@ export const SettingsScreen: React.FC = observer(() => {
                   </Card.Content>
                 </SurfaceCard>
 
+                {/* 密钥保存方式（2026-11-11 新增）：说明在左，开关竖向居中在右 */}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  paper
+                  elevation={0}
+                  style={styles.card}>
+                  <Card.Content style={styles.cardContent}>
+                    <View style={styles.cloudSaveRow}>
+                      <View style={styles.cloudSaveText}>
+                        <Text style={styles.textLabel}>自动云端保存</Text>
+                        <Text style={styles.textDescription}>
+                          需登录云端账号才能保存 API
+                          Key。保存时先在本机加密，再把密文上传到你的腾讯云私有空间（仅你本人可读），云端只保留最新一份，改
+                          Key
+                          会覆盖旧的。关掉开关则只存本机；换新手机登录同一账号后，点下方即可取回。
+                        </Text>
+                      </View>
+                      <Switch
+                        testID="cloud-key-save-switch"
+                        value={modelDockStore.cloudKeySaveEnabled}
+                        onValueChange={v =>
+                          modelDockStore.setCloudKeySaveEnabled(v)
+                        }
+                        disabled={!userStore.isCloudLoggedIn}
+                        style={styles.cloudSaveSwitch}
+                        accessibilityLabel="自动云端保存"
+                      />
+                    </View>
+                    {!userStore.isCloudLoggedIn ? (
+                      <Text
+                        style={[styles.vaultStatusText, {color: '#D97706'}]}>
+                        未登录云端账号 · 保存 API Key
+                        与云端备份都不可用，请先到「我的 → 个人资料」登录
+                      </Text>
+                    ) : null}
+                    {/* 两处开关独立：这里开着、多引擎页关着时，同步其实是暂停的 */}
+                    {userStore.isCloudLoggedIn &&
+                    modelDockStore.cloudKeySaveEnabled &&
+                    !modelDockStore.cloudKeySaveEnabledEngines ? (
+                      <Text
+                        style={[styles.vaultStatusText, {color: '#D97706'}]}>
+                        「多引擎路由」页的开关已关闭 · 云端同步暂停中
+                      </Text>
+                    ) : null}
+                    <Pressable
+                      onPress={async () => {
+                        if (!userStore.isCloudLoggedIn) {
+                          Alert.alert(
+                            '请先登录',
+                            '请先在「我的 → 个人资料」登录云端账号，再用同一账号取回备份。',
+                          );
+                          return;
+                        }
+                        setVaultBusy(true);
+                        try {
+                          const r =
+                            await modelDockStore.restoreVaultFromCloud();
+                          Alert.alert(
+                            r.ok ? '恢复成功' : '未能恢复',
+                            r.message,
+                          );
+                        } finally {
+                          setVaultBusy(false);
+                        }
+                      }}
+                      disabled={vaultBusy}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        disabled: vaultBusy || !userStore.isCloudLoggedIn,
+                      }}
+                      accessibilityLabel="一键获取云端备份"
+                      style={{
+                        opacity:
+                          vaultBusy || !userStore.isCloudLoggedIn ? 0.45 : 1,
+                      }}>
+                      <Text
+                        style={[
+                          styles.vaultRestoreText,
+                          {
+                            color: userStore.isCloudLoggedIn
+                              ? theme.colors.primary
+                              : theme.colors.onSurfaceVariant,
+                          },
+                        ]}>
+                        {vaultBusy ? '正在获取…' : '一键获取云端备份'}
+                      </Text>
+                    </Pressable>
+                    {modelDockStore.vaultMessage ? (
+                      <Text
+                        style={[
+                          styles.vaultStatusText,
+                          modelDockStore.vaultStatus === 'error' && {
+                            color: theme.colors.error,
+                          },
+                        ]}>
+                        {modelDockStore.vaultMessage}
+                      </Text>
+                    ) : null}
+                  </Card.Content>
+                </SurfaceCard>
+
                 {/* 云端 AI 对话 */}
                 {renderGroupTitle('云端 AI 对话')}
                 <SurfaceCard
@@ -3002,8 +4155,22 @@ export const SettingsScreen: React.FC = observer(() => {
                       />
                       <FrostedInput
                         label="语速（0.25 ~ 4）"
-                        value={String(cloudTTSStore.speed)}
+                        value={speedDraft ?? String(cloudTTSStore.speed)}
+                        onFocus={() =>
+                          setSpeedDraft(String(cloudTTSStore.speed))
+                        }
+                        onBlur={() => {
+                          if (speedDraft !== null) {
+                            const n = parseFloat(speedDraft);
+                            if (!isNaN(n)) {
+                              cloudTTSStore.setSpeed(n);
+                            }
+                            setSpeedDraft(null);
+                          }
+                        }}
                         onChangeText={text => {
+                          // 草稿态:允许输 "1." 与清空(否则小数点立刻被吞)
+                          setSpeedDraft(text);
                           const n = parseFloat(text);
                           if (!isNaN(n)) {
                             cloudTTSStore.setSpeed(n);
@@ -3040,6 +4207,30 @@ export const SettingsScreen: React.FC = observer(() => {
                             styles.menuButton,
                           ]}>
                           测试连接
+                        </Button>
+                      </View>
+                      {/* 下载上次云端合成的语音（副本在 Download，永不被自动清理） */}
+                      <View style={styles.switchContainer}>
+                        <View style={styles.textContainer}>
+                          <Text style={styles.textLabel}>下载上次语音</Text>
+                          <Text
+                            style={[
+                              styles.textDescription,
+                              {color: theme.colors.primary},
+                            ]}>
+                            {ttsDlMsg ?? '把上一次云端合成的语音存到文件管理'}
+                          </Text>
+                        </View>
+                        <Button
+                          mode="outlined"
+                          onPress={handleDownloadTts}
+                          loading={downloadingTts}
+                          disabled={downloadingTts}
+                          style={[
+                            {borderWidth: 1, borderColor: buttonRing(theme)},
+                            styles.menuButton,
+                          ]}>
+                          下载
                         </Button>
                       </View>
                     </View>
@@ -3159,111 +4350,13 @@ export const SettingsScreen: React.FC = observer(() => {
                       </View>
                       <Button
                         mode="outlined"
-                        onPress={() => setSubPage('search')}
+                        onPress={() => goSubPage('search')}
                         style={[
                           {borderWidth: 1, borderColor: buttonRing(theme)},
                           styles.menuButton,
                         ]}>
                         配置
                       </Button>
-                    </View>
-                  </Card.Content>
-                </SurfaceCard>
-
-                {/* Hugging Face 令牌 */}
-                {renderGroupTitle('Hugging Face 令牌')}
-                <SurfaceCard
-                  scaleOnAnyTouch
-                  paper
-                  elevation={0}
-                  style={styles.card}>
-                  <Card.Content style={styles.cardContent}>
-                    <Text style={styles.textDescription}>
-                      用于访问受限（Gated）模型与私有仓库。令牌保存在本机密钥库，仅发送给
-                      huggingface.co。下载前请核实模型许可。
-                    </Text>
-                    <View style={styles.settingItemContainer}>
-                      <View style={styles.switchContainer}>
-                        <View style={styles.textContainer}>
-                          <Text style={styles.textLabel}>
-                            {hfStore.isTokenPresent
-                              ? '已设置令牌'
-                              : '未设置令牌'}
-                          </Text>
-                          <Text style={styles.textDescription}>
-                            {hfStore.isTokenPresent
-                              ? '下载受限模型时会用到'
-                              : '设置后才能下载受限模型'}
-                          </Text>
-                        </View>
-                        <Button
-                          mode="outlined"
-                          onPress={() => setShowHfTokenDialog(true)}
-                          style={[
-                            {borderWidth: 1, borderColor: buttonRing(theme)},
-                            styles.menuButton,
-                          ]}>
-                          {hfStore.isTokenPresent ? '更新' : '设置'}
-                        </Button>
-                      </View>
-                      {hfStore.isTokenPresent && (
-                        <>
-                          <View style={styles.switchContainer}>
-                            <View style={styles.textContainer}>
-                              <Text style={styles.textLabel}>启用令牌</Text>
-                              <Text style={styles.textDescription}>
-                                联网请求会带上此令牌
-                              </Text>
-                            </View>
-                            <Switch
-                              value={hfStore.useHfToken}
-                              onValueChange={value =>
-                                hfStore.setUseHfToken(value)
-                              }
-                            />
-                          </View>
-                          <View style={styles.switchContainer}>
-                            <View style={styles.textContainer}>
-                              <Text style={styles.textLabel}>测试连接</Text>
-                              <Text
-                                style={[
-                                  styles.textDescription,
-                                  tokenTest
-                                    ? {
-                                        color: tokenTest.ok
-                                          ? theme.colors.primary
-                                          : theme.colors.error,
-                                      }
-                                    : null,
-                                ]}>
-                                {tokenTest
-                                  ? tokenTest.ok
-                                    ? t(l10n.settings.tokenTestSuccess, {
-                                        username: tokenTest.username || '',
-                                      })
-                                    : t(l10n.settings.tokenTestFailedMessage, {
-                                        reason: tokenTest.reason || '',
-                                      })
-                                  : l10n.settings.testConnectionDescription}
-                              </Text>
-                            </View>
-                            <Button
-                              mode="outlined"
-                              onPress={handleTestToken}
-                              loading={testingToken}
-                              disabled={testingToken}
-                              style={[
-                                {
-                                  borderWidth: 1,
-                                  borderColor: buttonRing(theme),
-                                },
-                                styles.menuButton,
-                              ]}>
-                              测试连接
-                            </Button>
-                          </View>
-                        </>
-                      )}
                     </View>
                   </Card.Content>
                 </SurfaceCard>
@@ -3308,7 +4401,22 @@ export const SettingsScreen: React.FC = observer(() => {
             {/* 分组：账户 */}
             {subPage === 'account' && (
               <>
-                {/* API 设置 */}
+                {/* 总说明：为什么需要令牌、存在哪 */}
+                <SurfaceCard
+                  scaleOnAnyTouch
+                  paper
+                  elevation={0}
+                  style={styles.card}>
+                  <Card.Content style={styles.cardContent}>
+                    <Text style={styles.textDescription}>
+                      此页只管理 Hugging Face
+                      访问令牌。令牌用于访问受限（Gated）模型与私有仓库，仅加密保存在本机系统密钥库（iOS
+                      Keychain / Android Keystore），只在与 huggingface.co
+                      通信时发送，不会上传给 OnDevice Kit 或任何第三方。
+                    </Text>
+                  </Card.Content>
+                </SurfaceCard>
+
                 {renderGroupTitle(l10n.settings.apiSettingsTitle)}
                 <SurfaceCard
                   scaleOnAnyTouch
@@ -3317,21 +4425,20 @@ export const SettingsScreen: React.FC = observer(() => {
                   style={styles.card}>
                   <Card.Content style={styles.cardContent}>
                     <View style={styles.settingItemContainer}>
-                      {/* Hugging Face Token */}
+                      {/* 令牌状态 + 设置/更新 */}
                       <View style={styles.switchContainer}>
                         <View style={styles.textContainer}>
-                          <Text variant="titleMedium" style={styles.textLabel}>
-                            {l10n.settings.huggingFaceTokenLabel}
-                          </Text>
-                          <Text
-                            variant="labelSmall"
-                            style={styles.textDescription}>
-                            {hfStore.isTokenPresent
-                              ? l10n.settings.tokenIsSetDescription
-                              : l10n.settings.setTokenDescription}
+                          <Text style={styles.textLabel}>令牌状态</Text>
+                          <Text style={styles.textDescription}>
+                            {hfStore.isLoadingToken
+                              ? '正在读取本机密钥库…'
+                              : hfStore.isTokenPresent
+                                ? `${hfStore.maskedToken} · 已加密保存在本机密钥库`
+                                : '尚未设置。设置后才能下载受限（Gated）模型与私有仓库。'}
                           </Text>
                         </View>
                         <Button
+                          testID="hf-set-token-button"
                           mode="outlined"
                           onPress={() => setShowHfTokenDialog(true)}
                           style={[
@@ -3344,38 +4451,45 @@ export const SettingsScreen: React.FC = observer(() => {
                         </Button>
                       </View>
 
-                      {/* Use HF Token Switch */}
-                      <View style={styles.switchContainer}>
-                        <View style={styles.textContainer}>
-                          <Text variant="titleMedium" style={styles.textLabel}>
-                            {l10n.settings.useHfTokenLabel}
-                          </Text>
-                          <Text
-                            variant="labelSmall"
-                            style={styles.textDescription}>
-                            {l10n.settings.useHfTokenDescription}
-                          </Text>
+                      {/* 启用令牌 */}
+                      {hfStore.isTokenPresent && (
+                        <View style={styles.switchContainer}>
+                          <View style={styles.textContainer}>
+                            <Text style={styles.textLabel}>
+                              {l10n.settings.useHfTokenLabel}
+                            </Text>
+                            <Text style={styles.textDescription}>
+                              {l10n.settings.useHfTokenDescription}
+                            </Text>
+                          </View>
+                          <Switch
+                            testID="use-hf-token-switch"
+                            value={hfStore.useHfToken}
+                            onValueChange={value =>
+                              hfStore.setUseHfToken(value)
+                            }
+                          />
                         </View>
-                        <Switch
-                          testID="use-hf-token-switch"
-                          value={hfStore.useHfToken}
-                          disabled={!hfStore.isTokenPresent}
-                          onValueChange={value => hfStore.setUseHfToken(value)}
-                        />
-                      </View>
+                      )}
 
                       {/* 测试连接：验证令牌有效性，避免下载时反复报错 */}
                       {hfStore.isTokenPresent && (
                         <View style={styles.switchContainer}>
                           <View style={styles.textContainer}>
-                            <Text
-                              variant="titleMedium"
-                              style={styles.textLabel}>
+                            <Text style={styles.textLabel}>
                               {l10n.settings.testConnection}
                             </Text>
                             <Text
-                              variant="labelSmall"
-                              style={styles.textDescription}>
+                              style={[
+                                styles.textDescription,
+                                tokenTest
+                                  ? {
+                                      color: tokenTest.ok
+                                        ? theme.colors.primary
+                                        : theme.colors.error,
+                                    }
+                                  : null,
+                              ]}>
                               {tokenTest
                                 ? tokenTest.ok
                                   ? t(l10n.settings.tokenTestSuccess, {
@@ -3388,10 +4502,11 @@ export const SettingsScreen: React.FC = observer(() => {
                             </Text>
                           </View>
                           <Button
+                            testID="hf-test-token-button"
                             mode="outlined"
                             onPress={handleTestToken}
                             loading={testingToken}
-                            disabled={testingToken || !hfStore.isTokenPresent}
+                            disabled={testingToken}
                             style={[
                               {borderWidth: 1, borderColor: buttonRing(theme)},
                               styles.menuButton,
@@ -3403,19 +4518,37 @@ export const SettingsScreen: React.FC = observer(() => {
                         </View>
                       )}
 
+                      {/* 复制令牌：需要粘到网页 / 另一台设备时用 */}
+                      {hfStore.isTokenPresent && (
+                        <View style={styles.switchContainer}>
+                          <View style={styles.textContainer}>
+                            <Text style={styles.textLabel}>复制令牌</Text>
+                            <Text style={styles.textDescription}>
+                              {tokenCopied
+                                ? '已复制到剪贴板，用完请及时清空剪贴板'
+                                : '把令牌复制到剪贴板（仅在需要粘贴到别处时使用）'}
+                            </Text>
+                          </View>
+                          <Button
+                            testID="hf-copy-token-button"
+                            mode="outlined"
+                            onPress={handleCopyToken}
+                            style={[
+                              {borderWidth: 1, borderColor: buttonRing(theme)},
+                              styles.menuButton,
+                            ]}>
+                            {tokenCopied ? '已复制' : '复制'}
+                          </Button>
+                        </View>
+                      )}
+
                       {/* 清除令牌：从本机安全存储移除，之后下载私有模型不再带凭证 */}
                       {hfStore.isTokenPresent && (
                         <View style={styles.switchContainer}>
                           <View style={styles.textContainer}>
-                            <Text
-                              variant="titleMedium"
-                              style={styles.textLabel}>
-                              清除令牌
-                            </Text>
-                            <Text
-                              variant="labelSmall"
-                              style={styles.textDescription}>
-                              从本机安全存储中移除令牌，之后下载私有模型将不再携带凭证
+                            <Text style={styles.textLabel}>清除令牌</Text>
+                            <Text style={styles.textDescription}>
+                              从本机密钥库移除令牌，之后下载受限模型将不再携带凭证
                             </Text>
                           </View>
                           <Button
@@ -3431,9 +4564,10 @@ export const SettingsScreen: React.FC = observer(() => {
                                   {
                                     text: '清除',
                                     style: 'destructive',
-                                    onPress: () => {
-                                      hfStore.clearToken();
+                                    onPress: async () => {
+                                      await hfStore.clearToken();
                                       setTokenTest(null);
+                                      setTokenCopied(false);
                                     },
                                   },
                                 ],
@@ -3473,11 +4607,7 @@ export const SettingsScreen: React.FC = observer(() => {
                     </Text>
                     <Button
                       mode="outlined"
-                      onPress={() =>
-                        Linking.openURL(
-                          'https://huggingface.co/settings/tokens',
-                        )
-                      }
+                      onPress={openHfTokenPage}
                       style={[
                         {borderWidth: 1, borderColor: buttonRing(theme)},
                         styles.menuButton,
@@ -3488,6 +4618,302 @@ export const SettingsScreen: React.FC = observer(() => {
                   </Card.Content>
                 </SurfaceCard>
 
+                <PurchasesCard onSignInPress={() => setShowAuthSheet(true)} />
+              </>
+            )}
+            {/* 分组：数据 */}
+            {subPage === 'data' && (
+              <>
+                {/* 导出聊天记录（2026-11-10 第三版：可选范围 / 条数 / 指定会话，全玻璃） */}
+                <SurfaceCard
+                  forceFrosted
+                  blur
+                  blurAmount={50}
+                  blurRounds={6}
+                  tintOpacity={0.8}
+                  elevation={0}
+                  radius={cardRadius()}
+                  style={styles.glassPanel}>
+                  <View style={styles.glassPanelInner}>
+                    <View style={styles.exportHeaderRow}>
+                      <ShareIcon
+                        width={20}
+                        height={20}
+                        stroke={theme.colors.onSurface}
+                      />
+                      <Text style={styles.exportHeaderTitle}>导出聊天记录</Text>
+                    </View>
+
+                    {/* 范围 */}
+                    <Text style={styles.exportSectionLabel}>导出范围</Text>
+                    <View style={styles.glassOptionRow}>
+                      {(
+                        [
+                          {key: 'current', label: '当前对话'},
+                          {key: 'single', label: '指定对话'},
+                          {key: 'recent', label: '最近多条'},
+                        ] as const
+                      ).map(opt => {
+                        const selected = exportScope === opt.key;
+                        return (
+                          <TouchableOpacity
+                            key={opt.key}
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityState={{selected}}
+                            onPress={() => setExportScope(opt.key)}>
+                            <PillLabel
+                              radius={14}
+                              opacity={selected ? 'strong' : 'soft'}
+                              tint={selected ? theme.colors.primary : undefined}
+                              tintOpacity={selected ? 0.34 : 0.2}
+                              style={styles.glassOption}>
+                              <Text
+                                style={[
+                                  styles.glassOptionText,
+                                  selected && styles.glassOptionTextActive,
+                                ]}>
+                                {opt.label}
+                              </Text>
+                            </PillLabel>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    {/* 范围的具体选择 */}
+                    {exportScope === 'current' ? (
+                      <Text style={styles.exportSummary}>
+                        {mainSession
+                          ? `「${mainSession.title}」· 共 ${mainSessionMessageCount} 条消息`
+                          : '当前没有可导出的对话'}
+                      </Text>
+                    ) : null}
+
+                    {exportScope === 'single' ? (
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        onPress={() => setShowSessionPicker(true)}
+                        style={styles.sessionPickRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.exportSummary,
+                            styles.sessionPickText,
+                            !pickedSession && styles.sessionPickPlaceholder,
+                          ]}>
+                          {pickedSession
+                            ? `「${pickedSession.title}」`
+                            : '点击选择一条历史对话'}
+                        </Text>
+                        <Icon
+                          source="chevron-down"
+                          size={20}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {exportScope === 'recent' ? (
+                      <>
+                        <View style={styles.glassOptionRow}>
+                          {([3, 5, 10, 'all'] as const).map(n => {
+                            const selected = recentCount === n;
+                            return (
+                              <TouchableOpacity
+                                key={String(n)}
+                                activeOpacity={0.75}
+                                accessibilityRole="button"
+                                accessibilityState={{selected}}
+                                onPress={() => setRecentCount(n)}>
+                                <PillLabel
+                                  radius={14}
+                                  opacity={selected ? 'strong' : 'soft'}
+                                  tint={
+                                    selected ? theme.colors.primary : undefined
+                                  }
+                                  tintOpacity={selected ? 0.34 : 0.2}
+                                  style={styles.glassOption}>
+                                  <Text
+                                    style={[
+                                      styles.glassOptionText,
+                                      selected && styles.glassOptionTextActive,
+                                    ]}>
+                                    {n === 'all' ? '全部' : `最近 ${n} 条`}
+                                  </Text>
+                                </PillLabel>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        <Text style={styles.exportSummary}>
+                          将导出 {exportSessionIds.length} 条会话（最近在前）
+                        </Text>
+                      </>
+                    ) : null}
+
+                    {/* 格式 */}
+                    <Text style={styles.exportSectionLabel}>导出格式</Text>
+                    <View style={styles.glassOptionRow}>
+                      {(
+                        [
+                          {key: 'markdown', label: 'Markdown'},
+                          {key: 'json', label: 'JSON'},
+                          {key: 'text', label: '纯文本'},
+                        ] as const
+                      ).map(opt => {
+                        const selected = exportFormat === opt.key;
+                        return (
+                          <TouchableOpacity
+                            key={opt.key}
+                            activeOpacity={0.75}
+                            accessibilityRole="button"
+                            accessibilityState={{selected}}
+                            onPress={() => setExportFormat(opt.key)}>
+                            <PillLabel
+                              radius={14}
+                              opacity={selected ? 'strong' : 'soft'}
+                              tint={selected ? theme.colors.primary : undefined}
+                              tintOpacity={selected ? 0.34 : 0.2}
+                              style={styles.glassOption}>
+                              <Text
+                                style={[
+                                  styles.glassOptionText,
+                                  selected && styles.glassOptionTextActive,
+                                ]}>
+                                {opt.label}
+                              </Text>
+                            </PillLabel>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                    <Text style={styles.exportHint}>
+                      {exportFormat === 'markdown'
+                        ? 'Markdown：带标题与分隔线，适合贴进笔记或直接发给别人阅读。'
+                        : exportFormat === 'json'
+                          ? 'JSON：完整结构化数据（含生成参数），适合备份或程序处理。'
+                          : '纯文本：.txt 文件，任何设备都能直接打开。'}
+                    </Text>
+
+                    <Button
+                      mode="text"
+                      onPress={handleExportMainSession}
+                      loading={exporting}
+                      disabled={exporting || !exportSessionIds.length}
+                      textColor={theme.colors.primary}
+                      style={[
+                        styles.exportButton,
+                        glassButton(theme, 'filled'),
+                      ]}>
+                      {exportSessionIds.length > 1
+                        ? `导出 ${exportSessionIds.length} 条会话`
+                        : '导出到文件'}
+                    </Button>
+                    <Text style={styles.exportHint}>
+                      导出后会打开系统分享面板，可保存到「文件」或发送给他人。
+                    </Text>
+                  </View>
+                </SurfaceCard>
+
+                {/* 选择历史对话 */}
+                <Sheet
+                  title="选择要导出的对话"
+                  isVisible={showSessionPicker}
+                  onClose={() => setShowSessionPicker(false)}
+                  glass>
+                  <Sheet.ScrollView contentContainerStyle={styles.pickerList}>
+                    {chatSessionStore.sessions.length === 0 ? (
+                      <Text style={styles.exportSummary}>还没有历史对话</Text>
+                    ) : (
+                      chatSessionStore.sessions.map(s => (
+                        <TouchableOpacity
+                          key={s.id}
+                          activeOpacity={0.7}
+                          accessibilityRole="button"
+                          style={styles.pickerRow}
+                          onPress={() => {
+                            setPickedSessionId(s.id);
+                            setShowSessionPicker(false);
+                          }}>
+                          <Text numberOfLines={1} style={styles.pickerRowTitle}>
+                            {s.title}
+                          </Text>
+                          {pickedSessionId === s.id ? (
+                            <Icon
+                              source="check"
+                              size={18}
+                              color={theme.colors.primary}
+                            />
+                          ) : null}
+                        </TouchableOpacity>
+                      ))
+                    )}
+                  </Sheet.ScrollView>
+                </Sheet>
+
+                {/* 旧版会话文件导出（保留；同样改真磨砂玻璃） */}
+                <SurfaceCard
+                  forceFrosted
+                  blur
+                  blurAmount={50}
+                  blurRounds={6}
+                  tintOpacity={0.8}
+                  elevation={0}
+                  radius={cardRadius()}
+                  style={styles.glassPanel}>
+                  <View style={styles.glassPanelInner}>
+                    <Text style={styles.exportHeaderTitle}>
+                      {l10n.settings.exportOptions}
+                    </Text>
+                    <View style={styles.settingItemContainer}>
+                      {/* Legacy Export */}
+                      <View style={styles.switchContainer}>
+                        <View style={styles.textContainer}>
+                          <View style={styles.labelWithIconContainer}>
+                            <ShareIcon
+                              width={20}
+                              height={20}
+                              style={styles.settingIcon}
+                              stroke={theme.colors.onSurface}
+                            />
+                            <Text
+                              variant="titleMedium"
+                              style={styles.textLabel}>
+                              {l10n.settings.exportLegacyChats}
+                            </Text>
+                          </View>
+                          <Text
+                            variant="labelSmall"
+                            style={styles.textDescription}>
+                            {l10n.settings.exportLegacyChatsDescription}
+                          </Text>
+                        </View>
+                        <Button
+                          mode="text"
+                          textColor={theme.colors.primary}
+                          onPress={async () => {
+                            try {
+                              await exportLegacyChatSessions();
+                            } catch {
+                              Alert.alert(
+                                'Export Error',
+                                'Failed to export legacy chat sessions. The file may not exist.',
+                              );
+                            }
+                          }}
+                          style={[
+                            glassButton(theme, 'outlined'),
+                            styles.menuButton,
+                          ]}>
+                          {l10n.settings.exportButton}
+                        </Button>
+                      </View>
+                    </View>
+                  </View>
+                </SurfaceCard>
+
                 {/* Cache & Storage Settings - iOS only (for Shortcuts) */}
                 {Platform.OS === 'ios' &&
                   renderGroupTitle(l10n.settings.cacheStorageTitle)}
@@ -3495,7 +4921,7 @@ export const SettingsScreen: React.FC = observer(() => {
                   <SurfaceCard
                     scaleOnAnyTouch
                     paper
-                    elevation={2}
+                    elevation={0}
                     style={styles.card}>
                     <Card.Content style={styles.cardContent}>
                       <View style={styles.settingItemContainer}>
@@ -3597,66 +5023,6 @@ export const SettingsScreen: React.FC = observer(() => {
                     </Card.Content>
                   </SurfaceCard>
                 )}
-
-                <PurchasesCard onSignInPress={() => setShowAuthSheet(true)} />
-              </>
-            )}
-            {/* 分组：数据 */}
-            {subPage === 'data' && (
-              <>
-                {/* Export Options */}
-                <SurfaceCard
-                  scaleOnAnyTouch
-                  paper
-                  elevation={0}
-                  style={styles.card}>
-                  <Card.Title title={l10n.settings.exportOptions} />
-                  <Card.Content style={styles.cardContent}>
-                    <View style={styles.settingItemContainer}>
-                      {/* Legacy Export */}
-                      <View style={styles.switchContainer}>
-                        <View style={styles.textContainer}>
-                          <View style={styles.labelWithIconContainer}>
-                            <ShareIcon
-                              width={20}
-                              height={20}
-                              style={styles.settingIcon}
-                              stroke={theme.colors.onSurface}
-                            />
-                            <Text
-                              variant="titleMedium"
-                              style={styles.textLabel}>
-                              {l10n.settings.exportLegacyChats}
-                            </Text>
-                          </View>
-                          <Text
-                            variant="labelSmall"
-                            style={styles.textDescription}>
-                            {l10n.settings.exportLegacyChatsDescription}
-                          </Text>
-                        </View>
-                        <Button
-                          mode="outlined"
-                          onPress={async () => {
-                            try {
-                              await exportLegacyChatSessions();
-                            } catch {
-                              Alert.alert(
-                                'Export Error',
-                                'Failed to export legacy chat sessions. The file may not exist.',
-                              );
-                            }
-                          }}
-                          style={[
-                            {borderWidth: 1, borderColor: buttonRing(theme)},
-                            styles.menuButton,
-                          ]}>
-                          {l10n.settings.exportButton}
-                        </Button>
-                      </View>
-                    </View>
-                  </Card.Content>
-                </SurfaceCard>
               </>
             )}
             {/* 布局 */}
@@ -3667,7 +5033,7 @@ export const SettingsScreen: React.FC = observer(() => {
                   paper
                   elevation={0}
                   style={styles.card}>
-                  <Card.Title title="资源下载按钮" />
+                  <Card.Title title="首页快捷卡片" />
                   <Card.Content style={styles.cardContent}>
                     <View style={styles.settingItemContainer}>
                       <View style={styles.switchContainer}>
@@ -3682,13 +5048,13 @@ export const SettingsScreen: React.FC = observer(() => {
                             <Text
                               variant="titleMedium"
                               style={styles.textLabel}>
-                              主页显示「模型下载直达」
+                              主页显示「模型扩展坞」
                             </Text>
                           </View>
                           <Text
                             variant="labelSmall"
                             style={styles.textDescription}>
-                            开启后，主页快捷入口下方显示模型下载直达入口
+                            开启后，主页「快捷入口」下的两张卡片（含小标题）都会显示；关闭则整块隐藏
                           </Text>
                         </View>
                         <Switch
@@ -3703,7 +5069,7 @@ export const SettingsScreen: React.FC = observer(() => {
             )}
           </KeyboardAwareScrollView>
         </TouchableWithoutFeedback>
-      </Animated.View>
+      </Reanimated.View>
       <HFTokenSheet
         isVisible={showHfTokenDialog}
         onDismiss={() => setShowHfTokenDialog(false)}
@@ -3745,6 +5111,19 @@ export const SettingsScreen: React.FC = observer(() => {
               testID={`style-option-${opt.value}`}
               style={[styles.langItem, active && styles.sheetItemActive]}
               onPress={() => {
+                // 只在「用户手动、且当前不是液态玻璃」时弹风险提醒。
+                if (
+                  opt.value === 'liquid-glass' &&
+                  uiStore.themeStyle !== 'liquid-glass'
+                ) {
+                  // Popover 是 RN 原生 Modal，会盖在 Portal 弹窗之上：
+                  // 先收起选择器，等它卸载完再弹确认框。
+                  closeStylePicker();
+                  liquidGlassWarningTimer.current = setTimeout(() => {
+                    setShowLiquidGlassWarning(true);
+                  }, 350);
+                  return;
+                }
                 uiStore.setThemeStyle(opt.value);
                 closeStylePicker();
               }}
@@ -3757,6 +5136,37 @@ export const SettingsScreen: React.FC = observer(() => {
           );
         })}
       </Popover>
+
+      {/* 手动切换「液态玻璃」前的性能风险提醒（2026-11-15）。
+          默认主题是 MIUIX 磨砂，只有用户主动选液态玻璃才会走到这里。 */}
+      <Dialog
+        testID="liquid-glass-warning-dialog"
+        visible={showLiquidGlassWarning}
+        onDismiss={() => setShowLiquidGlassWarning(false)}
+        title="切换到液态玻璃？"
+        style={{width: '66%', maxWidth: 340}}
+        contentStyle={{paddingHorizontal: 20}}
+        actionButtonStyle={{minWidth: 88}}
+        actions={[
+          {
+            label: '取消',
+            mode: 'text',
+            onPress: () => setShowLiquidGlassWarning(false),
+          },
+          {
+            label: '仍然切换',
+            mode: 'contained',
+            onPress: () => {
+              uiStore.setThemeStyle('liquid-glass');
+              setShowLiquidGlassWarning(false);
+            },
+          },
+        ]}>
+        <Text
+          style={[styles.textDescription, {lineHeight: 20, marginTop: 0}]}>
+          液态玻璃实时渲染、更耗性能，低配机型可能卡顿。随时可改回。
+        </Text>
+      </Dialog>
 
       {/* 界面语言选择器：贴在「界面语言」那行下拉箭头正下方的小面板，列表可翻页 */}
       <Modal
@@ -3972,6 +5382,57 @@ export const SettingsScreen: React.FC = observer(() => {
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+      </Modal>
+
+      {/* 官网更新：APK 下载进度（可取消）。放在最后，盖住所有选择器面板 */}
+      <Modal
+        visible={updateDownloading !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={cancelActiveApkDownload}>
+        <View style={styles.updateOverlay}>
+          <SurfaceCard
+            scaleOnAnyTouch
+            radius={22}
+            blur
+            style={styles.updateDialog}
+            contentStyle={styles.updateDialogInner}>
+            <Text style={styles.updateDialogTitle}>正在下载安装包</Text>
+            <Text style={styles.updateDialogPercent}>
+              {Math.round(updateProgress.ratio * 100)}%
+            </Text>
+            <View style={styles.updateProgressTrack}>
+              <View
+                style={[
+                  styles.updateProgressFill,
+                  {
+                    width: `${Math.max(
+                      updateProgress.ratio > 0 ? 2 : 0,
+                      updateProgress.ratio * 100,
+                    )}%`,
+                  },
+                ]}
+              />
+            </View>
+            <Text style={styles.updateDialogMeta}>
+              {(updateProgress.bytesWritten / 1024 / 1024).toFixed(1)} MB
+              {updateProgress.contentLength > 0
+                ? ` / ${(updateProgress.contentLength / 1024 / 1024).toFixed(1)} MB`
+                : ''}
+              {updateDownloading?.version
+                ? ` · v${updateDownloading.version}`
+                : ''}
+            </Text>
+            <Button
+              mode="text"
+              textColor={theme.colors.primary}
+              onPress={cancelActiveApkDownload}
+              style={styles.updateCancelButton}>
+              取消下载
+            </Button>
+          </SurfaceCard>
+        </View>
       </Modal>
     </SafeAreaView>
   );

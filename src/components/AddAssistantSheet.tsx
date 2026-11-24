@@ -53,13 +53,13 @@ export interface AddAssistantSheetProps {
  *  - `list`  选模板（通用/翻译/写作/编程/学习/自定义）—— **整张卡片可点**
  *  - `edit`  自定义模式：填名字 + 系统提示词
  *
- * 2026-10-19：按用户要求去掉卡片上的「使用」按钮，改为点整张卡片；
+ * 去掉卡片上的「使用」按钮，改为点整张卡片；
  * 并且再次打开时要能看出哪个助手「正在使用中」。
  *
- * 2026-10-27：点一下选中、**再点一下同一个助手即关闭**（取消绑定）。
+ * 点一下选中、**再点一下同一个助手即关闭**（取消绑定）。
  * 关闭后会话回到无助手状态，用模型自身的默认系统提示词。
  *
- * 2026-10-22：gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
+ * gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
  * 采不到壁纸 → 弹窗内全部显白。改用 AnimatedSheet 的 inPage 模式
  * （页面内覆盖层，capture root 是页面 Screen），面板走 SheetGlass
  * 真玻璃，卡片/输入框/小字全部玻璃化。
@@ -138,6 +138,84 @@ export const AddAssistantSheet: React.FC<AddAssistantSheetProps> = ({
     ]);
   };
 
+  /** 模板卡片（含「自定义」）：抽出来，方便把「自定义」单独提到列表最前 */
+  const renderTplCard = (tpl: (typeof ASSISTANT_TEMPLATES)[number]) => {
+    const isCustom = tpl.key === 'custom';
+    const inUse = activePalName === tpl.name;
+    const existing = existingPals.find(p => p.name === tpl.name);
+
+    return (
+      <SurfaceCard
+        key={tpl.key}
+        testID={`assistant-template-${tpl.key}`}
+        activeOpacity={0.7}
+        onPress={() => {
+          if (isCustom) {
+            startCustom();
+            return;
+          }
+          if (inUse) {
+            onSelectPal?.(undefined);
+            close();
+            return;
+          }
+          if (existing) {
+            onSelectPal?.(existing.id);
+            close();
+            return;
+          }
+          onCreate({
+            name: tpl.name,
+            systemPrompt: tpl.systemPrompt,
+          })
+            .then(close)
+            .catch(() => {});
+        }}
+        contentStyle={styles.cardInner}
+        style={[styles.card, {backgroundColor: cardBg(theme)}]}
+        tint={theme.dark ? undefined : '#FFFFFF'}
+        tintOpacity={theme.dark ? 0.3 : 0.55}
+        rimWidth={1.6}>
+        <View style={styles.iconWrap}>
+          <AppIcon name={tpl.icon} size={20} color={theme.colors.primary} />
+        </View>
+        <View style={styles.body}>
+          <View style={styles.titleLine}>
+            <Text style={[styles.name, {color: theme.colors.onSurface}]}>
+              {tpl.name}
+            </Text>
+            {inUse ? (
+              <View style={styles.badge}>
+                <AppIcon
+                  name="check"
+                  size={14}
+                  color="#059669"
+                  strokeWidth={2.4}
+                />
+                <Text style={styles.badgeText}>使用中</Text>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.descRow}>
+            <Text
+              style={[
+                styles.descInline,
+                {color: theme.colors.onSurfaceVariant},
+              ]}
+              numberOfLines={1}>
+              {tpl.description}
+            </Text>
+            <AppIcon
+              name="chevronRight"
+              size={18}
+              color={theme.colors.onSurfaceVariant}
+            />
+          </View>
+        </View>
+      </SurfaceCard>
+    );
+  };
+
   const glassOn = uiStore.themeStyle === 'liquid-glass';
   const glassBtnOutlined = glassButton(theme);
   const glassBtnFilled = glassButton(theme, 'filled');
@@ -177,7 +255,7 @@ export const AddAssistantSheet: React.FC<AddAssistantSheetProps> = ({
 
         {/* 一句话说清「助手」是什么：只在列表页展示。
             进入「自定义」编辑页时由下方合并后的提示胶囊统一说明，
-            避免两枚胶囊叠在顶部（用户反馈「两句话合并成一个胶囊」）。 */}
+            避免两枚胶囊叠在顶部（两句话合并成一个胶囊）。 */}
         {mode === 'list' ? (
           <PillLabel style={styles.introPill} radius={12} rimWidth={1.4}>
             <Text
@@ -191,9 +269,12 @@ export const AddAssistantSheet: React.FC<AddAssistantSheetProps> = ({
         ) : null}
 
         {mode === 'list' ? (
-          <ScrollView contentContainerStyle={styles.list}>
-            {/* 活动中的自定义助手（名字不在模板里）：模板列表没有对应卡，单独置顶标「使用中」 */}
-            {/* 已创建的自定义助手：常驻列出，可一键切换 / 删除（除手动删除外永久保留） */}
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.list}>
+            {/* 1. 「添加自定义助手」放最前：新建入口最常用，不用滑到底找 */}
+            {ASSISTANT_TEMPLATES.filter(t => t.key === 'custom').map(
+              renderTplCard,
+            )}
+            {/* 2. 已创建的自定义助手：常驻列出，可一键切换 / 删除 */}
             {customPals.length > 0 ? (
               <Text
                 style={[
@@ -271,7 +352,8 @@ export const AddAssistantSheet: React.FC<AddAssistantSheetProps> = ({
               );
             })}
 
-            {ASSISTANT_TEMPLATES.map(tpl => {
+            {/* 3. 其它预设模板（「自定义」已在最前单独渲染） */}
+            {ASSISTANT_TEMPLATES.filter(t => t.key !== 'custom').map(tpl => {
               const isCustom = tpl.key === 'custom';
               // 选中的模板名 == 当前使用中的助手名 → 标「使用中」
               const inUse = activePalName === tpl.name;
@@ -444,9 +526,10 @@ const styles = StyleSheet.create({
     bottom: '5%',
     // 原 gorhom Sheet 的 snapPoints=['75%']
     maxHeight: '75%',
-    paddingTop: 14,
+    // 标题距顶/侧边太近：14 → 32，左右 20 → 22
+    paddingTop: 32,
     paddingBottom: 20,
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
   },
   header: {
     flexDirection: 'row',
@@ -470,6 +553,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
+  // 列表可上下翻：卡片放大后一屏放不下，需要滚动
+  scroll: {
+    flexShrink: 1,
+  },
   list: {
     paddingBottom: 8,
     gap: 10,
@@ -489,9 +576,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 16,
-    // 单行布局，再压扁：上下 8→7（整卡 ≈44 高）
-    paddingVertical: 7,
-    paddingHorizontal: 12,
+    // 卡片再放大：上下 7 → 15（整卡 ≈60 高），更舒展
+    paddingVertical: 15,
+    paddingHorizontal: 14,
   },
   // 玻璃模式下 onPress 卡的内容外层是 TouchableOpacity(flex:1)，横排在这层补
   cardInner: {

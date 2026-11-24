@@ -1,8 +1,9 @@
 import React from 'react';
-import {StyleProp, TextStyle, ViewStyle} from 'react-native';
+import {StyleProp, StyleSheet, TextStyle, ViewStyle} from 'react-native';
 import {TextInput, TextInputProps} from 'react-native-paper';
 
 import {useTheme} from '../../hooks';
+import {solidCardMode, solidInsetBg, solidOutline} from '../../theme/cards';
 import {SurfaceCard} from './GlassSurface';
 
 /**
@@ -15,16 +16,28 @@ import {SurfaceCard} from './GlassSurface';
  * 文字是玻璃上信息密度最高的内容，糊得不够时背后的壁纸会和文字互相干扰，
  * 所以输入框单独用一档更重的参数，而不是跟卡片共用。
  *
- * ⚠️ cursorColor 必须显式给：玻璃模式下外层 SurfaceCard 会剥掉
+ * cursorColor 必须显式给：玻璃模式下外层 SurfaceCard 会剥掉
  * TextInput 的默认背景，Paper 的光标色继承链断掉，不设就是透明/黑，
  * 用户看到的就是「能打字、找不到光标」。
  *
- * 非玻璃模式（MIUIX / 标准）：外层 SurfaceCard 原样渲染成「浅灰圆角填充区」，
- * TextInput 走 flat 无边框无下划线，观感接近 Material 的 filled text field，
- * 两种风格都不需要调用方写分支。
- *
- * ⚠️ 外层 `style` 是玻璃容器样式（圆角/内边距/外边距），
+ * 外层 `style` 是玻璃容器样式（圆角/内边距/外边距），
  *    输入文字本身的样式走 `inputStyle`。
+ *
+ * ## 修复：MIUIX 关磨砂后输入框「和背景连成一片」
+ *
+ * 根因：`SurfaceCard` 把「传了 tintOpacity / blur / tint / forceFrosted」
+ * 当作**显式玻璃豁免**（注释里连输入框一起列进去了），所以关磨砂时
+ * 输入框仍走玻璃路径：style 里的 backgroundColor 被剥掉、换成半透明
+ * 磨砂色，压在同为浅色的外层实底卡片上，两层叠加后色差极小，又拿不到
+ * 实底分支补的发丝描边 —— 用户看到的就是「分不清输入框在哪里」。
+ *
+ * 做法与 `ChatInput` 的实底输入框一致（项目既定方案）：
+ *   1. 实底模式**撤掉所有显式玻璃 props**（tintOpacity / tint / blur /
+ *      forceFrosted），让 SurfaceCard 的 explicitGlass=false → 回落实底分支；
+ *   2. 在容器 style 上补 `solidInsetBg`（浅 #EFF1F6 / 深 #262A32，
+ *      比卡片低一档）+ `solidOutline` 发丝描边，重建层级。
+ * 保留 SurfaceCard 本身，不绕过它 —— 它对子节点的圆角注入等处理仍然生效。
+ * 只影响输入框；AI 回答框、用户气泡、弹窗面板的磨砂效果一律不动。
  */
 export const GlassTextField: React.FC<
   {
@@ -70,16 +83,40 @@ export const GlassTextField: React.FC<
   ...rest
 }) => {
   const theme = useTheme();
+  const solid = solidCardMode();
+
+  // MIUIX 关磨砂（不透明磨砂板）：容器内嵌色阶 + 发丝描边。
+  // backgroundColor 会被 SurfaceCard 的材质分支剥掉，所以真正的内嵌色
+  // 通过下面 `tint={solidInsetBg(theme)}` 传给材质面；这里保留是为了
+  // 兼容其它风格 / 早期路径，并让描边生效。
+  const containerStyle: StyleProp<ViewStyle> = solid
+    ? [
+        style,
+        {
+          backgroundColor: solidInsetBg(theme),
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: solidOutline(theme),
+        },
+      ]
+    : style;
+
   return (
     <SurfaceCard
-      style={style}
-      glassType={glassType}
-      tintOpacity={tintOpacity}
-      tint={tint}
-      blur={blur}
+      style={containerStyle}
+      // 实底模式必须把这些全部撤掉：SurfaceCard 只要看到其中任意一个
+      // 非 undefined，就判定为「显式玻璃」而继续走玻璃路径。
+      glassType={solid ? undefined : glassType}
+      tintOpacity={solid ? undefined : tintOpacity}
+      // 关磨砂：内嵌色作为自定义色交给不透明磨砂板，输入框比卡片低一档；
+      // 开磨砂 / 其它风格沿用调用方的 tint。
+      tint={solid ? solidInsetBg(theme) : tint}
+      blur={solid ? undefined : blur}
       blurAmount={blurAmount}
       blurRounds={blurRounds}
-      forceFrosted={forceFrosted}>
+      forceFrosted={solid ? false : forceFrosted}
+      // MIUIX 开磨砂：输入框走「薄材质」档（底更实、阴影/颗粒更轻），
+      // 保证文字密度最高的控件仍然清晰；其它风格下这个 prop 不生效。
+      materialLevel="thin">
       <TextInput
         mode="flat"
         underlineColor="transparent"

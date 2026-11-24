@@ -14,8 +14,8 @@ import {SidebarContent} from '../SidebarContent';
 import {chatSessionStore} from '../../../store';
 
 const ChatScreen = () => <Text>Chat Screen</Text>;
-const ModelsScreen = () => <Text>Models Screen</Text>;
-const SettingsScreen = () => <Text>Settings Screen</Text>;
+const BenchmarkScreen = () => <Text>Benchmark Screen</Text>;
+const DevToolsScreen = () => <Text>Dev Tools Screen</Text>;
 
 const Drawer = createDrawerNavigator();
 
@@ -27,8 +27,10 @@ const TestNavigator = () => (
   <NavigationContainer>
     <Drawer.Navigator drawerContent={renderSidebarContent}>
       <Drawer.Screen name="Chat" component={ChatScreen} />
-      <Drawer.Screen name="Models" component={ModelsScreen} />
-      <Drawer.Screen name="Settings" component={SettingsScreen} />
+      {/* 侧栏改版后只剩「基准测试」「问题反馈」两个功能入口，
+          聊天/模型/设置改由底部主导航进入，因此这里按现状注册。 */}
+      <Drawer.Screen name="Benchmark" component={BenchmarkScreen} />
+      <Drawer.Screen name="Dev Tools" component={DevToolsScreen} />
     </Drawer.Navigator>
   </NavigationContainer>
 );
@@ -52,12 +54,12 @@ describe('SidebarContent Component', () => {
   });
 
   it('navigates to Chat screen when a session is pressed', async () => {
-    const {getByText, queryByText} = render(<TestNavigator />);
+    const {getByText, getByTestId, queryByText} = render(<TestNavigator />);
 
-    // Navigate to a differnet page (as the default is chat screen)
-    fireEvent.press(getByText('Models'));
+    // Navigate to a different page (as the default is chat screen)
+    fireEvent.press(getByTestId('drawer-item-benchmark'));
     expect(queryByText('Chat Screen')).toBeNull();
-    expect(getByText('Models Screen')).toBeTruthy();
+    expect(getByText('Benchmark Screen')).toBeTruthy();
 
     // Pressing a session should navigate to the Chat screen
     fireEvent.press(getByText('Session 1'));
@@ -67,17 +69,16 @@ describe('SidebarContent Component', () => {
   });
 
   it('navigates to correct screen from drawer items', () => {
-    const {getByText, queryByText} = render(<TestNavigator />);
+    const {getByText, getByTestId, queryByText} = render(<TestNavigator />);
 
-    // Ensure the Models screen is rendered by pressing the 'Models' drawer item
-    fireEvent.press(getByText('Models'));
-    expect(getByText('Models Screen')).toBeTruthy();
+    // 抽屉里的功能入口（testID 比文案稳，文案会随语言变）
+    fireEvent.press(getByTestId('drawer-item-benchmark'));
+    expect(getByText('Benchmark Screen')).toBeTruthy();
     expect(queryByText('Chat Screen')).toBeNull();
 
-    // Ensure the Settings screen is rendered by pressing the 'Settings' drawer item
-    fireEvent.press(getByText('Settings'));
-    expect(getByText('Settings Screen')).toBeTruthy();
-    expect(queryByText('Models Screen')).toBeNull();
+    fireEvent.press(getByTestId('drawer-item-dev-tools'));
+    expect(getByText('Dev Tools Screen')).toBeTruthy();
+    expect(queryByText('Benchmark Screen')).toBeNull();
   });
 
   describe('Selection Mode', () => {

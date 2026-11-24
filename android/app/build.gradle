@@ -67,7 +67,8 @@ react {
  */
 // R8 混淆 + 裁剪：release 的 Java/Kotlin 层不混淆时反编译即读（jadx 一键
 // 还原）。开启后配合 Hermes 字节码（JS 层），逆向成本大幅提高。
-def enableProguardInReleaseBuilds = false
+// 2026-11-10：面向用户发布，开启。配套 keep 规则见 proguard-rules.pro。
+def enableProguardInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -90,10 +91,18 @@ android {
     namespace "com.pocketpal"
     defaultConfig {
         applicationId "com.pocketpalai"
+
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 172
-        versionName "1.19.21-test"
+        // release 用正式 versionCode（人工递增）；debug 变体在下面
+        // applicationVariants 里被时间戳覆盖，两者互不影响。
+        // 202(1.20.1)：安全加固补丁版（控件树注入包裹 / 深链字段限长 /
+        // PRoot 软链校验 / 相机解码采样 / 反馈入口 / JPush 幂等）。
+        // 必须比已发的 201 大，官网「检查更新」才能识别出新版本。
+        versionCode 202
+        versionName "1.20.1"
+        // 极光推送 JPush：AppKey/Channel 通过 manifestPlaceholders 注入到 SDK 的 meta-data
+        manifestPlaceholders = [JPUSH_APPKEY: "6418239ea5db303b4c079337", JPUSH_CHANNEL: "developer-default"]
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -115,21 +124,50 @@ android {
             keyPassword 'android'
         }
         release {
-            // Read signing credentials from .env file or environment variables
-            def releaseStorePassword = project.env.get("APP_RELEASE_STORE_PASSWORD") ?: System.getenv("APP_RELEASE_STORE_PASSWORD")
-            def releaseKeyPassword = project.env.get("APP_RELEASE_KEY_PASSWORD") ?: System.getenv("APP_RELEASE_KEY_PASSWORD")
+            // ⚠️ 2026-11-11 红队审计修复:签名凭据绝不能进 .env ——
+            // react-native-config 会把 .env 的所有变量烤进 BuildConfig,
+            // 而 BuildConfig 随 APK 分发,一条 grep 就能提取出 keystore 密码
+            // (红队实测:从反编译产物中一条 grep 提取出两个密码)。
+            // 现改从 android/keystore.properties(gitignore)读取,仅构建期可见。
+            def ksProps = new Properties()
+            // rootProject.projectDir 是 android/，所以凭据文件实际路径是
+            // android/keystore.properties。兼容两个位置，避免配置换目录后
+            // 静默读不到凭据、release 被签成 debug（2026-11-11 实测踩过）。
+            def ksFile = rootProject.file("keystore.properties")
+            if (!ksFile.exists()) {
+                ksFile = rootProject.file("app/keystore.properties")
+            }
+            if (ksFile.exists()) {
+                ksFile.withInputStream { ksProps.load(it) }
+            }
+            def releaseStorePassword = ksProps.getProperty("storePassword") ?: System.getenv("APP_RELEASE_STORE_PASSWORD")
+            def releaseKeyPassword = ksProps.getProperty("keyPassword") ?: System.getenv("APP_RELEASE_KEY_PASSWORD")
 
             if (releaseStorePassword && releaseKeyPassword) {
-                storeFile file("pocketpal-release-key.keystore")
+                storeFile file(ksProps.getProperty("storeFile") ?: "pocketpal-release-key.keystore")
                 storePassword releaseStorePassword
-                keyAlias "pocketpal_key_alias"
+                keyAlias ksProps.getProperty("keyAlias") ?: "pocketpal_key_alias"
                 keyPassword releaseKeyPassword
             }
         }
     }
+    androidResources {
+        // AGP 8.9 API：只保留中英文资源，剔除三方库携带的几十种语言资源。
+        // App 内文案全在自有 i18n JSON，不受影响。
+        localeFilters += ["zh", "zh-rCN", "en"]
+    }
+
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            // 传 -PdebugUseReleaseSigning 时改用正式签名打包：
+            // debug 包与手机上的正式包同 key → 可以 `adb install -r` 直接覆盖，
+            // 不用卸载、不清本地数据；同时仍是 debuggable，能连 Metro 热重载。
+            // 不传该参数时行为与原来完全一致。
+            if (project.hasProperty("debugUseReleaseSigning")
+                    && signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             // RN dev menu + Metro-served JS. Mirrors BuildConfig.DEBUG but
             // is independent of `debuggable`, so `releaseE2e` (which sets
             // debuggable=true for `adb run-as`) can still pin to false.
@@ -138,14 +176,18 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            // Only use release signing config if credentials are available, otherwise use debug
-            if (signingConfigs.release.storeFile != null) {
-                signingConfig signingConfigs.release
-            } else {
-                // Fall back to debug signing for CI builds without credentials
-                signingConfig signingConfigs.debug
-                println "Warning: Release signing credentials not found, using debug keystore"
+            // ⚠️ 发布包必须正式签名。以前缺凭据会静默回退 debug 签名，
+            // 打出的「release 包」既覆盖不了用户手机上的正式包，也不能分发，
+            // 而且只有一行 println 很难发现。改为直接让构建失败。
+            // E2E 变体在下面显式用 signingConfigs.debug，不受影响。
+            if (signingConfigs.release.storeFile == null) {
+                throw new GradleException(
+                    "Release 签名凭据缺失：请检查 android/keystore.properties" +
+                    "（storePassword/keyPassword/storeFile/keyAlias）或环境变量" +
+                    " APP_RELEASE_STORE_PASSWORD / APP_RELEASE_KEY_PASSWORD。" +
+                    " 发布包禁止回退 debug 签名。")
             }
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             // 资源收缩：无引用的资源/字符串从 APK 里剔除（配合 R8）
             // 注意：shrinkResources 依赖 minifyEnabled；关混淆时这里也必须关。
@@ -215,7 +257,29 @@ android {
     packagingOptions {
         jniLibs {
             useLegacyPackaging = true
+            // 2026-11-13 体积优化(-10MB 压缩后):剔除 llama.rn 用不到的 CPU 变体。
+            // 加载链(RNLlama.java loadNative)按 CPU 特性择优,缺失时逐级回落:
+            //   hexagon_opencl → dotprod_i8mm → dotprod → i8mm → v8_2(fp16) → v8 → 基座
+            // ① hexagon_opencl(4.8MB):需 dotprod+i8mm+Hexagon HTP v73/75/79/81+Adreno
+            //   同时满足。小米12=8Gen1=HTP v69 不在列表、荣耀=麒麟 —— 全部测试机
+            //   与绝大多数存量机型都不可能命中;即便命中,资产已剔除、加载失败自动
+            //   回落 dotprod_i8mm,功能零变化。
+            // ② i8mm(4.2MB):仅「有 i8mm 却无 dotprod」的设备会用到 —— 该组合在
+            //   armv8.4 才标配 i8mm,而 dotprod 是 armv8.2 起标配,现实机型不存在;
+            //   万一命中回落 v8_2(fp16),同样能跑。
+            excludes += [
+                "lib/arm64-v8a/librnllama_v8_2_dotprod_i8mm_hexagon_opencl.so",
+                "lib/arm64-v8a/librnllama_v8_2_i8mm.so",
+            ]
         }
+        // Hexagon HTP DSP 后端库(按 8Gen2/8Gen3/8sGen3/8Elite 分版本,共 1.6MB)。
+        // 与上面的 hexagon_opencl 变体配套;RNLlama.extractHtpLibrariesFromAssets
+        // 找不到时只打一条 log 警告并禁用 Hexagon 后端 —— 主链路不受影响。
+        // 2026-11-13 打包实测:PackagingOptions 没有 assets() 这个 DSL 块,
+        // 写成 assets { excludes += ... } 会让 :app 配置阶段直接失败
+        // (Could not find method assets()),整个 release 构建打不出来。
+        // 本版先不剔这 1.6MB;要剔请改用 resources { excludes += ... },
+        // 并实测 APK 内资产确实消失,别再写 assets()。
     }
 
     // 2026-10-20：debug 变体不要把 index.android.bundle 打进 assets。
@@ -227,6 +291,14 @@ android {
     // 所以这里从源头上删掉。
     applicationVariants.all { variant ->
         if (variant.buildType.name == "debug") {
+            // debug 用时间戳 versionCode：保证 `adb install -r` 覆盖安装永不
+            // 被版本号拦住。release 不覆盖，保留 defaultConfig 里的正式
+            // versionCode（人工递增），发布包才有稳定可读的版本号。
+            def tsVersion = (int) (System.currentTimeMillis() / 1000L)
+            variant.outputs.each { output ->
+                output.versionCodeOverride = tsVersion
+            }
+            // 热重载开发包：删掉内联 bundle，强制走 Metro（dev 模式从开发服务器拉代码）。
             variant.mergeAssetsProvider.configure {
                 doLast {
                     def bundleFile = file("${outputDir.get().asFile}/index.android.bundle")
@@ -241,8 +313,24 @@ android {
 }
 
 dependencies {
+    implementation "dev.rikka.shizuku:api:13.1.5"
+    implementation "dev.rikka.shizuku:provider:13.1.5"
+
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+
+    // 图生图/局部重绘的来源图预处理要读 EXIF 旋转信息（prepareInitImage）。
+    // react-native-image-picker 虽带此库但 implementation 不透传，编译期不可见。
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // 极光推送 JPush（原生 SDK 直连，绕开新架构下不兼容的 RN 封装）
+    implementation("cn.jiguang.sdk:jpush:6.3.0")
+    implementation("cn.jiguang.sdk:jcore:5.6.0")
+
+    // Linux 沙箱（PRoot）：rootfs tar.gz 解包（探针方案的 P1，见 docs/linux-sandbox-proot-方案.md）
+    implementation("org.apache.commons:commons-compress:1.26.0")
+    implementation("commons-io:commons-io:2.15.1")
+    implementation("org.apache.commons:commons-lang3:3.14.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

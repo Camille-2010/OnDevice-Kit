@@ -1,25 +1,31 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {BackHandler, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {Icon} from 'react-native-paper';
 import {observer} from 'mobx-react-lite';
+import Reanimated from 'react-native-reanimated';
 
 import {useTheme} from '../../hooks';
 import {Entrance} from '../../components/Entrance';
+import {usePageFade, PAGE_FADE} from '../../components/PageFade';
+import {MOTION_ENABLED} from '../../utils/disableMotion';
 import {cardBg, cardRadius} from '../../theme/cards';
 import {Theme} from '../../utils/types';
 import {GptSovitsPyTorchScreen} from './GptSovitsPyTorchScreen';
-import {GptSovitsOnnxScreen} from './GptSovitsOnnxScreen';
 import {GsvOnnxLocalScreen} from './GsvOnnxLocalScreen';
 import {SurfaceCard} from '../../components/GlassSurface';
 
-type Page = 'menu' | 'pytorch' | 'onnx' | 'onnxLocal';
+type Page = 'menu' | 'cloud' | 'onnxLocal';
 
 /**
  * GPT-SoVITS · 引擎选择页（更多页入口）。
  *
- * 两个入口：
- *  · 原生 PyTorch —— 本地引擎与云端 api_v2 都能真跑，带设备性能预判。
- *  · Mini ONNX —— 轻量 ONNX 推理，本地/云端可切换。
+ * 两个入口，按「算力在哪」划分：
+ *  · 端侧 ONNX（本机推理）—— 完整 GPT-SoVITS v2 跑在手机上（bert/gpt/sovits
+ *    四个 ONNX），离线可用；默认角色「阿罗娜」的角色包随 APK 自带，权重约
+ *    1GB 需一次性导入/下载。实现见 GsvOnnxStore。
+ *  · 云端服务端（api_v2）—— 推理在电脑 / 服务器上，手机遥控：切权重、
+ *    管角色包、合成播放，还能内嵌打开 9872 的 Gradio 推理网页。
+ *    实现见 GptSovitsStore。
  *
  * 【返回层级】
  *   App.tsx 的硬件返回只看得到 moreSub（'gptsovits'），看不到本页内部的
@@ -33,26 +39,83 @@ export const GptSovitsScreen: React.FC<{header?: React.ReactNode}> = observer(
     const styles = useMemo(() => createStyles(theme), [theme]);
     const [page, setPage] = useState<Page>('menu');
 
+    // 页内子页切换（menu ↔ onnxLocal/cloud）是组件自己的 state，不走 App 的
+    // moreSub 转场，所以以前点「端侧 ONNX」是硬切、没有动画。这里挂一条和
+    // 设置页/磁盘推理页同款的 PageFade：淡出 → 换内容 → 淡入浮起。
+    const pageFade = usePageFade();
+    const subBusy = useRef(false);
+    const subTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const switchPage = (next: Page) => {
+      if (next === page || subBusy.current) {
+        return;
+      }
+      subBusy.current = true;
+      let swapped = false;
+      const doSwap = () => {
+        if (swapped) {
+          return;
+        }
+        swapped = true;
+        setPage(next);
+        requestAnimationFrame(() => {
+          pageFade.playIn();
+          subBusy.current = false;
+        });
+      };
+      if (MOTION_ENABLED) {
+        pageFade.playOut(doSwap);
+        // 兜底：完成回调不来时（如 jest mock）也要换页，避免卡在淡出态
+        subTimer.current = setTimeout(
+          doSwap,
+          Math.round(PAGE_FADE.exit * 0.92),
+        );
+      } else {
+        doSwap();
+      }
+    };
+
+    useEffect(
+      () => () => {
+        if (subTimer.current) {
+          clearTimeout(subTimer.current);
+        }
+      },
+      [],
+    );
+
     // 只在子页拦截；menu 页返回 false，交给 App 的 backFromMoreSub 处理
     useEffect(() => {
       if (page === 'menu') {
         return;
       }
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        setPage('menu');
+        switchPage('menu');
         return true;
       });
       return () => sub.remove();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [page]);
 
-    if (page === 'pytorch') {
-      return <GptSovitsPyTorchScreen onBack={() => setPage('menu')} />;
-    }
-    if (page === 'onnx') {
-      return <GptSovitsOnnxScreen onBack={() => setPage('menu')} />;
+    // 统一的动画壳：三个分支都套它，页内切换时淡出→换内容→淡入浮起。
+    // renderToHardwareTextureAndroid 让逐帧只画纹理，不重绘整棵视图树。
+    const withFade = (node: React.ReactNode) => (
+      <Reanimated.View
+        renderToHardwareTextureAndroid={pageFade.hardwareTex}
+        style={[styles.fill, pageFade.animatedStyle]}>
+        {node}
+      </Reanimated.View>
+    );
+
+    if (page === 'cloud') {
+      return withFade(
+        <GptSovitsPyTorchScreen onBack={() => switchPage('menu')} />,
+      );
     }
     if (page === 'onnxLocal') {
-      return <GsvOnnxLocalScreen onBack={() => setPage('menu')} />;
+      return withFade(
+        <GsvOnnxLocalScreen onBack={() => switchPage('menu')} />,
+      );
     }
 
     const engines: {
@@ -66,26 +129,19 @@ export const GptSovitsScreen: React.FC<{header?: React.ReactNode}> = observer(
         key: 'onnxLocal',
         icon: 'phone',
         title: '端侧 ONNX（本机推理）',
-        desc: '手机离线运行完整 GPT-SoVITS，默认角色阿罗娜，需一次性导入约 1GB 模型',
-        onPress: () => setPage('onnxLocal'),
+        desc: '完整 GPT-SoVITS 跑在手机上，完全离线。默认角色「阿罗娜」已内置，权重约 1GB 一次性导入后即可随时合成',
+        onPress: () => switchPage('onnxLocal'),
       },
       {
-        key: 'pytorch',
-        icon: 'memory',
-        title: '原生 PyTorch',
-        desc: '连 GPT-SoVITS 服务端：WebUI + api_v2，功能最全',
-        onPress: () => setPage('pytorch'),
-      },
-      {
-        key: 'onnx',
-        icon: 'flash',
-        title: 'Mini ONNX',
-        desc: '本机引擎发声 + 云端 GPT-SoVITS，附性能预判',
-        onPress: () => setPage('onnx'),
+        key: 'cloud',
+        icon: 'server',
+        title: '云端服务端（api_v2）',
+        desc: '推理跑在电脑 / 服务器上，手机遥控切权重、管角色、合成播放。不占手机算力，音色与语言最全，但需要服务端在线',
+        onPress: () => switchPage('cloud'),
       },
     ];
 
-    return (
+    return withFade(
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -94,9 +150,8 @@ export const GptSovitsScreen: React.FC<{header?: React.ReactNode}> = observer(
         <View style={styles.content}>
           <SurfaceCard style={styles.descPill}>
             <Text style={styles.desc}>
-              选择推理引擎。原生 PyTorch 功能完整但更重；Mini ONNX 基于
-              GPT-SoVITS_minimal_inference，可在手机上把权重转为 ONNX
-              后再加速推理。
+              同一套 GPT-SoVITS 模型，两种跑法：想随时随地说就走「端侧
+              ONNX」，推理在这台手机上；想用服务器的算力、更多角色和多语言就走「云端服务端」。
             </Text>
           </SurfaceCard>
           {engines.map((item, idx) => (
@@ -114,7 +169,7 @@ export const GptSovitsScreen: React.FC<{header?: React.ReactNode}> = observer(
                   <Text style={styles.cardTitle}>{item.title}</Text>
                 </View>
                 <View style={styles.descRow}>
-                  <Text style={styles.cardDesc} numberOfLines={2}>
+                  <Text style={styles.cardDesc} numberOfLines={3}>
                     {item.desc}
                   </Text>
                   <Icon
@@ -127,13 +182,17 @@ export const GptSovitsScreen: React.FC<{header?: React.ReactNode}> = observer(
             </Entrance>
           ))}
         </View>
-      </ScrollView>
+      </ScrollView>,
     );
   },
 );
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    // 动画壳撑满父容器，三个子页统一从这里做淡入浮起。
+    fill: {
+      flex: 1,
+    },
     scroll: {
       flex: 1,
       backgroundColor: 'transparent',

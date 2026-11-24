@@ -1,5 +1,5 @@
 // GENERATED from onnx_arona_fp16/config.json symbol_to_id (GPT-SoVITS v2, 732 symbols).
-// Do not edit by hand; regenerate via F:/gsv-minimal/gen_app_data.py.
+// Do not edit by hand; regenerate via the toolchain gen_app_data.py.
 export const GSV_SYMBOL_TO_ID: ReadonlyArray<readonly [string, number]> = [
   ['!', 0],
   [',', 1],

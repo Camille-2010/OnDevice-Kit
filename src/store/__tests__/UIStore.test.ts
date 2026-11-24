@@ -1,5 +1,10 @@
 import {UIStore, uiStore} from '../UIStore';
 import {l10n, supportedLanguages} from '../../locales';
+import {
+  DISCLAIMER_SUMMARY,
+  LEGAL_SECTIONS,
+  LEGAL_VERSION,
+} from '../../content/legal';
 import {Appearance} from 'react-native';
 
 jest.mock('react-native/Libraries/Utilities/Appearance', () => ({
@@ -192,6 +197,32 @@ describe('UIStore', () => {
         selectedTopic: null,
         selectedModelId: null,
       });
+    });
+  });
+
+  describe('用户协议与免责声明', () => {
+    it('同意时记录当前协议版本，供升级后重新征求同意', () => {
+      uiStore.acceptDisclaimer();
+      expect(uiStore.disclaimerAccepted).toBe(true);
+      expect(uiStore.disclaimerAcceptedVersion).toBe(LEGAL_VERSION);
+    });
+
+    it('免责声明：开发者仅提供工具，用户自身行为后果自担（v2.3 口径）', () => {
+      const text = [
+        DISCLAIMER_SUMMARY,
+        ...LEGAL_SECTIONS.map(section => section.body),
+      ].join('');
+      // v2.3：按用户要求移除「不得免除法定责任 / 故意或重大过失」但书，
+      // 换成「开发者仅提供工具 + 用户行为自担」的总括条款。
+      expect(text).toContain('开发者仅提供软件工具');
+      expect(text).toContain('由您自行承担，与开发者无关');
+      // 旧但书必须已从全文移除（摘要、免责声明节、脚注三处）。
+      expect(text).not.toContain('故意或重大过失');
+      expect(text).not.toContain('不得免除');
+      // 云端披露仍在：密钥备份 / 自建服务端 / 手机操控引擎。
+      expect(text).toContain('自动云端保存');
+      expect(text).toContain('GPT-SoVITS api_v2');
+      expect(text).toContain('阿里云百炼');
     });
   });
 });

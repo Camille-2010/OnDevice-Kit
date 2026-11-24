@@ -7,7 +7,7 @@ export const turnBlockStyles = StyleSheet.create({
   blockSpacer: {marginTop: 4},
 });
 
-// 聊天气泡配色（参照用户 2026-10-20 提供的截图取色）：
+// 聊天气泡配色（参照截图取色）：
 // 用户气泡深青色（深浅主题一致，白字）；助手气泡浅色卡片。
 const BUBBLE_USER = '#1D6E75';
 const BUBBLE_ASSISTANT_LIGHT = '#F4F4F5';
@@ -36,7 +36,7 @@ const styles = ({
       marginLeft: 20,
     },
     contentContainer: {
-      // 2026-10-20 用户指定参照「轻格 LocalAI」截图：
+      // 用户指定参照「轻格 LocalAI」截图：
       // 用户气泡深青色、助手气泡浅灰卡片，四角统一圆角（去掉"尾巴"直角）。
       backgroundColor: currentUserIsAuthor
         ? BUBBLE_USER

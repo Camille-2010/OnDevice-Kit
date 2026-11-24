@@ -56,10 +56,10 @@ describe('语音克隆 / 音色转换 页面渲染冒烟', () => {
     expect(getByText('开始重读')).toBeTruthy();
   });
 
-  it('音色转换页：切到本地模式后显示音色选择与「本机无变声引擎」提示', () => {
+  it('音色转换页：切到本地模式后显示音色选择与端侧变声入口', () => {
     const {getByText} = render(<VoiceChangeScreen />);
     fireEvent.press(getByText('本地引擎'));
     expect(getByText('音色')).toBeTruthy();
-    expect(getByText(/本机没有变声引擎/)).toBeTruthy();
+    expect(getByText(/端侧真变声/)).toBeTruthy();
   });
 });

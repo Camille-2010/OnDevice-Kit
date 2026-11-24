@@ -47,6 +47,7 @@ class MockTTSStore {
   preview: jest.Mock;
   isPreviewingVoice: jest.Mock;
   isPreparingVoice: jest.Mock;
+  isPreparing: jest.Mock;
   stop: jest.Mock;
   setAutoSpeak: jest.Mock;
   setUserTTSOverride: jest.Mock;
@@ -102,6 +103,8 @@ class MockTTSStore {
     this.isPreviewingVoice = jest.fn().mockReturnValue(false);
     // VoicePickerView 会问「这个音色是不是在准备中」（首播前读嵌入）
     this.isPreparingVoice = jest.fn().mockReturnValue(false);
+    // 按 messageId 的「加载中」标记（生成语音页/变声页都用）
+    this.isPreparing = jest.fn().mockReturnValue(false);
     this.stop = jest.fn().mockResolvedValue(undefined);
     this.setAutoSpeak = jest.fn();
     this.setUserTTSOverride = jest.fn();

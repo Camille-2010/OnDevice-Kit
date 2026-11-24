@@ -36,6 +36,14 @@ class HFStore {
   queryConfig = true;
   hfToken: string | null = null;
   useHfToken: boolean = true; // Only applies when token is set
+  /**
+   * 是否仍在从系统密钥库读取令牌。
+   *
+   * 密钥库读取是异步的（Android Keystore 首次解锁可能耗时几十毫秒到百毫秒），
+   * 没有这个标记时界面会在冷启动瞬间显示「未设置」，用户会误以为令牌丢了，
+   * 从而重复设置一遍（覆盖旧令牌）。页面据此区分「读取中」与「未设置」。
+   */
+  isLoadingToken: boolean = true;
 
   // search filters
   searchFilters: SearchFilters = {
@@ -70,11 +78,29 @@ class HFStore {
       }
     } catch (error) {
       console.error('Failed to load token from secure storage:', error);
+    } finally {
+      // 无论读到与否都要收尾，否则界面会永远停在「读取中」
+      runInAction(() => {
+        this.isLoadingToken = false;
+      });
     }
   }
 
   get isTokenPresent(): boolean {
     return !!this.hfToken && this.hfToken.trim().length > 0;
+  }
+
+  /**
+   * 界面展示用的掩码令牌：只保留末 4 位。
+   * 页面上永远不显示完整令牌，避免被录屏 / 截屏 / 旁观者直接读走。
+   */
+  get maskedToken(): string {
+    const token = this.hfToken?.trim();
+    if (!token) {
+      return '';
+    }
+    const tail = token.slice(-4);
+    return `••••••••${tail}`;
   }
 
   get shouldUseToken(): boolean {

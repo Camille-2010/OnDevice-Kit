@@ -27,6 +27,39 @@ export const ScreenActiveProvider: React.FC<{
 export const useScreenActive = () => useContext(ScreenActiveContext);
 
 /**
+ * 「本次挂载不要播入场动画」—— 成对转场的返回方向专用。
+ *
+ * 反推 BAVoice 后发现一个隐蔽的回弹来源：主界面的子页是**按 state 二选一
+ * 渲染**的（homeSub='chat' → ChatScreen，否则 → HomeScreen）。返回时父页
+ * 会被**重新挂载**，而 Entrance 的 `lastEpochRef` 是新组件的 null，首次
+ * 激活必然播一遍入场 —— 于是父页一边视差滑回、内容块一边集体上浮，
+ * 就是「返回时回弹一下」。上一轮只挡住了 `replayScreenEnter()`，挡不住
+ * 「新组件首次挂载」这条路。
+ *
+ * 这个 Provider 在返回转场的首帧包住新页：Entrance 首次激活时把 epoch
+ * 标记为已播、progress 直接停在 1，不播动画。转场结束 Provider 撤掉，
+ * effect 重跑时 epoch 没变 → 仍然不播，父页全程落定。
+ *
+ * 只在**返回**方向开启；前进时新页仍要正常播内容入场（与推入重叠）。
+ * 与 ScreenActiveProviderDeferred 的「先 false 后 true」互不干扰：
+ *    那里靠 isActive 变化触发播放，这里只在「首次激活且 epoch 未播过」时
+ *    拦一次，不会吞掉延迟入场的动画。
+ */
+const SuppressInitialContext = React.createContext(false);
+
+export const SuppressInitialProvider: React.FC<{
+  suppress: boolean;
+  children: React.ReactNode;
+}> = ({suppress, children}) => (
+  <SuppressInitialContext.Provider value={suppress}>
+    {children}
+  </SuppressInitialContext.Provider>
+);
+
+/** 当前是否应抑制「首次挂载」的入场动画。未包裹时默认 false。 */
+export const useSuppressInitial = () => useContext(SuppressInitialContext);
+
+/**
  * 二级页进场专用：比 ScreenActiveProvider 多等一帧。
  *
  * 场景：二级页（音色转换 / GPT-SoVITS / 语音克隆…）是**动态挂载**的，

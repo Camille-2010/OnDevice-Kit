@@ -12,6 +12,8 @@ import {
   apiStore,
   chatSessionStore,
   modelStore,
+  modelDockStore,
+  MODEL_DOCK_KEY_MISSING_ERROR,
   palStore,
   serverStore,
   searchProviderStore,
@@ -38,6 +40,7 @@ import {
 } from '../utils/completionTypes';
 import {
   collectSystemPromptFragments,
+  deriveToolSchemas,
   seedReadUrlAllowlist,
   talentRegistry,
 } from '../services/talents';
@@ -200,9 +203,14 @@ const prepareCompletion = async ({
 
   // Talent-contributed system-prompt fragments (e.g. search grounding). Kept on
   // the initial messages array so they persist across every follow-up tool turn.
-  const sessionToolNames = (
+  // 对话页「联网搜索」胶囊开启时，把 web_search / read_url 也计入片段集合
+  // （与 Pal pact 声明的工具并存，去重）。
+  const pactToolNames = (
     (sessionCompletionSettings?.tools as ToolDefinition[] | undefined) ?? []
   ).map(tool => tool.function?.name ?? '');
+  const sessionToolNames = chatSessionStore.chatWebSearchEnabled
+    ? Array.from(new Set([...pactToolNames, 'web_search', 'read_url']))
+    : pactToolNames;
   const systemPromptFragments = collectSystemPromptFragments(sessionToolNames, {
     now: new Date(),
     maxToolTurns: DEFAULT_MAX_TURNS,
@@ -306,8 +314,25 @@ type TtsRunState = {
   prevReasoning: string;
 };
 
-// Normalise a finished turn's result into the snapshot the banner reads.
-// `contextFull` is frozen here as the OR of the native full/truncated flags
+/**
+ * 取出 OpenAI 兼容接口返回的正文。
+ * 不同厂家 `message.content` 有 string 与 parts 数组两种形态
+ * （多模态回包常见数组），统一拼成纯文本，避免「返回了内容但被当成空」。
+ */
+function extractApiContent(data: any): string {
+  const raw = data?.choices?.[0]?.message?.content;
+  if (typeof raw === 'string') {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return raw
+      .map((part: any) => (typeof part === 'string' ? part : part?.text ?? ''))
+      .join('');
+  }
+  return '';
+}
+
+// Normalise a finished turn's result into the snapshot the banner reads.// `contextFull` is frozen here as the OR of the native full/truncated flags
 // and (remote only) a 'length' finish reason derived from `stopped_limit`.
 function deriveSnapshotFromResult(
   result: CompletionResult,
@@ -356,6 +381,19 @@ async function applyEventToStore(
     hasImages: boolean;
     isMultimodalEnabled: boolean;
     tts: TtsRunState;
+    /**
+     * 把本次 run 的累积正文/思考实时回传给调用方。
+     *
+     * 为什么需要它：图像识别页只靠 `chatSessionStore` 反查「本次那一条
+     * assistant_turn」来展示答案，一旦 store 侧出现任何偏差（新会话
+     * 走 createNewSession 会重新从 DB 水化对象、id 未回填、消息被截断、
+     * MobX 代理引用不一致……）页面就永远拿不到文本 → 用户看到「分析完
+     * 了但没有回答」。把引擎真正吐出来的文本直接回传，展示层就不再依赖
+     * 任何反查逻辑。
+     */
+    onText?: (content: string, reasoning: string) => void;
+    /** 本次 run 的累积正文 / 思考，供 onText 回传 */
+    cumulative: {content: string; reasoning: string};
   },
 ): Promise<void> {
   switch (event.type) {
@@ -378,6 +416,21 @@ async function applyEventToStore(
       }
       if (!modelStore.isStreaming) {
         modelStore.setIsStreaming(true);
+      }
+      // 实时回传累积文本（delta 是累积语义）。放在最前面：即使后面
+      // 的 store 写入、TTS、reducer 任何一步抛错，调用方也已经拿到文本。
+      if (ctx.onText) {
+        if (event.delta.content !== undefined) {
+          ctx.cumulative.content = event.delta.content;
+        }
+        if (event.delta.reasoningContent !== undefined) {
+          ctx.cumulative.reasoning = event.delta.reasoningContent;
+        }
+        try {
+          ctx.onText(ctx.cumulative.content, ctx.cumulative.reasoning);
+        } catch (cbErr) {
+          console.warn('[chat] onText callback failed:', cbErr);
+        }
       }
       // Learn-from-stream: the first time a model emits reasoning while the
       // resolver does not already know it reasons, persist the learned flag so
@@ -557,7 +610,19 @@ export const useChatSession = (
   } | null>,
   user: User,
   assistant: User,
+  options?: {
+    /**
+     * 本次 run 的累积正文/思考回调（流式途中与结束都会触发）。
+     * 供「图像识别」这类需要**保证看得见答案**的页面直接消费，
+     * 不依赖从 chatSessionStore 反查消息。
+     */
+    onRunText?: (content: string, reasoning: string) => void;
+  },
 ) => {
+  // 用 ref 持有回调：既避免闭包过期，也避免把回调放进依赖里导致
+  // 每次渲染都重建 handleSendPress。
+  const onRunTextRef = React.useRef(options?.onRunText);
+  onRunTextRef.current = options?.onRunText;
   const l10n = React.useContext(L10nContext);
   const conversationIdRef = useRef<string>(randId());
   // Trigger-marker cache lifetime is scoped to the hook (useRef). No
@@ -615,7 +680,7 @@ export const useChatSession = (
         .map((m: MessageType.Any) =>
           m.type === 'text' && !!m.text
             ? {
-                role: m.author === user ? 'user' : 'assistant',
+                role: m.author?.id === user.id ? 'user' : 'assistant',
                 content: m.text,
               }
             : null,
@@ -638,9 +703,9 @@ export const useChatSession = (
       const queryText = (message.text || '').trim();
       // VisionScreen 留空时会用这句默认提示词，它不是有意义的搜索词，跳过。
       const isDefaultVisionPrompt = queryText === '描述这张图片的内容';
-      const wantsSearch = (pal?.pact?.talents ?? []).some(
-        t => t.name === 'web_search',
-      );
+      const wantsSearch =
+        (pal?.pact?.talents ?? []).some(t => t.name === 'web_search') ||
+        chatSessionStore.chatWebSearchEnabled;
       let systemContent = systemPrompt;
       if (
         wantsSearch &&
@@ -728,10 +793,12 @@ export const useChatSession = (
       }
 
       const data = await resp.json();
-      const content = data?.choices?.[0]?.message?.content;
+      const content = extractApiContent(data);
       if (!content) {
         throw new Error('API 返回为空');
       }
+      // 直接把返回的正文回传给调用方：图像识别页靠它保证「有答案就一定看得见」
+      onRunTextRef.current?.(content, '');
 
       await addMessage({
         author: assistant,
@@ -755,7 +822,262 @@ export const useChatSession = (
     }
   };
 
+  /**
+   * 判断后端报错是否指向「模型不存在 / 模型名不符」。
+   *
+   * 各厂家 OpenAI 兼容接口的措辞不同，这里用「状态码 + 关键词」双保险覆盖主流情况：
+   *   · 404（资源不存在，绝大多数厂家对未知 model 直接 404）；
+   *   · 400/422 且同时出现「model / 模型」与「not found / does not exist /
+   *     不存在 / invalid / unknown model」字样（OpenAI / 智谱 / Kimi / Groq 等）。
+   *
+   * 命中即提示用户去「模型扩展坞 → 密钥管理」核对模型 ID（尤其上一轮标出的
+   * glm-5.3、qwen/qwen3-32b 这类需按控制台实际字符串填写的模型），
+   * 避免把「模型名拼错」误当成网络或别的问题。
+   */
+  const isModelNotFound = (errorText: string): boolean => {
+    const t = errorText.toLowerCase();
+    if (/api 404/.test(t)) {
+      return true;
+    }
+    const hasModelKeyword = /model|模型/.test(t);
+    const hasNotFoundKeyword =
+      /not (found|exist)|does not exist|no such|unknown model|找不到|不存在|invalid/i.test(
+        t,
+      );
+    return hasModelKeyword && hasNotFoundKeyword;
+  };
+
+  // 模型扩展坞（Model Dock）路由：按 currentModel 发往对应厂家，
+  // BYOK 密钥从本地 mmkv 读取（无 key 抛 MODEL_DOCK_KEY_MISSING_ERROR），
+  // 并把**完整历史**一起发过去 —— 切换模型后新模型接着上文继续对话。
+  const handleModelDockSend = async (message: MessageType.PartialText) => {
+    // 先取历史（不含本轮）：本轮单独追加，避免重复塞进请求。
+    const priorMessages = toJS(chatSessionStore.currentSessionMessages);
+    const textMessage: MessageType.Text = {
+      author: user,
+      createdAt: Date.now(),
+      id: '',
+      text: message.text,
+      type: 'text',
+      imageUris:
+        message.imageUris && message.imageUris.length > 0
+          ? message.imageUris
+          : undefined,
+      metadata: {copyable: true},
+    };
+    await addMessage(textMessage);
+    modelStore.setInferencing(true);
+    modelStore.setIsStreaming(true);
+    chatSessionStore.setIsGenerating(true);
+    abortRef.current = new AbortController();
+    // 超时标记：与「用户手动停止」区分开，两者的报错文案不同
+    let dockTimedOut = false;
+
+    try {
+      // BYOK + 多引擎路由：读当前厂家下选中模型的接入点；无 key 会抛拦截错误。
+      const {
+        baseUrl,
+        modelName,
+        modelLabel,
+        apiKey,
+        historyBudgetChars,
+        thinkingBudget,
+        reasoningEffort,
+      } = modelDockStore.resolveActiveRequest();
+      const currentEngine = modelDockStore.currentModel;
+      const sentKey = `${currentEngine?.id ?? ''}:${modelName}`;
+
+      // 上下文记忆（ChatGPT 式接续）：
+      //   1) 过滤内部系统消息（「已停止生成」「请求失败」这类提示不该发给厂家）；
+      //   2) 按当前模型的上下文预算压缩历史——从最新往回保留，
+      //      防止长会话把 Kimi 8K 这类小上下文模型撑爆（默认行为，
+      //      代码不清理历史记录，换了模型依然接着聊）。
+      const rawHistory = priorMessages
+        .map((m: MessageType.Any) =>
+          m.type === 'text' && !!m.text && !m.metadata?.system
+            ? {
+                role: m.author?.id === user.id ? 'user' : 'assistant',
+                content: m.text,
+              }
+            : null,
+        )
+        .filter(Boolean) as {role: string; content: string}[];
+
+      const budget = historyBudgetChars;
+      const kept: {role: string; content: string}[] = [];
+      let used = 0;
+      for (let i = rawHistory.length - 1; i >= 0; i--) {
+        const len = rawHistory[i].content.length;
+        if (kept.length > 0 && used + len > budget) {
+          break;
+        }
+        kept.unshift(rawHistory[i]);
+        used += len;
+      }
+      const droppedCount = rawHistory.length - kept.length;
+      const history = kept;
+
+      // 切换模型提示：同一条聊天里换了模型就明确告诉用户「上下文接续」——
+      // 代码不清理历史，换了模型自然接着聊（需求的核心体验）。
+      if (
+        modelDockStore.lastSentModelId &&
+        modelDockStore.lastSentModelId !== sentKey &&
+        rawHistory.length > 0
+      ) {
+        await addSystemMessage(
+          `已切换到 ${modelLabel}，上下文接续` +
+            (droppedCount > 0
+              ? `（历史已按其上下文压缩，省略较早 ${droppedCount} 条）`
+              : ''),
+        );
+      }
+      runInAction(() => {
+        modelDockStore.lastSentModelId = sentKey;
+      });
+
+      const activeSession = chatSessionStore.sessions.find(
+        s => s.id === chatSessionStore.activeSessionId,
+      );
+      const pal = activeSession?.activePalId
+        ? palStore.pals.find(p => p.id === activeSession.activePalId)
+        : null;
+      const systemPrompt = pal?.systemPrompt || '你是一个乐于助人的 AI 助手。';
+
+      // 本轮图片 → OpenAI 兼容 image_url（data URI），复用云端多模态通路。
+      const imageParts: Array<{
+        type: 'image_url';
+        image_url: {url: string};
+      }> = [];
+      for (const uri of message.imageUris ?? []) {
+        try {
+          const path = uri.replace(/^file:\/\//, '');
+          const base64 = await RNFS.readFile(path, 'base64');
+          const rawExt = (
+            uri.match(/\.(jpg|jpeg|png|webp|gif|bmp)/i)?.[1] || 'jpeg'
+          ).toLowerCase();
+          const mime = rawExt === 'jpg' ? 'jpeg' : rawExt;
+          imageParts.push({
+            type: 'image_url',
+            image_url: {url: `data:image/${mime};base64,${base64}`},
+          });
+        } catch (imgErr) {
+          console.warn('[modelDock] 读取图片失败，已跳过该图:', uri, imgErr);
+        }
+      }
+      const userContent: any =
+        imageParts.length > 0
+          ? [
+              {type: 'text', text: message.text || '描述这张图片的内容'},
+              ...imageParts,
+            ]
+          : message.text || '';
+
+      // 超时 + 用户停止 双通道 abort：厂家挂起时 90s 自动断开，不无限转圈
+      const controller = new AbortController();
+      const onDockUserAbort = () => controller.abort();
+      abortRef.current.signal.addEventListener('abort', onDockUserAbort);
+      const dockTimeoutId = setTimeout(() => {
+        dockTimedOut = true;
+        controller.abort();
+      }, 90000);
+      let resp: Response;
+      try {
+        resp = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: modelName,
+            // 仅在当前模型支持可调思考深度时注入（阿里云 QwQ 经 DashScope
+            // OpenAI 兼容接口接受 enable_thinking + thinking_budget）；
+            // 其它厂家/thinking 模型不传，避免发送不被识别的参数。
+            ...(thinkingBudget !== undefined
+              ? {enable_thinking: true, thinking_budget: thinkingBudget}
+              : {}),
+            // 仅在当前模型支持「思考强度」档位时注入（Groq 等经 OpenAI 兼容接口
+            // 接受 reasoning_effort 字符串档位 low / medium / high）；
+            // 与上面 QwQ 的 token 预算互斥，不会同时出现。
+            ...(reasoningEffort !== undefined
+              ? {reasoning_effort: reasoningEffort}
+              : {}),
+            messages: [
+              {role: 'system', content: systemPrompt},
+              ...(droppedCount > 0
+                ? [
+                    {
+                      role: 'system',
+                      content: '（更早的对话已按当前模型上下文压缩省略。）',
+                    },
+                  ]
+                : []),
+              ...history,
+              {role: 'user', content: userContent},
+            ],
+            stream: false,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(dockTimeoutId);
+        abortRef.current.signal.removeEventListener('abort', onDockUserAbort);
+      }
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        throw new Error(`API ${resp.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const data = await resp.json();
+      const content = extractApiContent(data);
+      if (!content) {
+        throw new Error('API 返回为空');
+      }
+      // 直接把返回的正文回传给调用方：图像识别页靠它保证「有答案就一定看得见」
+      onRunTextRef.current?.(content, '');
+
+      await addMessage({
+        author: assistant,
+        createdAt: Date.now(),
+        id: '',
+        text: content,
+        type: 'text',
+        metadata: {copyable: true},
+      });
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        await addSystemMessage(
+          dockTimedOut
+            ? '请求超时（90 秒无响应），可稍后再试或换个模型'
+            : '已停止生成',
+        );
+      } else if (e?.message === MODEL_DOCK_KEY_MISSING_ERROR) {
+        // BYOK 拦截：无密钥，直接把提示原样弹出（需求指定的文案）。
+        await addSystemMessage(MODEL_DOCK_KEY_MISSING_ERROR);
+      } else {
+        const msg = e?.message || '未知错误';
+        if (isModelNotFound(msg)) {
+          await addSystemMessage(
+            `模型扩展坞请求失败：${msg}\n\n该模型名可能与你的账号 / 控制台不符，请到「模型扩展坞 → 密钥管理」核对模型 ID，或换一个模型试试。`,
+          );
+        } else {
+          await addSystemMessage(`模型扩展坞请求失败：${msg}`);
+        }
+      }
+    } finally {
+      modelStore.setInferencing(false);
+      modelStore.setIsStreaming(false);
+      chatSessionStore.setIsGenerating(false);
+    }
+  };
+
   const handleSendPress = async (message: MessageType.PartialText) => {
+    // 模型扩展坞路由：启用时按 currentModel 发往对应厂家（BYOK + 上下文记忆）
+    if (modelDockStore.active) {
+      await handleModelDockSend(message);
+      return;
+    }
     // 云端模型服务（API 模式）：启用且已配置 API Key 时走云端对话
     if (apiStore.ready) {
       await handleApiSendPress(message);
@@ -774,9 +1096,9 @@ export const useChatSession = (
       return;
     }
 
-    // ⚠️ 并发守卫（只作用于本地推理路径）：正在推理/流式输出时忽略新请求。
+    // 并发守卫（只作用于本地推理路径）：正在推理/流式输出时忽略新请求。
     //
-    // 2026-10-18 实测：识别图像页连点两下发送，第二个请求打到同一个
+    // 实测：识别图像页连点两下发送，第二个请求打到同一个
     // LlamaContext，llama.rn 抛 "Context is busy" —— 用户看到的就是
     // 「弹个报错，而且不知道为什么」。
     //
@@ -839,14 +1161,14 @@ export const useChatSession = (
       model: modelStore.activeModel,
     });
 
-    // ⚠️ prepareCompletion 抛异常必须清理 inferencing / isGenerating。
+    // prepareCompletion 抛异常必须清理 inferencing / isGenerating。
     //
     // 上面已经 setInferencing(true)、setIsGenerating(true)，真正的
     // try/finally 却在这段之后才开始。如果 prepareCompletion（读设置、
     // 拼消息、写 session）失败，两个 flag 就永远停在 true ——
     // 而 handleSendPress 开头的并发守卫会据此**静默 return**，
     // 用户看到的就是「点开始识别完全没反应」，而且没有任何报错。
-    // 2026-10-18 实测踩到这个坑。
+    // 实测踩到这个坑。
     let prepared: Awaited<ReturnType<typeof prepareCompletion>>;
     try {
       prepared = await prepareCompletion({
@@ -869,15 +1191,39 @@ export const useChatSession = (
     }
     const {cleanCompletionParams, messageInfo} = prepared;
 
+    // 对话页「联网搜索」胶囊开启时：为本次请求补齐 web_search / read_url
+    // 工具 schema（Pal pact 已声明的工具不重复）。必须在 trigger marker
+    // 计算之前合并——markers 由 tools 推导，晚了就不认新工具。
+    if (chatSessionStore.chatWebSearchEnabled) {
+      const existingTools = (cleanCompletionParams.tools ??
+        []) as ToolDefinition[];
+      const have = new Set(existingTools.map(t => t.function?.name));
+      const extra = deriveToolSchemas(['web_search', 'read_url']).filter(
+        t => !have.has(t.function.name),
+      );
+      if (extra.length > 0) {
+        cleanCompletionParams.tools = [
+          ...existingTools,
+          ...extra,
+        ] as typeof cleanCompletionParams.tools;
+      }
+    }
+
     currentMessageInfo.current = messageInfo;
 
     // Allowed talent names for this Pal. The runner rejects any
     // tool call whose function.name isn't in this list.
+    // 对话页「联网搜索」胶囊开启时，追加 web_search / read_url（去重）。
     const palTalents = (pal?.pact?.talents ?? []).map(t => t.name);
+    const allowedTalentNames = chatSessionStore.chatWebSearchEnabled
+      ? Array.from(new Set([...palTalents, 'web_search', 'read_url']))
+      : palTalents;
 
     abortRef.current = new AbortController();
     const completionStartTime = Date.now();
     const timeToFirstTokenMs: {value: number | null} = {value: null};
+    // 本次 run 的累积文本（onText 回传用）
+    const cumulative = {content: '', reasoning: ''};
     const tts: TtsRunState = {
       enabled: ttsStore.autoSpeakEnabled,
       started: false,
@@ -926,7 +1272,7 @@ export const useChatSession = (
       const events = runAgent({
         engine,
         initialParams: cleanCompletionParams as ApiCompletionParams,
-        allowedTalentNames: palTalents,
+        allowedTalentNames: allowedTalentNames,
         talentLookup: name => talentRegistry.get(name),
         triggerMarkers,
         messageId: messageInfo.id,
@@ -998,6 +1344,10 @@ export const useChatSession = (
           hasImages,
           isMultimodalEnabled,
           tts,
+          onText: onRunTextRef.current
+            ? (c: string, r: string) => onRunTextRef.current?.(c, r)
+            : undefined,
+          cumulative,
         });
 
         if (performance.now() - lastYieldTs >= YIELD_INTERVAL_MS) {

@@ -17,6 +17,7 @@ import {
   defaultCompletionParams,
   migrateCompletionSettings,
 } from '../utils/completionSettingsVersions';
+import {parseJsonObject, parseJsonOr, parseJsonOrNull} from '../utils/safeJson';
 
 // Default completion settings without prompt and stop
 const defaultCompletionSettings = {...defaultCompletionParams};
@@ -50,12 +51,32 @@ class ChatSessionRepository {
 
       // Read old data
       const jsonData = await RNFS.readFile(oldDataPath);
-      const sessions: SessionMetaData[] = JSON.parse(jsonData);
+      // 旧数据文件损坏时按「无可迁移内容」处理，避免整个启动流程被一层
+      // 解析异常打断。
+      const parsedSessions = parseJsonOrNull<SessionMetaData[]>(jsonData);
+      const sessions: SessionMetaData[] = Array.isArray(parsedSessions)
+        ? parsedSessions
+        : [];
 
       // Begin database transaction for atomic migration
       await database.write(async () => {
         // Migrate each session
         for (const session of sessions) {
+          // 旧 JSON 里可能存在残缺条目（某次写入中断、用户手改）。一旦
+          // `session.messages` 不是数组，后面的 `.length` 会抛错并把整个
+          // 迁移事务回滚 —— 于是每次启动都失败、永远迁不完。逐条跳过畸形
+          // 会话，保住其余数据。
+          if (!session || typeof session !== 'object') {
+            console.warn('[migration] 跳过非对象会话条目');
+            continue;
+          }
+          const sessionMessages: any[] = Array.isArray((session as any).messages)
+            ? (session as any).messages
+            : [];
+          if (sessionMessages !== (session as any).messages) {
+            console.warn('[migration] 会话 messages 字段不是数组，按空会话迁移');
+          }
+
           // Create session record
           const newSession = await database.collections
             .get('chat_sessions')
@@ -69,7 +90,7 @@ class ChatSessionRepository {
 
           // Ensure the completion settings have a version
           const migratedSettings = migrateCompletionSettings(
-            session.completionSettings,
+            session.completionSettings ?? {},
           );
 
           await database.collections
@@ -79,8 +100,8 @@ class ChatSessionRepository {
               record.settings = JSON.stringify(migratedSettings);
             });
 
-          for (let i = 0; i < session.messages.length; i++) {
-            const msg = session.messages[i];
+          for (let i = 0; i < sessionMessages.length; i++) {
+            const msg = sessionMessages[i];
 
             // Extract author ID and prepare metadata with author data
             // Handle both string authors and object authors
@@ -88,7 +109,18 @@ class ChatSessionRepository {
               typeof msg.author === 'string'
                 ? msg.author
                 : msg.author?.id || 'unknown';
-            const metadata = msg.metadata || {};
+            // metadata 可能是已解析对象，也可能是被序列化过两次的字符串
+            // （历史版本写入）。统一成对象，避免往字符串属性上赋值抛错。
+            let metadata: Record<string, any> = {};
+            if (typeof msg.metadata === 'string') {
+              metadata = parseJsonObject(msg.metadata);
+            } else if (
+              msg.metadata &&
+              typeof msg.metadata === 'object' &&
+              !Array.isArray(msg.metadata)
+            ) {
+              metadata = msg.metadata;
+            }
 
             // Store author data in metadata for reconstruction
             if (typeof msg.author === 'object' && msg.author !== null) {
@@ -124,7 +156,7 @@ class ChatSessionRepository {
                   }
                   record.type = msg.type;
                   record.metadata = JSON.stringify(metadata);
-                  record.position = session.messages.length - i; // Reverse order for correct sorting
+                  record.position = sessionMessages.length - i; // Reverse order for correct sorting
                   record.createdAt = msg.createdAt || Date.now(); // Use createdAt, not created_at
                 });
             } catch (error) {
@@ -140,19 +172,23 @@ class ChatSessionRepository {
 
         if (globalSettingsExist) {
           const globalSettingsData = await RNFS.readFile(globalSettingsPath);
-          const globalSettings: CompletionParams =
-            JSON.parse(globalSettingsData);
+          const parsedGlobalSettings = parseJsonOrNull<CompletionParams>(
+            globalSettingsData,
+          );
 
-          // Ensure the global settings have a version
-          const migratedGlobalSettings =
-            migrateCompletionSettings(globalSettings);
+          // 文件损坏就跳过这一项迁移，而不是让整个事务回滚
+          if (parsedGlobalSettings) {
+            const migratedGlobalSettings = migrateCompletionSettings(
+              parsedGlobalSettings,
+            );
 
-          await database.collections
-            .get('global_settings')
-            .create((record: any) => {
-              record.key = 'newChatCompletionSettings';
-              record.value = JSON.stringify(migratedGlobalSettings);
-            });
+            await database.collections
+              .get('global_settings')
+              .create((record: any) => {
+                record.key = 'newChatCompletionSettings';
+                record.value = JSON.stringify(migratedGlobalSettings);
+              });
+          }
         }
       });
 
@@ -303,18 +339,34 @@ class ChatSessionRepository {
           metadata.steps = (msg as MessageType.AssistantTurn).steps ?? [];
         }
 
-        await database.collections.get('messages').create((record: any) => {
-          record.sessionId = newSession.id;
-          record.author = authorId;
-          if (msg.type === 'text') {
-            record.text = msg.text;
-          }
-          // assistant_turn rows leave `text` unset (see addMessageToSession).
-          record.type = msg.type;
-          record.metadata = JSON.stringify(metadata);
-          record.position = initialMessages.length - i; // Reverse order
-          record.createdAt = msg.createdAt || Date.now();
-        });
+        const created = await database.collections
+          .get('messages')
+          .create((record: any) => {
+            record.sessionId = newSession.id;
+            record.author = authorId;
+            if (msg.type === 'text') {
+              record.text = msg.text;
+            }
+            // assistant_turn rows leave `text` unset (see addMessageToSession).
+            record.type = msg.type;
+            record.metadata = JSON.stringify(metadata);
+            record.position = initialMessages.length - i; // Reverse order
+            record.createdAt = msg.createdAt || Date.now();
+          });
+
+        // 必须把 WatermelonDB 生成的真实 id 回填到调用方对象上。
+        //
+        // 对比 addMessageToSession（那里调用方自己 `message.id = newMessage.id`），
+        // 这个分支以前**没有回填**。后果非常隐蔽：
+        //   ChatSessionStore.addMessageToCurrentSession 在没有 activeSessionId 时
+        //   走 createNewSession，`prepareCompletion` 接着把 `emptyTurn.id`
+        //   （空串）写进 messageInfo → 之后 pushAgentStep /
+        //   updateActiveStepStreaming 全部按 id 在 sessions 里查消息，
+        //   查不到就静默 return —— 流式正文一个字都不会进 store。
+        //   表现就是「图像识别分析完了但没有回答」，而且只有**新会话**的首轮
+        //   会中招（已有会话走 addMessageToSession 分支，id 正常），
+        //   所以以前时好时坏、极难排查。
+        msg.id = created.id;
       }
     });
 
@@ -521,7 +573,7 @@ class ChatSessionRepository {
             // Streaming`/`appendToolOutcome` paths that write the whole
             // `steps` array wholesale; ad-hoc `{metadata: {interrupted}}`
             // calls (e.g. error rollback) MUST NOT clobber metadata.steps.
-            const existingMetadata = JSON.parse(record.metadata || '{}');
+            const existingMetadata = parseJsonObject(record.metadata);
             record.metadata = JSON.stringify({
               ...existingMetadata,
               ...update.metadata,
@@ -531,7 +583,7 @@ class ChatSessionRepository {
           // metadata.steps on disk. The schema column is unchanged; the
           // asymmetry (top-level on type, nested on disk) is intentional.
           if ('steps' in update && update.steps !== undefined) {
-            const existingMetadata = JSON.parse(record.metadata || '{}');
+            const existingMetadata = parseJsonObject(record.metadata);
             record.metadata = JSON.stringify({
               ...existingMetadata,
               steps: update.steps,
@@ -585,7 +637,10 @@ class ChatSessionRepository {
     }
 
     const globalSettings = globalSettingsArray[0] as any;
-    return JSON.parse(globalSettings.value);
+    return parseJsonOr<CompletionParams>(
+      globalSettings.value,
+      defaultCompletionSettings,
+    );
   }
 
   // Save global completion settings

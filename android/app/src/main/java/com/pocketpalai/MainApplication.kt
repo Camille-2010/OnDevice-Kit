@@ -1,7 +1,9 @@
 package com.pocketpal
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.system.Os
+import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -16,6 +18,27 @@ import com.pocketpal.KeepAwakePackage
 import com.pocketpal.HardwareInfoPackage
 import com.pocketpal.AudioRecorderPackage
 import com.pocketpal.download.DownloadPackage
+import com.pocketpal.keepalive.KeepAlivePackage
+import com.pocketpal.JPushPackage
+import com.pocketpalai.PRootPackage
+import com.pocketpalai.ShizukuPackage
+import com.pocketpalai.DiskInferPackage
+import cn.jpush.android.api.JPushInterface
+
+/**
+ * 清掉 Fresco 图片内存缓存（解码位图 + 编码缓存，几十 MB 级）。
+ * 只在退到后台（UI_HIDDEN）或系统严重吃紧时由 onTrimMemory 调用；
+ * 前台运行永不触发。缓存纯按需重建：回前台后图片重新解码即可，无功能影响。
+ */
+fun clearFrescoMemoryCaches() {
+  try {
+    if (Fresco.hasBeenInitialized()) {
+      Fresco.getImagePipeline().clearMemoryCaches()
+    }
+  } catch (_: Throwable) {
+    // Fresco 未初始化 / 版本差异 —— 静默跳过，绝不能影响正常流程
+  }
+}
 
 class MainApplication : Application(), ReactApplication {
 
@@ -30,7 +53,15 @@ class MainApplication : Application(), ReactApplication {
               add(AudioRecorderPackage())
               add(ContentUriPackage())
               add(DownloadPackage())
+              add(ShizukuPackage())
               add(SdGenPackage())
+              add(KeepAlivePackage())
+              add(JPushPackage())
+              add(PhoneControlPackage())
+              add(PRootPackage())
+              add(DiskInferPackage())
+              // 磨砂壁纸预模糊缓存（2026-11-15，见 WallpaperBlurModule.kt）
+              add(WallpaperBlurPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"
@@ -86,6 +117,18 @@ class MainApplication : Application(), ReactApplication {
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.
       load()
+    }
+
+    // 极光推送初始化：AppKey 由 manifestPlaceholders(JPUSH_APPKEY) 注入
+    JPushInterface.setDebugMode(BuildConfig.DEBUG)
+    JPushInterface.init(this)
+  }
+
+  /** 后台 / 系统吃紧时释放图片内存缓存（Activity 销毁后也依然生效）。 */
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+      clearFrescoMemoryCaches()
     }
   }
 }

@@ -3,7 +3,6 @@ import {
   Animated,
   BackHandler,
   ImageBackground,
-  Linking,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -20,21 +19,44 @@ import {Icon3D} from '../../components/Icon3D';
 import {Icon3DName} from '../../assets/icons3d';
 import {AppIcon, AppIconName} from '../../components/AppIcon';
 import {SectionLabel} from '../../components/SectionLabel';
-import {GlassSurface, SurfaceCard} from '../../components/GlassSurface';
+import {
+  GlassEngineWarmup,
+  GlassSurface,
+  SurfaceCard,
+} from '../../components/GlassSurface';
 import {dialogGlassTint} from '../../theme/cards';
 import {Entrance} from '../../components/Entrance';
 import {observer} from 'mobx-react';
 
 import {useTheme} from '../../hooks';
 import {createStyles} from './styles';
-import {modelStore, serverStore, uiStore} from '../../store';
+import {getNoticeCopy} from './noticeCopy';
+import {
+  apiStore,
+  gsvOnnxStore,
+  imageGenStore,
+  modelStore,
+  notificationsStore,
+  serverStore,
+  superResStore,
+  uiStore,
+} from '../../store';
 import {useNavigation} from '@react-navigation/native';
 import {NavigationProp} from '@react-navigation/native';
 import {DURATION, EASE} from '../../theme/motion';
 
 import {pickDistinctHomeBannerImages, HOME_BANNER_IMAGES} from './bannerImages';
+import {
+  currentGreeting,
+  greetingForHour,
+  shuffledGreetingLines,
+} from './greetings';
 import {motionTiming} from '../../utils/disableMotion';
 import {useScrollMemory} from '../../utils/scrollMemory';
+import {useScreenActive} from '../../utils/ScreenActive';
+import DeviceInfo from 'react-native-device-info';
+import NativeHardwareInfo from '../../specs/NativeHardwareInfo';
+import {openExternalUrl} from '../../utils/externalUrl';
 
 interface HomeScreenProps {
   onStartChat: () => void;
@@ -49,6 +71,8 @@ interface HomeScreenProps {
   onOpenImageEnhance: () => void;
   /** 主页宫格「GPT-SoVITS」：跳到对应的二级页 */
   onOpenGptSovits: () => void;
+  /** 主页快捷入口「模型扩展坞」：跳到对应的二级页 */
+  onOpenModelDock: () => void;
   header?: React.ReactNode;
 }
 
@@ -171,23 +195,7 @@ const QUICK_ITEMS: {
   },
 ];
 
-// 按时间生成问候语
-const getGreeting = () => {
-  const h = new Date().getHours();
-  if (h < 6) {
-    return '夜深了';
-  }
-  if (h < 11) {
-    return '早上好';
-  }
-  if (h < 14) {
-    return '中午好';
-  }
-  if (h < 18) {
-    return '下午好';
-  }
-  return '晚上好';
-};
+// 按时间生成问候语（具体文案在 ./greetings.ts，按时段分组、每组多条）
 
 /**
  * 轮播页码点。
@@ -237,12 +245,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
     onOpenVision,
     onOpenMore,
     onOpenGptSovits,
+    onOpenModelDock,
     onOpenImageEnhance,
     header,
   }: HomeScreenProps) => {
     const theme = useTheme();
     const navigation = useNavigation<NavigationProp<any>>();
     const frosted = uiStore.frosted;
+    // 未读消息数：observer 会在 readIds / items 变化时重渲染，
+    // 全部读完后欢迎卡自动恢复原文案。
+    const unreadCount = notificationsStore.unreadCount;
+    const noticeCopy = getNoticeCopy(unreadCount);
     const styles = createStyles({theme, frosted});
     // 进「对话」时 HomeScreen 会被卸载（App.tsx 里 homeSub 切换），
     // 返回时重新挂载 —— 用记忆的偏移量无动画滚回去，避免弹回顶部。
@@ -255,7 +268,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
     const [slideIndex, setSlideIndex] = useState(0);
     // Animated.ScrollView 是「值」，不能直接当类型参数用；它的 ref 就是 ScrollView
     const bannerRef = useRef<ScrollView>(null);
-    const scrollX = useRef(new Animated.Value(0)).current;
+    // 首页是常驻后台槽位的页面（切到别的 Tab 只是挪到屏外、并不卸载）。
+    // 用前台标记让后台的周期任务停止 setState —— 那些重渲染用户看不见，
+    // 却会和「切回首页」的转场帧抢 JS 线程，是所有机型/主题都卡的根因。
+    // 用 ref 而非直接读 isActive：banner/greet 的定时器不应因焦点变化重建，
+    // 否则 effect 开头的 scrollTo 会把轮播位置重置（观感变化）。
+    const isActive = useScreenActive();
+    const activeRef = useRef(isActive);
+    useEffect(() => {
+      activeRef.current = isActive;
+    }, [isActive]);
+    // 时段问候语：标题按时段走（早上好/中午好/…），副文案只从当前时段这一组取。
+    // greetRotation = 洗好的待用队列 + 当前显示句：横幅每翻一页就取下一句，
+    // 队列取空后重新洗牌，且新一轮首句避开上一句 —— 连续两次绝不重复，
+    // 同一组里的每句话也都会轮到。
+    const [greet, setGreet] = useState(currentGreeting);
+    const [greetRotation, setGreetRotation] = useState<{
+      pool: string[];
+      line: string;
+      recent: string[];
+    }>(() => {
+      const pool = shuffledGreetingLines(currentGreeting().lines);
+      const first = pool[0] ?? '';
+      return {pool: pool.slice(1), line: first, recent: [first]};
+    });
+    // 实时指标状态：本地可用内存（2s 轮询）+ 云端连通性/模型数（5s 探测）
+    const [availMemBytes, setAvailMemBytes] = useState<number | null>(null);
+    const [totalMemBytes, setTotalMemBytes] = useState<number | null>(null);
+    const [cloudOnline, setCloudOnline] = useState<boolean | null>(null);
+    const [liveCloudCount, setLiveCloudCount] = useState<number>(0);
 
     // 「模型类型选择」弹层开着时，硬件返回键只关弹层，
     // 不要直接退回主页（RN 的 Modal 默认不拦返回键，事件会冒泡到
@@ -275,6 +316,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
     useEffect(() => {
       bannerRef.current?.scrollTo({x: 1 * (winWidth - 32), animated: false});
       const timer = setInterval(() => {
+        // 后台槽位不翻页：用户看不见，省一次全页重渲染 + 轮播图换图。
+        // 切回前台后从当前停留的那一页接着翻，观感不变。
+        if (!activeRef.current) return;
         setSlideIndex(prev => {
           let next = prev + 1;
           if (next >= 5) {
@@ -296,16 +340,159 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
       return () => clearInterval(timer);
     }, [winWidth]);
 
+    // 跨时段（例如 10:59 → 11:00）后把问候语整组换掉。每分钟检查一次，
+    // 只是读一次本地时间，开销可以忽略。
+    useEffect(() => {
+      const timer = setInterval(() => {
+        const next = greetingForHour(new Date().getHours());
+        setGreet(prev => (prev.key === next.key ? prev : next));
+      }, 60000);
+      return () => clearInterval(timer);
+    }, []);
+
+    // 跨时段（例如 10:59 → 11:00）：整组换掉并重新洗牌，
+    // 保证副文案始终贴合当前时段，不会沿用上一时段的句子。
+    useEffect(() => {
+      const pool = shuffledGreetingLines(greet.lines);
+      const first = pool[0] ?? '';
+      setGreetRotation({pool: pool.slice(1), line: first, recent: [first]});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 洗牌只在跨时段（greet.key 变化）时触发一次
+    }, [greet.key]);
+
+    useEffect(() => {
+      // 主页「状态」栏要显示端侧语音模型数：roleStatuses 只在进过
+      // GPT-SoVITS 端侧页时才扫描过，这里补一次轻量文件扫描
+      // （只 stat 文件，不解包资产、不加载模型进内存）。
+      gsvOnnxStore.refreshStatuses().catch(() => undefined);
+    }, []);
+
+    // 实时指标轮询：本地可用内存 + 云端连通性/模型数。
+    // 内存用 NativeHardwareInfo.getAvailableMemory（每次调用即当前值），2s 一次；
+    // 云端用 testServerConnection 无副作用探测（不写 store.error），5s 一次，
+    // 顺带拿到实时模型数。两者都不污染云页面错误态。
+    //
+    // 首页常驻 slot0：切到别的 Tab 后如果只是挪到屏外、这些 2s/5s 定时器
+    // 仍照常 setState，会把整页 + 14 张玻璃卡重画一遍，正好和「切回首页」
+    // 的转场帧抢 JS 线程 —— 这就是所有机型/主题都卡的原因。这里让 effect
+    // 随 isActive 挂载：后台槽位直接不建定时器（cleanup 一并清掉旧的），
+    // 切回前台才恢复轮询。数字本来就是周期刷新，后台那几秒的更新用户看不到。
+    const metricsFirstRun = useRef(true);
+    useEffect(() => {
+      if (!isActive) return;
+      let alive = true;
+      const readMem = async () => {
+        try {
+          const [avail, total] = await Promise.all([
+            NativeHardwareInfo.getAvailableMemory(),
+            DeviceInfo.getTotalMemory(),
+          ]);
+          if (!alive) return;
+          setAvailMemBytes(avail);
+          setTotalMemBytes(total);
+        } catch {
+          /* 原生不可用则保持 null，UI 显示「—」 */
+        }
+      };
+      const probeCloud = async () => {
+        if (serverStore.servers.length === 0) {
+          if (alive) {
+            setCloudOnline(null);
+            setLiveCloudCount(0);
+          }
+          return;
+        }
+        let count = 0;
+        let online = false;
+        for (const s of serverStore.servers) {
+          try {
+            const r = await serverStore.testServerConnection(s.id);
+            if (r?.ok) {
+              online = true;
+              count += r.modelCount || 0;
+            }
+          } catch {
+            /* 单个 server 探失败不影响其余 */
+          }
+        }
+        if (!alive) return;
+        setCloudOnline(online);
+        setLiveCloudCount(count);
+      };
+
+      let refreshKick: ReturnType<typeof setTimeout> | undefined;
+      if (metricsFirstRun.current) {
+        // 首次进入（页面本来就在前台首帧）：立即取一次，开屏数字不延迟。
+        metricsFirstRun.current = false;
+        readMem();
+        probeCloud();
+      } else {
+        // 从后台槽位切回：淡入结束后补一次，避免数滞后；延迟到转场帧
+        // 之后，重渲染不与动画抢线程。数字观感与一直在前台时一致。
+        refreshKick = setTimeout(() => {
+          if (alive) {
+            readMem();
+            probeCloud();
+          }
+        }, 600);
+      }
+      // 冷启动余波平息后再开始周期刷新（避开首屏布局/玻璃挂载长帧）。
+      const memKick = setTimeout(readMem, 4000);
+      const memTimer = setInterval(readMem, 2000);
+      const cloudKick = setTimeout(probeCloud, 6000);
+      const cloudTimer = setInterval(probeCloud, 5000);
+
+      return () => {
+        alive = false;
+        if (refreshKick) clearTimeout(refreshKick);
+        clearTimeout(memKick);
+        clearTimeout(cloudKick);
+        clearInterval(memTimer);
+        clearInterval(cloudTimer);
+      };
+    }, [isActive]);
+
     const slideWidth = winWidth - 32;
 
     const modelCount = modelStore.availableModels.length;
     const hasAvailableModels = modelCount > 0;
     const activeModelName = modelStore.activeModel?.name;
 
-    // 「状态」右栏「云端」的数据：远程服务器 + 已拉取到的远程模型 + 用户选中的云端模型
-    const cloudModelCount = Array.from(
-      serverStore.serverModels.values(),
-    ).reduce((n, list) => n + list.length, 0);
+    // 「状态」左栏「本地」：识别**全部**本地模型类型，不再只数文本 gguf——
+    //   · 文本：modelStore.availableModels
+    //   · 视觉：mmproj 投影模型（已下载/已导入）
+    //   · 语音：端侧 GPT-SoVITS ONNX 音色包（GsvOnnxStore，启动时已扫描）。
+    //     注意：APK 内置的 arona 是出厂示例音色，不算用户模型，故从计数里排除，
+    //     避免「明明没加过语音却显示语音 1」的误导。
+    //   · 绘图：端侧 sd.cpp 权重（ImageGenStore.localModels）
+    //   · 增强：图像增强超分模型，目录共 SR_MODELS.length 个，但只数**已下载到本机**
+    //     的（superResStore 实时扫描结果），不再写死 10。没下过的就不会计入。
+    const visionModelCount = modelStore.models.filter(
+      m => m.modelType === 'projection' && (m.isDownloaded || m.isLocal),
+    ).length;
+    const ttsModelCount = gsvOnnxStore.roleStatuses.filter(
+      r => r.hasPack && r.roleId !== 'arona',
+    ).length;
+    const imageGenModelCount = imageGenStore.localModels.length;
+    const enhanceModelCount = superResStore.downloadedCount;
+    const localExtraCount =
+      visionModelCount + ttsModelCount + imageGenModelCount + enhanceModelCount;
+    const localModelBreakdown = [
+      modelCount > 0 ? `文本 ${modelCount}` : null,
+      visionModelCount > 0 ? `视觉 ${visionModelCount}` : null,
+      ttsModelCount > 0 ? `语音 ${ttsModelCount}` : null,
+      imageGenModelCount > 0 ? `绘图 ${imageGenModelCount}` : null,
+      enhanceModelCount > 0 ? `增强 ${enhanceModelCount}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    // 「状态」右栏「云端」的数据：远程服务器 + 已拉取到的远程模型 + 用户选中的云端模型。
+    // 云端 API 模式（ApiStore，DeepSeek/OpenAI 兼容）配置就绪时也计入 1 个。
+    const cloudModelCount =
+      Array.from(serverStore.serverModels.values()).reduce(
+        (n, list) => n + list.length,
+        0,
+      ) + (apiStore.ready ? 1 : 0);
     const selectedCloud = serverStore.userSelectedModels[0];
     const activeCloudName = selectedCloud
       ? (serverStore.serverModels
@@ -314,11 +501,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
         selectedCloud.remoteModelId)
       : undefined;
 
+    // 实时内存指标：available 用 NativeHardwareInfo（每次调用即当前值），
+    // total 用 DeviceInfo.getTotalMemory；两者配合算出占用率。
+    const memUsagePct =
+      totalMemBytes != null && availMemBytes != null && totalMemBytes > 0
+        ? Math.round((1 - availMemBytes / totalMemBytes) * 100)
+        : null;
+    const fmtGb = (b: number | null) =>
+      b == null ? '—' : `${(b / 1073741824).toFixed(1)} GB`;
+
+    // 云端「可用模型」实时值：有 server 时用探测拿到的实时数，否则回退到
+    // 已有的 serverModels 汇总（未配置 server 时）。
+    const displayCloudCount =
+      serverStore.servers.length > 0
+        ? liveCloudCount + (apiStore.ready ? 1 : 0)
+        : cloudModelCount;
+
     // 快捷入口主卡：固定为「图像增强」（本地超分/去噪/锐化），不随模型状态变化
     const primaryLabel = '图像增强';
     const primaryDesc = '超分、去噪、锐化，本地离线';
     const primaryIcon: AppIconName = 'image';
     const primaryAction = onOpenImageEnhance;
+
+    // 当前要显示的那句问候语（每翻一页换一句，来自当前时段的洗牌队列）
+    const greetLine = greetRotation.line;
 
     // 顶部横幅轮播内容
     const banners: {
@@ -330,8 +536,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
       {
         key: 'greet',
         colors: ['#4F8DF7', '#7C5CF6'],
-        title: getGreeting(),
-        sub: '欢迎使用 OnDevice Kit，全部功能本地离线运行',
+        title: greet.title,
+        sub: greetLine,
       },
       {
         key: 'model',
@@ -393,16 +599,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
       if (bannerIdx >= 0 && bannerIdx < banners.length) {
         reshuffleBannerImage(bannerIdx);
       }
+      // 每翻一页就换一句：不管这一页停在问候卡还是别的卡，问候卡下次
+      // 出现时一定已经是新句子；队列取空了就按当前时段重新洗一轮。
+      setGreetRotation(prev => {
+        const pool = prev.pool.length
+          ? prev.pool
+          : shuffledGreetingLines(greet.lines, prev.recent);
+        const line = pool[0] ?? prev.line;
+        return {
+          pool: pool.slice(1),
+          line,
+          recent: [...prev.recent.slice(-5), line],
+        };
+      });
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [slideIndex]);
 
     const openDownload = async (url: string) => {
       setPickerVisible(false);
-      try {
-        await Linking.openURL(url);
-      } catch {
-        // 浏览器打开失败时静默关闭弹层
-      }
+      // 运营位链接来自远端 rules CDN，只允许 http(s) 等安全 scheme。
+      await openExternalUrl(url);
     };
 
     const runAction = (action: string) => {
@@ -462,6 +678,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
         source={undefined}
         resizeMode="cover"
         style={[styles.root, {backgroundColor: 'transparent'}]}>
+        {/* AGSL 玻璃引擎预热：首帧先完成着色器编译（对用户不可见） */}
+        <GlassEngineWarmup />
         <ScrollView
           ref={scroll.ref}
           style={styles.scroll}
@@ -479,11 +697,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
                 horizontal
                 pagingEnabled
                 showsHorizontalScrollIndicator={false}
-                onMomentumScrollEnd={onBannerScrollEnd}
-                onScroll={Animated.event(
-                  [{nativeEvent: {contentOffset: {x: scrollX}}}],
-                  {useNativeDriver: false},
-                )}>
+                onMomentumScrollEnd={onBannerScrollEnd}>
                 {[banners[2], ...banners, banners[0]].map((b, i) => {
                   const bg = bannerImages[b.key];
                   if (bg != null) {
@@ -554,19 +768,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
               </View>
             </Entrance>
 
-            {/* 2. 公告卡 */}
+            {/* 2. 公告卡：有未读消息时切换成消息提示，读完自动恢复欢迎语 */}
             <Entrance index={1} screenKey="home">
               <SurfaceCard style={styles.noticeCard} backdrop="wallpaper">
                 <View style={styles.noticeTitleRow}>
                   <View style={styles.noticeBar} />
-                  <Text style={styles.noticeTitle}>
-                    Hi，欢迎使用 OnDevice Kit
-                  </Text>
+                  <Text style={styles.noticeTitle}>{noticeCopy.title}</Text>
                 </View>
-                <Text style={styles.noticeDesc}>
-                  既能本地运行，也能接入云端。需要模型时，到「模型管理」导入本地
-                  GGUF 文件即可。
-                </Text>
+                <Text style={styles.noticeDesc}>{noticeCopy.desc}</Text>
               </SurfaceCard>
             </Entrance>
 
@@ -591,56 +800,59 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
                     accessibilityRole="button"
                     accessibilityLabel={item.title}
                     backdrop="wallpaper">
-                    <Text style={styles.featureTitle}>{item.title}</Text>
-                    <Text style={styles.featureDesc}>{item.desc}</Text>
+                    {/* 图标先渲染 = 垫在文字下层；3D 底板是实心块，
+                        若放在文字之后会直接盖住标题/描述 */}
                     <View
                       style={[
                         styles.featureIconWrap,
                         styles.funcIconWrap,
                         item.strongIcon ? styles.funcIconStrong : null,
                       ]}>
-                      <Icon3D name={item.icon3d} size={62} />
+                      <Icon3D name={item.icon3d} size={42} />
                     </View>
+                    <Text style={styles.featureTitle}>{item.title}</Text>
+                    <Text style={styles.featureDesc}>{item.desc}</Text>
                   </SurfaceCard>
                 ))}
               </View>
             </Entrance>
 
-            {/* 4. 快捷入口 */}
-            <Entrance index={3} screenKey="home">
-              <SectionLabel title="快捷入口" style={styles.sectionLabel} />
-              <View style={styles.twoCards}>
-                <SurfaceCard
-                  style={styles.featureCard}
-                  onPress={primaryAction}
-                  accessibilityRole="button"
-                  backdrop="wallpaper">
-                  <Text style={styles.featureTitle}>{primaryLabel}</Text>
-                  <Text style={[styles.featureDesc, styles.quickDesc]}>
-                    {primaryDesc}
-                  </Text>
-                  <View style={styles.featureIconWrap}>
-                    <AppIcon name={primaryIcon} size={68} color="#3B82F6" />
-                  </View>
-                </SurfaceCard>
-
-                {uiStore.showDownloadEntry && (
+            {/* 4. 快捷入口 —— 整块（小标题 + 两张卡）受设置里「首页快捷卡片」开关控制：
+                关闭时连「快捷入口」这个标题一起消失，不留空标题和孤零零的卡片。 */}
+            {uiStore.showDownloadEntry && (
+              <Entrance index={3} screenKey="home">
+                <SectionLabel title="快捷入口" style={styles.sectionLabel} />
+                <View style={styles.twoCards}>
                   <SurfaceCard
                     style={styles.featureCard}
-                    onPress={() => setPickerVisible(true)}
+                    onPress={primaryAction}
                     accessibilityRole="button"
                     backdrop="wallpaper">
-                    <Text style={styles.featureTitle}>模型下载直达</Text>
-                    <Text style={[styles.featureDesc, styles.quickDesc]}>
-                      GitHub · HuggingFace 直达页面
-                    </Text>
                     <View style={styles.featureIconWrap}>
-                      <AppIcon name="download" size={68} color="#8B5CF6" />
+                      <AppIcon name={primaryIcon} size={58} color="#3B82F6" />
                     </View>
+                    <Text style={styles.featureTitle}>{primaryLabel}</Text>
+                    <Text style={[styles.featureDesc, styles.quickDesc]}>
+                      {primaryDesc}
+                    </Text>
                   </SurfaceCard>
-                )}
-              </View>
-            </Entrance>
+
+                  <SurfaceCard
+                    style={styles.featureCard}
+                    onPress={onOpenModelDock}
+                    accessibilityRole="button"
+                    backdrop="wallpaper">
+                    <View style={styles.featureIconWrap}>
+                      <Icon3D name="modeldock" size={58} />
+                    </View>
+                    <Text style={styles.featureTitle}>模型扩展坞</Text>
+                    <Text style={[styles.featureDesc, styles.quickDesc]}>
+                      多引擎路由 · 本地密钥 · 上下文记忆
+                    </Text>
+                  </SurfaceCard>
+                </View>
+              </Entrance>
+            )}
 
             {/* 5. 状态：左右两个模块（本地 / 云端） */}
             <Entrance index={4} screenKey="home">
@@ -658,7 +870,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
                   </View>
                   <View style={styles.statusItem}>
                     <Text style={styles.statusLabel}>可用模型</Text>
-                    <Text style={styles.statusValue}>{modelCount} 个</Text>
+                    <Text style={styles.statusValue}>
+                      {modelCount + localExtraCount} 个
+                    </Text>
+                  </View>
+                  <View style={styles.statusItem}>
+                    <Text style={styles.statusLabel}>类型分布</Text>
+                    <Text
+                      style={[styles.statusValue, styles.statusBreakdown]}
+                      numberOfLines={2}>
+                      {localModelBreakdown}
+                    </Text>
+                  </View>
+
+                  <View style={styles.statusDivider} />
+                  <View style={styles.statusItem}>
+                    <View style={styles.statusLiveRow}>
+                      <View
+                        style={[
+                          styles.statusLiveDot,
+                          {
+                            backgroundColor:
+                              availMemBytes != null ? '#34C759' : '#9AA0A6',
+                          },
+                        ]}
+                      />
+                      <Text style={styles.statusLabel}>内存 · 实时</Text>
+                    </View>
+                    <Text style={[styles.statusValue, styles.statusValueLive]}>
+                      {availMemBytes != null
+                        ? `${fmtGb(availMemBytes)} 可用 · ${
+                            memUsagePct != null ? `${memUsagePct}%` : '—'
+                          } 占用`
+                        : '—'}
+                    </Text>
                   </View>
                 </SurfaceCard>
 
@@ -673,8 +918,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = observer(
                     </Text>
                   </View>
                   <View style={styles.statusItem}>
-                    <Text style={styles.statusLabel}>可用模型</Text>
-                    <Text style={styles.statusValue}>{cloudModelCount} 个</Text>
+                    <Text style={styles.statusLabel}>可用模型 · 实时</Text>
+                    <Text style={[styles.statusValue, styles.statusValueLive]}>
+                      {displayCloudCount} 个
+                    </Text>
+                  </View>
+                  <View style={styles.statusItem}>
+                    <View style={styles.statusLiveRow}>
+                      <View
+                        style={[
+                          styles.statusLiveDot,
+                          {
+                            backgroundColor:
+                              cloudOnline === null
+                                ? '#9AA0A6'
+                                : cloudOnline
+                                  ? '#34C759'
+                                  : '#FF3B30',
+                          },
+                        ]}
+                      />
+                      <Text style={styles.statusLabel}>连通性</Text>
+                    </View>
+                    <Text style={[styles.statusValue, styles.statusValueLive]}>
+                      {cloudOnline === null
+                        ? '未配置'
+                        : cloudOnline
+                          ? '在线'
+                          : '离线'}
+                    </Text>
                   </View>
                 </SurfaceCard>
               </View>

@@ -12,7 +12,8 @@ import {GlassButton as Button} from '../../components/GlassButton';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {observer} from 'mobx-react';
 import {launchImageLibrary} from 'react-native-image-picker';
-import Slider from '@react-native-community/slider';
+import {ensurePhotoPermission} from '../../utils/androidPermission';
+import {SliderRow as SharedSliderRow} from '../../components/SliderRow/SliderRow';
 import {WebView} from 'react-native-webview';
 import ImageView from 'react-native-image-viewing';
 import Share from 'react-native-share';
@@ -38,9 +39,12 @@ import {glassButton} from '../../theme/cards';
 
 type Engine = 'local' | 'cloud';
 
-// 默认 Real-CUGAN 2x：实测对静态动漫图最合适
-// （animevideov3 是视频模型，单张静图会被抹平）
-const DEFAULT_SR_MODEL_ID = 'cugan-2x-conservative';
+// 默认 Real-ESRGAN Anime+：6B 大模型，二次元插画细节最好（用户指定为首次使用的默认）
+// 注意：animevideov3 是视频模型，单张静图会被抹平，不适合做默认。
+const DEFAULT_SR_MODEL_ID = 'realesr-anime-plus';
+// 默认值迁移版本：老用户本地存着旧默认（cugan-2x），改了默认值他们看不到变化。
+// 版本号抬一次 → 丢弃旧选择、回到新默认；之后再改由用户自己选，正常记住。
+const SR_DEFAULT_VER = 1;
 
 const CLOUD_PROMPT_BY_MODE: Record<EnhanceModeKey, string> = {
   upscale: 'high resolution, sharp details',
@@ -71,7 +75,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
   const glassBtnFilled = glassButton(theme, 'filled');
   const glassBtnText = theme.colors.primary;
   // 玻璃模式下分段容器透明：只留「选中项」的蓝色胶囊，避免整条容器渲染成
-  // 一块玻璃胶囊、未选中项底下露出一个「白色椭圆」（用户反馈的问题）。
+  // 一块玻璃胶囊、未选中项底下露出一个「白色椭圆」。
   const glassOn = uiStore.themeStyle === 'liquid-glass';
 
   const [engine, setEngine] = useState<Engine>('local');
@@ -104,6 +108,14 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
   // 默认回到「上次用过」的超分模型（持久化在 imageGenStore）；
   // 没有记录或记录已失效时，回落到内置默认模型。
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
+    // 一次性迁移：默认值改版后，老用户存着的旧选择作废一次。
+    // 这里只读、不写回 store：mobx-persist-store 的 hydrate 是异步的，
+    // 若在 hydrate 完成前就把版本号写回，磁盘上的旧选择随后覆盖回来，
+    // 迁移会被「记为已完成」而实际没生效 —— 下次进来又变回旧默认。
+    const ver = imageGenStore.enhanceSrDefaultVer ?? 0;
+    if (ver < SR_DEFAULT_VER) {
+      return DEFAULT_SR_MODEL_ID;
+    }
     const saved = imageGenStore.enhanceSrModelId;
     return saved && SR_MODELS.some(m => m.id === saved)
       ? saved
@@ -118,46 +130,123 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
   // 运行中锁模型选择 / 支持中止
   const cancelRef = useRef(false);
   const selectedModelRef = useRef(getSRModel(selectedModelId));
+  // 结果 JPEG 的分片缓冲（WebView 侧按 256KB 切片回传，避免 8MB 大串过桥被截断）
+  const resultPartsRef = useRef<string[]>([]);
+  // 已收到 result 头、正在等/拼分片；retried 表示已经请 WebView 补发过一次
+  const pendingResultRef = useRef<{expect: number; retried: boolean} | null>(
+    null,
+  );
+  // 补发分片的兜底计时（WebView 那边没回 resultResent 时别让界面卡住）
+  const resendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     selectedModelRef.current = getSRModel(selectedModelId);
   }, [selectedModelId]);
 
-  // 记住选择：下次打开图像增强默认回到这个模型
-  useEffect(() => {
-    if (selectedModelId) {
-      imageGenStore.setEnhanceSrModelId(selectedModelId);
+  /**
+   * 只有**用户主动点选**才写盘。
+   * 派生出来的默认值不写：否则组件挂载时会把 DEFAULT 写进 store，
+   * 与稍后完成的持久化 hydrate 抢写，用户上次的选择就再也记不住了。
+   */
+  const selectModel = (id: string) => {
+    if (busy || id === selectedModelId) {
+      return;
     }
-  }, [selectedModelId]);
+    setSelectedModelId(id);
+    imageGenStore.setEnhanceSrModelId(id);
+    imageGenStore.markEnhanceSrDefaultVer(SR_DEFAULT_VER);
+  };
 
   useEffect(
     () => () => {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
       }
+      if (resendTimerRef.current) {
+        clearTimeout(resendTimerRef.current);
+      }
     },
     [],
   );
 
-  const level = strengthLevel(strength);
   const cloudReady = imageGenStore.enhanceCloudUrl.trim().length > 0;
   const selectedModel = getSRModel(selectedModelId);
 
   /** 把 base64 写到缓存文件，返回 file:// uri（预览用文件，解码快、不卡）。 */
   const base64ToFile = async (base64: string, ext: string): Promise<string> => {
-    const path = `${RNFS.CachesDirectoryPath}/enh_${Date.now()}.${ext}`;
+    const uniq = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const path = `${RNFS.CachesDirectoryPath}/enh_${uniq}.${ext}`;
     await RNFS.writeFile(path, base64, 'base64');
     return `file://${path}`;
   };
 
-  /** data:image/xxx;base64,... → 缓存文件 file:// */
+  /**
+   * 把单块结果分片送回 WebView（Begin → Chunk×N → End）。
+   *
+   * ×4 模型单块输出 896×896 RGBA，base64 约 4.3MB，一条消息过桥会被截断，
+   * 表现就是「有时候正常、有时候白一块 / 整张白」。切片后单条只有 256KB。
+   */
+  const postTileOut = (out: {
+    idx: number;
+    w: number;
+    h: number;
+    b64: string;
+  }) => {
+    const CH = 262144;
+    const total = Math.ceil(out.b64.length / CH);
+    const post = (payload: object) =>
+      webRef.current?.postMessage(JSON.stringify(payload));
+    post({
+      kind: 'tileOutBegin',
+      idx: out.idx,
+      w: out.w,
+      h: out.h,
+      chunks: total,
+    });
+    for (let i = 0; i < total; i++) {
+      post({
+        kind: 'tileOutChunk',
+        idx: out.idx,
+        seq: i,
+        data: out.b64.slice(i * CH, (i + 1) * CH),
+      });
+    }
+    post({kind: 'tileOutEnd', idx: out.idx});
+  };
+
+  /**
+   * 把结果 JPEG 的 base64 落盘，并**校验真的写成功、真的是一张图**。
+   *
+   * 白屏就是这么来的：以前写完直接把 uri 交给 <Image>，落盘失败/写了个空文件
+   * 时界面照样渲染一个空白框，点开也「无法预览」。现在这里先查 JPEG 魔数、
+   * 再查落盘体积，任何一步不对都抛错，由调用方显示成可读的失败原因。
+   */
+  const writeResultJpeg = async (b64: string): Promise<string> => {
+    // JPEG 的 base64 头固定是 "/9j/"
+    if (!b64 || b64.length < 4096 || b64.slice(0, 4) !== '/9j/') {
+      throw new Error('结果数据不是有效图片（可能是空白输出）');
+    }
+    const uniq = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const path = `${RNFS.CachesDirectoryPath}/enh_${uniq}.jpg`;
+    await RNFS.writeFile(path, b64, 'base64');
+    const st = await RNFS.stat(path);
+    const size = Number(st.size) || 0;
+    if (size < 2048) {
+      throw new Error(`结果文件写入异常（${size} 字节）`);
+    }
+    return `file://${path}`;
+  };
+
+  /** data:image/xxx;base64,... → 缓存文件 file://（不用正则，超长串正则容易踩坑） */
   const dataUriToFile = async (dataUri: string): Promise<string> => {
-    const m = dataUri.match(/^data:image\/([a-zA-Z]+);base64,(.*)$/);
-    if (!m) {
+    const at = dataUri.indexOf(';base64,');
+    if (!dataUri.startsWith('data:image/') || at < 0) {
+      // 不是 data URI（可能已经是 file:// / http）→ 原样返回
       return dataUri;
     }
-    const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
-    return base64ToFile(m[2], ext);
+    const head = dataUri.slice(11, at).toLowerCase();
+    const ext = head === 'jpeg' ? 'jpg' : head || 'jpg';
+    return base64ToFile(dataUri.slice(at + 8), ext);
   };
 
   const toggleMode = (m: EnhanceModeKey) =>
@@ -166,6 +255,9 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
     );
 
   const pickImage = async () => {
+    if (!(await ensurePhotoPermission())) {
+      return;
+    }
     try {
       const result = await launchImageLibrary({
         mediaType: 'photo',
@@ -253,7 +345,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         if (cancelRef.current) {
           return;
         }
-        webRef.current?.postMessage(JSON.stringify({kind: 'tileOut', ...out}));
+        postTileOut(out);
       } catch (error) {
         if (cancelRef.current) {
           return;
@@ -287,13 +379,29 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       return;
     }
 
+    // 结果分片（一张 3840px 的 JPEG base64 有 8MB+，整串过桥会被截断 → 白屏）
+    if (msg.kind === 'resultChunk') {
+      const seq = Number(msg.seq) || 0;
+      resultPartsRef.current[seq] = String(msg.data ?? '');
+      return;
+    }
+
     if (msg.kind === 'result') {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
-      cancelRef.current = false;
+      // 不要在这里重置 cancelRef：用户点「停止」后 WebView 立刻回
+      // 「已停止」，而此时可能还有一块 runTile 在途。若把取消位清掉，
+      // 那块算完就会把 4MB 结果回灌给已经收尾的 WebView。
+      // 取消位只在 runLocal 开头复位，足够覆盖下一次运行。
       if (msg.error) {
+        resultPartsRef.current = [];
+        pendingResultRef.current = null;
+        if (resendTimerRef.current) {
+          clearTimeout(resendTimerRef.current);
+          resendTimerRef.current = null;
+        }
         // 「已停止」是用户主动中止，不算失败
         if (String(msg.error).includes('已停止')) {
           setErr(null);
@@ -304,14 +412,91 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         }
         setBusy(false);
       } else {
-        try {
-          setResultUri(await dataUriToFile(msg.dataURL as string));
-        } catch {
-          setResultUri(msg.dataURL as string);
-        }
-        setBusy(false);
         setStatus('');
+        pendingResultRef.current = {
+          expect: Number(msg.chunks) || resultPartsRef.current.length,
+          retried: false,
+        };
+        // busy 保持 true 直到 finishResult 真正收尾：缺片补发期间不能
+        // 让用户再点「开始」，否则 runLocal 会把分片缓冲清掉。
+        await finishResult();
       }
+      return;
+    }
+
+    // 补发的分片到齐 → 再拼一次
+    if (msg.kind === 'resultResent') {
+      await finishResult();
+    }
+  };
+
+  /**
+   * 拼装结果分片 → 落盘。缺片先让 WebView 补发一次，仍缺才报错。
+   * （以前这里是「拼不出来就把 data URI 直接塞给 Image」，那张图必然白屏。）
+   */
+  const finishResult = async () => {
+    const st = pendingResultRef.current;
+    if (!st) {
+      return;
+    }
+    const parts = resultPartsRef.current;
+    const gaps: number[] = [];
+    for (let i = 0; i < st.expect; i++) {
+      if (typeof parts[i] !== 'string') {
+        gaps.push(i);
+      }
+    }
+    const b64 = parts.join('');
+    console.log(
+      `[sr] result chunks=${st.expect} gaps=${gaps.length} bytes=${b64.length} retried=${st.retried}`,
+    );
+    if (gaps.length > 0) {
+      if (!st.retried) {
+        st.retried = true;
+        setStatus('补齐结果数据…');
+        setBusy(true); // 补发期间锁住「开始」，防重入冲掉缓冲
+        webRef.current?.postMessage(
+          JSON.stringify({kind: 'resendResult', seqs: gaps}),
+        );
+        if (resendTimerRef.current) {
+          clearTimeout(resendTimerRef.current);
+        }
+        resendTimerRef.current = setTimeout(() => {
+          if (pendingResultRef.current) {
+            pendingResultRef.current = null;
+            resultPartsRef.current = [];
+            resendTimerRef.current = null;
+            setBusy(false);
+            setStatus('');
+            setErr('结果数据补齐超时，请重试（可降低强度或换小图）');
+          }
+        }, 8000);
+        return;
+      }
+      if (resendTimerRef.current) {
+        clearTimeout(resendTimerRef.current);
+        resendTimerRef.current = null;
+      }
+      pendingResultRef.current = null;
+      resultPartsRef.current = [];
+      setBusy(false);
+      setErr(
+        `结果回传不完整（缺 ${gaps.length}/${st.expect} 片），请降低强度或换小图重试`,
+      );
+      return;
+    }
+    if (resendTimerRef.current) {
+      clearTimeout(resendTimerRef.current);
+      resendTimerRef.current = null;
+    }
+    pendingResultRef.current = null;
+    resultPartsRef.current = [];
+    try {
+      setResultUri(await writeResultJpeg(b64));
+    } catch (error) {
+      setErr(`结果保存失败：${String((error as Error)?.message ?? error)}`);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -331,6 +516,12 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
     }
     setErr(null);
     setResultUri(null);
+    resultPartsRef.current = [];
+    pendingResultRef.current = null;
+    if (resendTimerRef.current) {
+      clearTimeout(resendTimerRef.current);
+      resendTimerRef.current = null;
+    }
     setBusy(true);
     cancelRef.current = false;
     if (timeoutRef.current) {
@@ -346,7 +537,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       //     这样同一强度下 ×2 和 ×4 模型拿到的输入一样大，不会「×4 特别糊」。
       //   输出硬上限 = 3840px 长边（防止 ×4 把手机内存/桥撑爆）。
       //     原来是 3000：×4 模型输入被压到 750px，1280 的原图先降采样到 750
-      //     再放大 → 发软（用户反馈「有点糊」）。抬到 3840 后 ×4 输入可到
+      //     再放大 → 发软（有点糊）。抬到 3840 后 ×4 输入可到
       //     ~960px，细节明显更多、更清晰。
       //   输入 = min(原图, 输入上限, 输出硬上限/倍率)
       // 上一版的坑：输入 = 输出上限/倍率 → ×4 模型被压到 486px，等于先糊再放大。
@@ -432,6 +623,12 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       return;
     }
     cancelRef.current = true;
+    resultPartsRef.current = [];
+    pendingResultRef.current = null;
+    if (resendTimerRef.current) {
+      clearTimeout(resendTimerRef.current);
+      resendTimerRef.current = null;
+    }
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
@@ -461,13 +658,17 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
     const prompt =
       'high quality, detailed, ' +
       modes.map(m => CLOUD_PROMPT_BY_MODE[m]).join(', ');
+    // 接通「放大倍数」选择:目标尺寸 = 原图 × scale(A1111 img2img 的
+    // width/height 会把结果放大到该尺寸)。此前 scale 是死控件(审查 P1)
+    const targetW = imageMeta?.w ? Math.round(imageMeta.w * scale) : undefined;
+    const targetH = imageMeta?.h ? Math.round(imageMeta.h * scale) : undefined;
     const uri = await imageGenStore.enhanceImg2Img(
       imageBase64 as string,
       {
         denoise,
         prompt,
-        width: imageMeta?.w || undefined,
-        height: imageMeta?.h || undefined,
+        width: targetW,
+        height: targetH,
       },
       {
         baseUrl: imageGenStore.enhanceCloudUrl,
@@ -477,8 +678,8 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
     if (uri) {
       try {
         setResultUri(await dataUriToFile(uri));
-      } catch {
-        setResultUri(uri);
+      } catch (error) {
+        setErr(`结果保存失败：${String((error as Error)?.message ?? error)}`);
       }
     } else {
       setErr(imageGenStore.error ?? '增强失败');
@@ -519,13 +720,20 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       return;
     }
     try {
-      const fname = `ImageEnhance_${Date.now()}.png`;
+      // 结果统一是落盘的 JPEG（本地超分）/ 原样 uri（云端），扩展名跟着实际格式走
+      const ext = resultUri.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+      const mime = ext === 'png' ? 'image/png' : 'image/jpeg';
+      const fname = `ImageEnhance_${Date.now()}.${ext}`;
       // resultUri 通常是 file://；万一还是 data URI 就先落一次盘
       let srcPath = resultUri.replace('file://', '');
       if (resultUri.startsWith('data:')) {
-        const m = resultUri.match(/^data:image\/[a-zA-Z]+;base64,(.*)$/);
-        srcPath = `${RNFS.CachesDirectoryPath}/enh_dl_${Date.now()}.png`;
-        await RNFS.writeFile(srcPath, m ? m[1] : '', 'base64');
+        const at = resultUri.indexOf(';base64,');
+        srcPath = `${RNFS.CachesDirectoryPath}/enh_dl_${Date.now()}.${ext}`;
+        await RNFS.writeFile(
+          srcPath,
+          at >= 0 ? resultUri.slice(at + 8) : '',
+          'base64',
+        );
       }
 
       // 优先存到「下载」目录；无权限时退回系统分享（可保存到相册）
@@ -543,7 +751,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
             onPress: () =>
               Share.open({
                 url: `file://${dest}`,
-                type: 'image/png',
+                type: mime,
                 failOnCancel: false,
               }),
           },
@@ -554,9 +762,14 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         // 无存储权限时退回分享
       }
 
+      // data URI 不能交给系统分享：上面已经落盘成 srcPath，改用文件 uri。
+      // http(s) 的云端结果则保持原样。
+      const shareUri = resultUri.startsWith('data:')
+        ? `file://${srcPath}`
+        : resultUri;
       await Share.open({
-        url: resultUri,
-        type: 'image/png',
+        url: shareUri,
+        type: mime,
         filename: fname,
         failOnCancel: false,
       });
@@ -571,7 +784,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         {/* 引擎选择 */}
         <Entrance index={0}>
           <SectionTitle styles={styles}>处理方式</SectionTitle>
-          <SurfaceCard style={[styles.segment, glassOn && styles.segmentGlass]}>
+          <View style={[styles.segment, glassOn && styles.segmentGlass]}>
             {(
               [
                 {k: 'local' as Engine, t: '本地超分'},
@@ -596,7 +809,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
                 </Text>
               </Pressable>
             ))}
-          </SurfaceCard>
+          </View>
           <SurfaceCard style={styles.hintPill}>
             <Text style={styles.engineHint}>
               {engine === 'local'
@@ -607,7 +820,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
             </Text>
           </SurfaceCard>
           {engine === 'cloud' ? (
-            <SurfaceCard style={styles.cloudConfigCard}>
+            <View style={styles.cloudConfigCard}>
               <Text style={styles.cloudConfigLabel}>云端服务地址</Text>
               <GlassTextField
                 tintOpacity={0.68}
@@ -632,7 +845,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
                 inputStyle={styles.cloudInputText}
                 placeholder="需要 Bearer Token 时才填"
               />
-            </SurfaceCard>
+            </View>
           ) : null}
         </Entrance>
 
@@ -690,7 +903,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
                       }
                     }}>
                     <SurfaceCard
-                      onPress={() => setSelectedModelId(m.id)}
+                      onPress={() => selectModel(m.id)}
                       disabled={busy}
                       contentStyle={styles.chipInner}
                       style={[
@@ -719,7 +932,15 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
               </SurfaceCard>
             ) : null}
             {selectedModel ? (
-              <SurfaceCard style={styles.modelInfo}>
+              <SurfaceCard
+                forceFrosted
+                blur
+                blurAmount={12}
+                blurRounds={2}
+                radius={12}
+                rimWidth={1}
+                style={styles.modelInfo}
+                contentStyle={styles.modelInfoInner}>
                 <Text style={styles.modelDesc}>{selectedModel.desc}</Text>
                 <Text style={styles.modelStrength}>
                   擅长：{selectedModel.strength}
@@ -730,7 +951,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
                     : selectedModel.size
                       ? `首次使用需下载 ${(
                           selectedModel.size / 1048576
-                        ).toFixed(1)} MB（之后离线可用）`
+                        ).toFixed(1)} MB（魔搭直连，之后离线可用）`
                       : '首次使用需下载（之后离线可用）'}
                 </Text>
               </SurfaceCard>
@@ -765,8 +986,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         {engine === 'cloud' ? (
           <Entrance index={3}>
             <SectionTitle styles={styles}>放大倍数</SectionTitle>
-            <SurfaceCard
-              style={[styles.segment, glassOn && styles.segmentGlass]}>
+            <View style={[styles.segment, glassOn && styles.segmentGlass]}>
               {([2, 4] as const).map(s => {
                 const enabled = modes.includes('upscale');
                 return (
@@ -789,7 +1009,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
                   </Pressable>
                 );
               })}
-            </SurfaceCard>
+            </View>
             <SurfaceCard style={styles.hintPill}>
               <Text style={styles.subHint}>
                 {modes.includes('upscale')
@@ -810,34 +1030,25 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
           </Entrance>
         )}
 
-        {/* 强度 */}
+        {/* 强度：与磁盘推理页同一套滑杆样式（SharedSliderRow） */}
         <Entrance index={4}>
-          <View style={[styles.rowBetween, {marginTop: 14}]}>
-            <SectionTitle styles={styles} inline>
-              处理强度
-            </SectionTitle>
-            <Text style={styles.valueText}>
-              {level.label} · {strength}%
-            </Text>
+          <View style={styles.sliderWrap}>
+            <SharedSliderRow
+              label="处理强度"
+              value={strength}
+              min={0}
+              max={100}
+              step={5}
+              onValue={setStrength}
+              disabled={busy}
+              formatValue={v => `${strengthLevel(v).label} · ${v}%`}
+              stepText={
+                engine === 'local'
+                  ? '强度决定输入尺寸与分块数：60% 约 24 块，100% 最多 40 块（块越多越清晰、越慢）'
+                  : strengthLevel(strength).hint
+              }
+            />
           </View>
-          <Slider
-            minimumValue={0}
-            maximumValue={100}
-            step={5}
-            value={strength}
-            disabled={busy}
-            onValueChange={setStrength}
-            minimumTrackTintColor={theme.colors.primary}
-            maximumTrackTintColor={theme.colors.surfaceVariant}
-            thumbTintColor={theme.colors.primary}
-          />
-          <SurfaceCard style={styles.hintPill}>
-            <Text style={styles.subHint}>
-              {engine === 'local'
-                ? '强度决定输入尺寸与分块数：60% 约 24 块，100% 最多 40 块（块越多越清晰、越慢）'
-                : level.hint}
-            </Text>
-          </SurfaceCard>
           {engine === 'local' && sizeNote ? (
             <SurfaceCard style={styles.hintPill}>
               <Text style={styles.warnText}>{sizeNote}</Text>
@@ -988,8 +1199,17 @@ const createStyles = (theme: Theme) =>
       backgroundColor: 'transparent',
     },
     segItemOn: {backgroundColor: theme.colors.secondary},
-    // 玻璃模式下分段容器透明：只留选中项的蓝色胶囊，未选中项不再露出白胶囊
-    segmentGlass: {backgroundColor: 'transparent'},
+    // 玻璃模式下分段容器用磨砂白底（普通 View，不依赖原生玻璃）：
+    // 亮色主题近白，暗色主题淡白磨砂；选中项仍是蓝色胶囊。
+    segmentGlass: {
+      backgroundColor: theme.dark
+        ? 'rgba(255,255,255,0.14)'
+        : 'rgba(255,255,255,0.62)',
+    },
+    // 原生 LiquidGlassView（FrameLayout，onLayout 为 no-op）无法排布多个直接
+    // 子视图；分段项必须包成**单个** View 再交给玻璃（与 chip / 增强项行一致），
+    // 否则两个选项会被压成竖直窄条、整块塌掉。
+    segmentRow: {flexDirection: 'row', alignItems: 'center'},
     segItemDisabled: {opacity: 0.4},
     segText: {
       fontSize: 14,
@@ -1050,10 +1270,11 @@ const createStyles = (theme: Theme) =>
     chipScaleOn: {color: theme.colors.secondary},
     modelInfo: {
       marginTop: 10,
-      backgroundColor: theme.colors.surface,
       borderRadius: 12,
       padding: 12,
     },
+    // 同 segmentRow：原生玻璃只能有单个直接子视图
+    modelInfoInner: {width: '100%'},
     modelDesc: {
       fontSize: 13,
       color: theme.colors.onSurface,
@@ -1120,7 +1341,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    valueText: {fontSize: 14, fontWeight: '700', color: theme.colors.primary},
+    sliderWrap: {marginTop: 14},
     subHint: {
       fontSize: 12,
       color: theme.colors.onSurfaceVariant,
@@ -1146,6 +1367,8 @@ const createStyles = (theme: Theme) =>
       padding: 12,
       borderRadius: 12,
     },
+    // 同 segmentRow：原生玻璃只能有单个直接子视图，云端配置卡内容包一层
+    cloudConfigInner: {width: '100%'},
     cloudConfigLabel: {
       fontSize: 12.5,
       fontWeight: '600',

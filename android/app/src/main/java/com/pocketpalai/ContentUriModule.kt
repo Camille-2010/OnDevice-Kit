@@ -1,9 +1,12 @@
 package com.pocketpal
 
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.system.Os
@@ -13,6 +16,7 @@ import com.facebook.react.module.annotations.ReactModule
 import com.pocketpal.specs.NativeContentUriSpec
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 
 /**
  * content:// → 文件描述符桥接。
@@ -129,11 +133,28 @@ class ContentUriModule(reactContext: ReactApplicationContext) :
             } catch (_: Throwable) {}
           }
       // /proc/ 开头的 readlink 结果（管道/memfd 等）不是普通文件，交出去也没用
-      if (path.isNotEmpty() && !path.startsWith("/proc/") && File(path).canRead()) {
-        promise.resolve(path)
-      } else {
+      if (path.isEmpty() || path.startsWith("/proc/")) {
         promise.resolve("")
+        return
       }
+      // App 进程直接能读 → 返回原路径
+      if (File(path).canRead()) {
+        promise.resolve(path)
+        return
+      }
+      // 2026-11-12 修复 Android 10 兼容:readlink 在部分 Android 10 设备上
+      // 返回底层路径 /data/media/{userId}/…（FUSE 挂载之前的真实路径），
+      // App 进程对它没有直接读权限 → canRead() = false。
+      // 映射为 FUSE 挂载路径 /storage/emulated/{userId}/… 后即可读。
+      val mediaMapped = path.replaceFirst(
+          "^/data/media/(\\d+)/".toRegex(), "/storage/emulated/$1/")
+      if (mediaMapped != path && File(mediaMapped).canRead()) {
+        promise.resolve(mediaMapped)
+        return
+      }
+      // 两条路径都不可读——仍返回映射后的路径：子进程与 App 同 UID，
+      // FUSE 视图在子进程的 mount namespace 中同样可达
+      promise.resolve(mediaMapped.ifEmpty { path })
     } catch (e: Throwable) {
       promise.reject("E_RESOLVE_PATH", "解析真实路径失败 $uri: ${e.message}", e)
     }
@@ -147,6 +168,52 @@ class ContentUriModule(reactContext: ReactApplicationContext) :
         } else {
           true
         })
+  }
+
+  /**
+   * 把 content:// 文件复制到应用可写的真实路径（2026-11-15 磁盘推理挂载用，
+   * 见 NativeContentUri.ts 的 spec 注释）：无「所有文件访问」权限时，
+   * SAF 导入的模型子进程读不到（/proc/self/fd 只在本进程有效）——
+   * 复制成真实文件后子进程才能 open。后台线程流式 1MiB 分块拷贝。
+   */
+  override fun copyContentUriToFile(uri: String, destPath: String, promise: Promise) {
+    Thread {
+      var pfd: ParcelFileDescriptor? = null
+      var ins: java.io.InputStream? = null
+      var fos: FileOutputStream? = null
+      val dest = File(destPath)
+      try {
+        pfd =
+            resolver().openFileDescriptor(Uri.parse(uri), "r")
+                ?: throw FileNotFoundException("openFileDescriptor returned null: $uri")
+        dest.parentFile?.mkdirs()
+        ins = ParcelFileDescriptor.AutoCloseInputStream(pfd)
+        fos = FileOutputStream(dest)
+        val buf = ByteArray(1 shl 20)
+        var n: Int
+        while (ins.read(buf).also { n = it } != -1) {
+          fos.write(buf, 0, n)
+        }
+        fos.flush()
+        fos.fd.sync()
+        promise.resolve(dest.absolutePath)
+      } catch (e: Throwable) {
+        try {
+          dest.delete()
+        } catch (_: Exception) {
+        }
+        promise.reject("E_COPY_TO_FILE", "复制失败 $uri: ${e.message}", e)
+      } finally {
+        try {
+          ins?.close()
+        } catch (_: Exception) {
+        }
+        try {
+          fos?.close()
+        } catch (_: Exception) {
+        }
+      }
+    }.start()
   }
 
   /**
@@ -175,6 +242,45 @@ class ContentUriModule(reactContext: ReactApplicationContext) :
       } catch (e2: Throwable) {
         promise.reject("E_REQUEST_AFA", e2.message, e2)
       }
+    }
+  }
+
+  /**
+   * 把本地图片写入系统相册（MediaStore），返回 content:// URI。
+   *
+   * Android 10+ 用 RELATIVE_PATH 直接进 Pictures/OnDeviceKit，自己插入的媒体
+   * 不需要任何存储权限，也不依赖「所有文件访问」；写入后置 IS_PENDING=0 才
+   * 让相册可见。10 以下退化成直接 insert + 拷贝（仍由 MediaStore 建条目）。
+   */
+  override fun saveImageToGallery(path: String, promise: Promise) {
+    try {
+      val file = File(path)
+      if (!file.exists() || file.length() == 0L) {
+        promise.reject("E_NOT_FOUND", "图片不存在或为空：$path")
+        return
+      }
+      val values =
+          ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/OnDeviceKit")
+              put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+          }
+      val res = resolver()
+      val uri =
+          res.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+              ?: throw IllegalStateException("MediaStore insert 返回 null")
+      res.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+          ?: throw IllegalStateException("无法打开 MediaStore 输出流")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        res.update(uri, done, null, null)
+      }
+      promise.resolve(uri.toString())
+    } catch (e: Throwable) {
+      promise.reject("E_SAVE_GALLERY", e.message, e)
     }
   }
 

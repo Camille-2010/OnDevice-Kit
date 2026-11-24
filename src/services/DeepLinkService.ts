@@ -118,8 +118,14 @@ class DeepLinkService {
       const queryParams: {[key: string]: string} = {};
 
       url.searchParams.forEach((value, key) => {
-        queryParams[key] = value;
+        // 防深链 DoS/巨幅预填:单个参数与总量设上限(网页可构造深链,
+        // message 会预填进聊天输入框,审计)
+        queryParams[key] = value.slice(0, 2000);
       });
+      const totalLen = Object.values(queryParams).join('').length;
+      if (totalLen > 8000) {
+        return null;
+      }
 
       return {
         url: urlString,

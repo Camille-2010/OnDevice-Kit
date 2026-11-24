@@ -30,7 +30,10 @@ const LoadingDot: React.FC<LoadingDotProps> = ({delay, theme}) => {
       }),
     ]);
 
-    Animated.loop(animation).start();
+    const loop = Animated.loop(animation);
+    loop.start();
+    // 卸载时必须停掉，否则循环动画继续在跑（低端机耗电/掉帧）
+    return () => loop.stop();
   }, [opacity, delay]);
 
   return (

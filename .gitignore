@@ -139,3 +139,21 @@ android/build_log_*.txt
 # WorkBuddy project data / local device scripts
 .workbuddy-ai/
 .vscode/connect-device.ps1
+
+# PRoot 探针工作区（二进制，勿入库）
+/probe-proot/
+
+# 签名凭据(绝不进 git/APK)
+android/keystore.properties
+
+# 各 AI 审计/诊断的临时输出（不应入库）
+jest_audit*.txt
+tsc_audit*.txt
+tsc_out.txt
+/_precheck/
+jest_*.txt
+tsc_*.txt
+*.db
+*.db-shm
+*.db-wal
+*.mp4

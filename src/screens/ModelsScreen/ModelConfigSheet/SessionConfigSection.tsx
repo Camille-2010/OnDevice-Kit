@@ -1,12 +1,11 @@
 import React from 'react';
-import {View, StyleSheet, Pressable} from 'react-native';
-import {Text, Switch, Menu} from 'react-native-paper';
+import {View, StyleSheet} from 'react-native';
+import {Text, Switch} from 'react-native-paper';
 import {GlassButton as Button} from '../../../components/GlassButton';
-import {AppIcon} from '../../../components/AppIcon';
 import {ThickTrackSlider} from '../../../components/ThickTrackSlider';
 import {observer} from 'mobx-react-lite';
 
-import {modelStore, palStore, chatSessionStore} from '../../../store';
+import {modelStore} from '../../../store';
 import {useTheme} from '../../../hooks';
 import {Model} from '../../../utils/types';
 import {
@@ -151,7 +150,7 @@ const ReasoningRow: React.FC<{
 }> = ({value, onChange}) => {
   const theme = useTheme();
   return (
-    // ⚠️ 这里必须显式给 row 布局。
+    // 这里必须显式给 row 布局。
     // s.row 只有 marginBottom（卡片间距），默认是 column 方向 ——
     // 标题和 Switch 会竖着排，Switch 掉到第二行，卡片高度直接翻倍。
     <SurfaceCard
@@ -212,7 +211,7 @@ const NumberRow: React.FC<{
           typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
         const value = local[cfg.key] ?? current;
         // 显示值必须用「滑动中的本地值 value」而不是已提交的 current，
-        // 否则拖动时上面的数字不动、松手才跳变（用户反馈「数据不跟着拉杆走」）。
+        // 否则拖动时上面的数字不动、松手才跳变（数据不跟着拉杆走）。
         const display =
           cfg.key === 'n_predict' && value < 0
             ? '无限'
@@ -265,20 +264,8 @@ const NumberRow: React.FC<{
 
 export const SessionConfigSection: React.FC<{model: Model}> = observer(
   ({model}) => {
-    const theme = useTheme();
     const reasoningEnabled =
       !!model.defaultCompletionSettings?.reasoning?.enabled;
-
-    // 当前 Pal 的系统提示词（参考 App 的「系统提示词」一行）。
-    // 会话设置的归属是「当前会话」，所以取当前会话绑定的 Pal。
-    const activePal = palStore.pals.find(
-      p =>
-        p.id ===
-        chatSessionStore.sessions.find(
-          s => s.id === chatSessionStore.activeSessionId,
-        )?.activePalId,
-    );
-    const [palMenuOpen, setPalMenuOpen] = React.useState(false);
 
     return (
       <View>
@@ -286,73 +273,6 @@ export const SessionConfigSection: React.FC<{model: Model}> = observer(
           <Text style={s.tipText}>
             创建新会话时读取此处的默认配置，聊天页可单独修改。
           </Text>
-        </SurfaceCard>
-
-        {/*
-          系统提示词：助手下拉。
-          2026-10-19 用户要求「做好下拉剪头，可以选择每一个助手，
-          下拉框里只显示是什么什么助手」。
-          之前是只读摘要文本，现在改成可点的 Menu。
-        */}
-        <SurfaceCard
-          glassType="regular"
-          tint={dialogGlassTint(theme)}
-          tintOpacity={0.5}
-          rimWidth={1.6}
-          style={[s.row, rowCard(theme)]}>
-          <Menu
-            visible={palMenuOpen}
-            onDismiss={() => setPalMenuOpen(false)}
-            anchor={
-              <Pressable
-                testID="session-pal-picker"
-                onPress={() => setPalMenuOpen(true)}
-                style={s.palPickerRow}>
-                <Text
-                  style={{
-                    color: theme.colors.onSurface,
-                    fontSize: 12,
-                    fontWeight: '700',
-                  }}>
-                  系统提示词
-                </Text>
-                <View style={s.palPickerRight}>
-                  <Text
-                    style={{
-                      color: theme.colors.onSurfaceVariant,
-                      fontSize: 12,
-                    }}
-                    numberOfLines={1}>
-                    {activePal ? `${activePal.name}` : '无'}
-                  </Text>
-                  {/* 下拉箭头：展开时旋转 90° */}
-                  <View
-                    style={{
-                      transform: [{rotate: palMenuOpen ? '90deg' : '0deg'}],
-                    }}>
-                    <AppIcon
-                      name="chevronRight"
-                      size={14}
-                      color={theme.colors.onSurfaceVariant}
-                    />
-                  </View>
-                </View>
-              </Pressable>
-            }>
-            {/* 下拉里只列助手名 */}
-            {palStore.pals.map(p => (
-              <Menu.Item
-                key={p.id}
-                title={p.name}
-                testID={`session-pal-option-${p.id}`}
-                onPress={() => {
-                  setPalMenuOpen(false);
-                  void chatSessionStore.updateSessionActivePal(p.id);
-                }}
-                trailingIcon={p.id === activePal?.id ? 'check' : undefined}
-              />
-            ))}
-          </Menu>
         </SurfaceCard>
 
         <ReasoningRow
@@ -424,19 +344,6 @@ const s = StyleSheet.create({
     opacity: 0.9,
     fontSize: 12,
     lineHeight: 16,
-  },
-  palPickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 2,
-  },
-  palPickerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 1,
   },
   row: {
     // 卡片化：内边距由 rowCard 提供，这里只留卡片间距

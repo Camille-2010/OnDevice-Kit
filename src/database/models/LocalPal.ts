@@ -71,7 +71,12 @@ export default class LocalPal extends Model {
 
   get capabilitiesObject(): PalCapabilities {
     try {
-      return JSON.parse(this.capabilities || '{}');
+      const parsed = JSON.parse(this.capabilities || '{}');
+      // 形状校验：DB 里可能是数组/字符串（迁移残留），直接当对象用会让
+      // 下游 `capabilities.vision` 之类的读取静默失效或抛错。
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as PalCapabilities)
+        : {};
     } catch {
       return {};
     }
@@ -79,7 +84,10 @@ export default class LocalPal extends Model {
 
   get parametersObject(): Record<string, any> {
     try {
-      return JSON.parse(this.parameters || '{}');
+      const parsed = JSON.parse(this.parameters || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, any>)
+        : {};
     } catch {
       return {};
     }
@@ -87,7 +95,8 @@ export default class LocalPal extends Model {
 
   get parameterSchemaArray(): ParameterDefinition[] {
     try {
-      return JSON.parse(this.parameterSchema || '[]');
+      const parsed = JSON.parse(this.parameterSchema || '[]');
+      return Array.isArray(parsed) ? (parsed as ParameterDefinition[]) : [];
     } catch {
       return [];
     }
@@ -103,7 +112,8 @@ export default class LocalPal extends Model {
 
   get categoriesArray(): string[] {
     try {
-      return JSON.parse(this.categories || '[]');
+      const parsed = JSON.parse(this.categories || '[]');
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
     } catch {
       return [];
     }
@@ -111,7 +121,8 @@ export default class LocalPal extends Model {
 
   get tagsArray(): string[] {
     try {
-      return JSON.parse(this.tags || '[]');
+      const parsed = JSON.parse(this.tags || '[]');
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
     } catch {
       return [];
     }
@@ -119,7 +130,16 @@ export default class LocalPal extends Model {
 
   get pactObject(): {talents: TalentRef[]} | undefined {
     try {
-      return this.pact ? JSON.parse(this.pact) : undefined;
+      const parsed = this.pact ? JSON.parse(this.pact) : undefined;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return undefined;
+      }
+      // talents 不是数组说明这条 pact 已经坏了，按「没有 pact」处理，
+      // 不要交给下游 `.map` 崩在渲染里。
+      if (!Array.isArray(parsed.talents)) {
+        return undefined;
+      }
+      return {talents: parsed.talents as TalentRef[]};
     } catch {
       return undefined;
     }

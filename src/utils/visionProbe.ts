@@ -449,7 +449,7 @@ export const isProjectorCompatible = (
 
   // 4) 完全读不到 projector 信息 → 不判死，放行。
   //
-  // 2026-10-19 用户反馈：在别的 App 能绑的 mmproj，这里说「不是视觉模型」。
+  // 在别的 App 能绑的 mmproj，这里说「不是视觉模型」。
   // 根因是 content:// 零拷贝导入的 mmproj 读不到 GGUF 头，projector_type
   // 和 architecture 全空 —— 于是一路掉到文件名兜底；而 mmproj 的文件名
   // 里通常只有 `mmproj-model-f16` 这种词，跟主模型族名没有任何交集，

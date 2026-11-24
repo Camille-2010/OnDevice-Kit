@@ -1,15 +1,34 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   View,
   type ViewStyle,
 } from 'react-native';
+import {Svg, Path} from 'react-native-svg';
+import Reanimated, {
+  useSharedValue,
+  useAnimatedStyle,
+  useAnimatedProps,
+  runOnJS,
+} from 'react-native-reanimated';
+import {Gesture, GestureDetector} from 'react-native-gesture-handler';
+
+import {usePinnedTopBarStyle} from '../../components/PageFade';
+import {SceneExitContext} from '../../components/SceneEnterShell';
+
+import {launchImageLibrary} from 'react-native-image-picker';
+import {ensurePhotoPermission} from '../../utils/androidPermission';
+import ImageView from 'react-native-image-viewing';
+import {persistPickedImage} from '../../utils/imageStorage';
+import * as RNFS from '@dr.pogodin/react-native-fs';
 import {Card, Icon, ProgressBar, Text} from 'react-native-paper';
 import {GlassButton as Button} from '../../components/GlassButton';
 import {observer} from 'mobx-react';
@@ -30,8 +49,15 @@ import {
   headerTranslucent,
   glassButton,
   dialogGlassTint,
+  sectionAccent,
 } from '../../theme/cards';
-import {HEADER_EXTRA, HEADER_HEIGHT} from '../../theme/cards';
+import {
+  HEADER_EXTRA,
+  HEADER_HEIGHT,
+  HEADER_ICON_SIZE,
+  HEADER_TITLE_SIZE,
+  HEADER_TITLE_WEIGHT,
+} from '../../theme/cards';
 import {
   SurfaceCard,
   GlassTextField,
@@ -45,6 +71,7 @@ import {
   SAMPLERS,
   SCHEDULERS,
   RUNTIMES,
+  SD_DOWNLOAD_CATALOG,
 } from '../../store';
 import {pick, types} from '@react-native-documents/picker';
 import {
@@ -52,8 +79,12 @@ import {
   sdGenAvailable,
   sdGenCancel,
   sdGenGenerate,
+  sdGenGenerateMnn,
   sdGenIsReady,
+  sdGenMakeMask,
+  sdGenPrepareInitImage,
   type SdGenBackend,
+  type SdGenMaskStroke,
   type SdGenProgress,
 } from '../../specs/NativeSdGen';
 
@@ -83,6 +114,8 @@ type SliderRowProps = {
   step: number;
   onValue: (v: number) => void;
   stepText?: string;
+  /** 右下角附带操作（如撤销/清空），与 stepText 同一行 */
+  accessory?: React.ReactNode;
   styles: ReturnType<typeof createStyles>;
 };
 
@@ -94,6 +127,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
   step,
   onValue,
   stepText,
+  accessory,
   styles,
 }) => {
   const [local, setLocal] = React.useState(value);
@@ -141,7 +175,12 @@ const SliderRow: React.FC<SliderRowProps> = ({
   return (
     <SurfaceCard style={styles.sliderRow} tintOpacity={0.28} rimWidth={1.6}>
       <View style={styles.sliderHeader}>
-        <Text style={styles.sliderLabel}>{label}</Text>
+        <View style={styles.sliderLabelWrap}>
+          <View
+            style={[styles.sliderBar, {backgroundColor: sectionAccent()}]}
+          />
+          <Text style={styles.sliderLabel}>{label}</Text>
+        </View>
         <Text style={styles.sliderValue}>{local}</Text>
       </View>
       <View
@@ -222,14 +261,318 @@ const SliderRow: React.FC<SliderRowProps> = ({
           ]}
         />
       </View>
-      {stepText ? (
-        <PillLabel style={styles.sliderHintPill} radius={11} rimWidth={1.4}>
-          <Text style={styles.sliderHint}>{stepText}</Text>
-        </PillLabel>
+      {stepText || accessory ? (
+        <View style={styles.sliderFootRow}>
+          {stepText ? (
+            <PillLabel style={styles.sliderHintPill} radius={11} rimWidth={1.4}>
+              <Text style={styles.sliderHint}>{stepText}</Text>
+            </PillLabel>
+          ) : (
+            <View />
+          )}
+          {accessory ?? null}
+        </View>
       ) : null}
     </SurfaceCard>
   );
 };
+
+/**
+ * 蒙版涂抹画布。
+ *
+ * 为什么单独成组件：笔画状态若放在页面 state 里，手指每移动一次都要重渲染
+ * 整个图像生成页（上千个元素）——低端机上就是「画笔不跟手」。
+ * 这里把 strokes 收在画布内部，只在抬手时 onCommit 一次，页面不再按帧重渲染。
+ */
+const AnimatedPath = Reanimated.createAnimatedComponent(Path);
+
+/** 点数组 → SVG path 字符串（M/L） */
+const maskD = (pts: Array<{x: number; y: number}>): string =>
+  pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+
+/**
+ * 蒙版涂抹画布（UI 线程手势 + UI 线程绘制）。
+ *
+ * 这一版把「跟手」这件事彻底交给 UI 线程：
+ *  · 手势用 react-native-gesture-handler，识别在 UI 线程完成，不等 JS；
+ *  · 笔迹点存 shared value，`useAnimatedProps` 在 UI 线程直接生成 path，
+ *    每帧只改原生属性，**完全不经过 React 渲染和 JS 桥**；
+ *  · 抬手才 runOnJS 提交一次，页面只重渲染一次。
+ *
+ * 手势分工：单指涂抹 / 双指缩放 + 平移（放大后可以拖着看）。
+ */
+const MaskCanvas = React.memo(function MaskCanvas({
+  width,
+  height,
+  imageUri,
+  brush,
+  initialStrokes,
+  resetKey,
+  onCommit,
+}: {
+  width: number;
+  height: number;
+  imageUri: string;
+  brush: number;
+  initialStrokes: SdGenMaskStroke[];
+  resetKey: number;
+  onCommit: (s: SdGenMaskStroke[]) => void;
+}) {
+  const [strokes, setStrokes] = useState<SdGenMaskStroke[]>(initialStrokes);
+  const [canvasW, setCanvasW] = useState(0);
+  const [canvasH, setCanvasH] = useState(0);
+  const strokesRef = useRef<SdGenMaskStroke[]>(initialStrokes);
+  const brushRef = useRef(brush);
+  brushRef.current = brush;
+
+  // ── shared values：全部在 UI 线程读写 ──
+  const wSV = useSharedValue(1);
+  const hSV = useSharedValue(1);
+  const scale = useSharedValue(1);
+  const startScale = useSharedValue(1);
+  const tx = useSharedValue(0);
+  const ty = useSharedValue(0);
+  const startTx = useSharedValue(0);
+  const startTy = useSharedValue(0);
+  const sw = useSharedValue(brush);
+  const pts = useSharedValue<number[]>([]);
+  /** 是否处于双指模式：用于丢弃被缩放打断的半笔 */
+  const multi = useSharedValue(0);
+
+  useEffect(() => {
+    sw.value = brush;
+  }, [brush, sw]);
+  useEffect(() => {
+    wSV.value = canvasW;
+    hSV.value = canvasH;
+  }, [canvasW, canvasH, wSV, hSV]);
+
+  // 外部撤销/清空/换图 → 通过 resetKey 重新同步
+  useEffect(() => {
+    strokesRef.current = initialStrokes;
+    setStrokes(initialStrokes);
+    pts.value = [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey]);
+
+  /** 抬手提交（JS 线程）：把扁平点数组变成一笔 */
+  const commit = React.useCallback(
+    (flat: number[], strokeW: number) => {
+      if (!flat || flat.length < 2) {
+        return;
+      }
+      const points: Array<{x: number; y: number}> = [];
+      for (let i = 0; i + 1 < flat.length; i += 2) {
+        points.push({x: Math.round(flat[i]), y: Math.round(flat[i + 1])});
+      }
+      // 单击（只有一个点）也画成一个圆点
+      if (points.length === 1) {
+        points.push({...points[0]});
+      }
+      const next: SdGenMaskStroke[] = [
+        ...strokesRef.current,
+        {size: strokeW, points},
+      ];
+      strokesRef.current = next;
+      setStrokes(next);
+      onCommit(next);
+    },
+    [onCommit],
+  );
+
+  // ── 手势 ──
+  const draw = useMemo(
+    () =>
+      Gesture.Pan()
+        .minPointers(1)
+        .maxPointers(1)
+        .minDistance(0)
+        .onBegin(e => {
+          'worklet';
+          multi.value = 0;
+          const w = Math.max(1, wSV.value);
+          const h = Math.max(1, hSV.value);
+          const z = scale.value;
+          const cx = w / 2;
+          const cy = h / 2;
+          const lx = cx + (e.x - cx - tx.value) / z;
+          const ly = cy + (e.y - cy - ty.value) / z;
+          pts.value = [lx * (width / w), ly * (height / h)];
+        })
+        .onUpdate(e => {
+          'worklet';
+          if (multi.value || e.numberOfPointers !== 1) {
+            return;
+          }
+          const w = Math.max(1, wSV.value);
+          const h = Math.max(1, hSV.value);
+          const z = scale.value;
+          const cx = w / 2;
+          const cy = h / 2;
+          const lx = cx + (e.x - cx - tx.value) / z;
+          const ly = cy + (e.y - cy - ty.value) / z;
+          const gx = lx * (width / w);
+          const gy = ly * (height / h);
+          const p = pts.value;
+          const n = p.length;
+          if (n >= 2) {
+            const dx = gx - p[n - 2];
+            const dy = gy - p[n - 1];
+            // 抽稀：手抖级微动不记点，path 才不会被撑爆
+            const minStep = Math.max(1.5, sw.value * 0.12);
+            if (Math.abs(dx) + Math.abs(dy) < minStep) {
+              return;
+            }
+          }
+          pts.value = [...p, gx, gy];
+        })
+        .onFinalize((_e, success) => {
+          'worklet';
+          const arr = pts.value;
+          pts.value = [];
+          // 被第二根手指打断（转缩放）就丢弃这半笔
+          if (success && !multi.value && arr.length >= 2) {
+            runOnJS(commit)(arr, sw.value);
+          }
+        }),
+    [width, height, commit, pts, sw, scale, tx, ty, wSV, hSV],
+  );
+
+  const pinch = useMemo(
+    () =>
+      Gesture.Pinch()
+        .onStart(() => {
+          'worklet';
+          multi.value = 1;
+          startScale.value = scale.value;
+        })
+        .onFinalize(() => {
+          'worklet';
+          multi.value = 0;
+        })
+        .onUpdate(e => {
+          'worklet';
+          const next = Math.min(4, Math.max(1, startScale.value * e.scale));
+          scale.value = next;
+          if (next === 1) {
+            // 缩回原始大小：位移归零，避免图飘到画面外
+            tx.value = 0;
+            ty.value = 0;
+          }
+        }),
+    [scale, startScale, tx, ty],
+  );
+
+  const panMove = useMemo(
+    () =>
+      Gesture.Pan()
+        .minPointers(2)
+        .maxPointers(2)
+        .onStart(() => {
+          'worklet';
+          startTx.value = tx.value;
+          startTy.value = ty.value;
+        })
+        .onUpdate(e => {
+          'worklet';
+          const s = scale.value;
+          if (s <= 1) {
+            return;
+          }
+          // 限制在放大后的可视范围内，别把图拖丢
+          const maxX = ((s - 1) * wSV.value) / 2;
+          const maxY = ((s - 1) * hSV.value) / 2;
+          tx.value = Math.min(
+            maxX,
+            Math.max(-maxX, startTx.value + e.translationX),
+          );
+          ty.value = Math.min(
+            maxY,
+            Math.max(-maxY, startTy.value + e.translationY),
+          );
+        }),
+    [scale, startTx, startTy, tx, ty, wSV, hSV],
+  );
+
+  const gesture = useMemo(
+    () => Gesture.Simultaneous(pinch, panMove, draw),
+    [pinch, panMove, draw],
+  );
+
+  const contentStyle = useAnimatedStyle(() => ({
+    transform: [
+      {translateX: tx.value},
+      {translateY: ty.value},
+      {scale: scale.value},
+    ],
+  }));
+
+  // UI 线程直接生成 path：每帧只更新原生属性，不经过 React
+  const liveProps = useAnimatedProps(() => {
+    const p = pts.value;
+    let d = '';
+    if (p.length >= 4) {
+      d = `M ${p[0]} ${p[1]}`;
+      for (let i = 2; i + 1 < p.length; i += 2) {
+        d += ` L ${p[i]} ${p[i + 1]}`;
+      }
+    }
+    return {d, strokeWidth: sw.value};
+  });
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <View
+        style={[localCpuStyles.maskCanvas, {aspectRatio: width / height}]}
+        onLayout={e => {
+          const {width: w, height: h} = e.nativeEvent.layout;
+          setCanvasW(w);
+          setCanvasH(h);
+        }}>
+        {/* 内容层不接收触摸：保证手势坐标是容器坐标（否则缩放后会偏） */}
+        <Reanimated.View pointerEvents="none" style={[{flex: 1}, contentStyle]}>
+          <Image
+            source={{uri: imageUri}}
+            style={localCpuStyles.maskImage}
+            resizeMode="stretch"
+          />
+          <Svg
+            style={StyleSheet.absoluteFill}
+            viewBox={`0 0 ${width} ${height}`}
+            pointerEvents="none">
+            {strokes.map((s, i) => (
+              <Path
+                key={i}
+                d={maskD(s.points)}
+                stroke="rgba(239,68,68,0.6)"
+                strokeWidth={s.size}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+              />
+            ))}
+            <AnimatedPath
+              animatedProps={liveProps}
+              stroke="rgba(239,68,68,0.6)"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </Svg>
+        </Reanimated.View>
+      </View>
+    </GestureDetector>
+  );
+});
+
+interface ImageGenScreenProps {
+  /**
+   * 自定义返回回调。从「更多」Tab 子页进入时由 App 注入 backFromMoreSub
+   * （那条路径只是切 moreSub 状态、没有路由跳转，navigation.goBack 回不去）。
+   * 不传时（独立 Drawer 路由）回退到 navigation.goBack + 转场淡出。
+   */
+  onBack?: () => void;
+}
 
 /**
  * 图像生成页（Local Dream 风格）。
@@ -237,7 +580,8 @@ const SliderRow: React.FC<SliderRowProps> = ({
  * 布局自上而下：预览图 → 提示词 → 参数 → 生成按钮 → 服务设置 → 历史。
  * 所有参数都会真的发到 Stable Diffusion 服务端，不是摆设。
  */
-export const ImageGenScreen: React.FC = observer(() => {
+export const ImageGenScreen: React.FC<ImageGenScreenProps> = observer(
+  ({onBack}) => {
   const theme = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   // 液态玻璃风格下按钮 = 半透明玻璃底 + 高光描边（非玻璃风格展开空对象）
@@ -245,6 +589,9 @@ export const ImageGenScreen: React.FC = observer(() => {
   const glassBtnFilled = glassButton(theme, 'filled');
   // 液态玻璃风格开关（顶栏/胶囊等需要按风格分支的地方用）
   const glassOn = uiStore.themeStyle === 'liquid-glass';
+  // 转场钉顶：整页浮起/下沉时顶栏反向抵消位移、钉在屏幕顶部，
+  // 转场中顶部不再露出壁纸缝（壳外没有 Provider 时为 undefined，行为不变）。
+  const topBarPin = usePinnedTopBarStyle();
   // 弹窗面板玻璃化（第三版）：玻璃模式下面板本体完全透明，
   // 玻璃由 SheetBody（GlassSurface）画 —— 半透明底色方案采样源仍是
   // 近白面板，内部卡片显白、没有折射感（用户截图反馈）。
@@ -257,6 +604,20 @@ export const ImageGenScreen: React.FC = observer(() => {
   const sheetCardTint = theme.dark ? undefined : '#FFFFFF';
   const sheetCardTintOpacity = theme.dark ? 0.28 : 0.8;
   const navigation = useNavigation<any>();
+  // 独立 Drawer 路由下走转场淡出返回（与 SubHeader 一致）；
+  // 「更多」Tab 子页路径由 App 注入 onBack（backFromMoreSub），不走路由。
+  const sceneExit = React.useContext(SceneExitContext);
+  const handleBack = React.useCallback(() => {
+    if (onBack) {
+      onBack();
+      return;
+    }
+    if (sceneExit) {
+      sceneExit.requestExit(() => navigation.goBack());
+      return;
+    }
+    navigation.goBack();
+  }, [onBack, sceneExit, navigation]);
   const store = imageGenStore;
   // 顶部栏要画到系统状态栏底下，必须知道状态栏真实高度
   const insets = useSafeAreaInsets();
@@ -277,6 +638,68 @@ export const ImageGenScreen: React.FC = observer(() => {
 
   const latest = store.history[0];
   const previewUri = latest?.uri;
+
+  // 顶部预览框的滚动锚点 + 本机生成进度（由 LocalCpuGen 上报，渲染在预览框下方）
+  const scrollRef = useRef<ScrollView>(null);
+  const [localProg, setLocalProg] = useState<{
+    pct: number | null;
+    stage: string;
+    elapsed: number;
+    sPerIt?: number;
+    etaSec?: number;
+  } | null>(null);
+
+  // ── 历史交互：点击放大预览 / 单删（长按）/ 批量多选删除 ──
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [selMode, setSelMode] = useState(false);
+  const [selIds, setSelIds] = useState<string[]>([]);
+
+  // MNN 官方包是否已下载（异步探测文件系统，结果存 state 供列表显示）。
+  // 下载页与本机页共用一个 store，回到本页时重新探测一次即可反映最新状态。
+  const [mnnDownloaded, setMnnDownloaded] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () =>
+      store
+        .isMnnModelDownloaded()
+        .then(ok => alive && setMnnDownloaded(ok))
+        .catch(() => alive && setMnnDownloaded(false));
+    check();
+    // 下载进行中时每 1s 复查，结束后停下来（覆盖在本页触发的下载）
+    const timer = store.mnnDownloading
+      ? setInterval(check, 1000)
+      : undefined;
+    return () => {
+      alive = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [store, store.mnnDownloading]);
+
+  const toggleSel = (id: string) => {
+    setSelIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id],
+    );
+  };
+
+  const confirmDelete = (ids: string[], done: () => void) => {
+    Alert.alert(
+      ids.length > 1
+        ? `彻底删除选中的 ${ids.length} 张图？`
+        : '彻底删除这张图？',
+      '会同时删除手机上的图片文件，不可恢复',
+      [
+        {text: '取消', style: 'cancel'},
+        {
+          text: '删除',
+          style: 'destructive',
+          onPress: () => {
+            void store.deleteHistoryItems(ids);
+            done();
+          },
+        },
+      ],
+    );
+  };
 
   // 顶部栏底色：规则与主页头部保持一致
   //   - 开了液态玻璃：半透明浅色（内容从下面透出来）
@@ -415,6 +838,7 @@ export const ImageGenScreen: React.FC = observer(() => {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={0}>
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled">
           {/*
@@ -422,51 +846,77 @@ export const ImageGenScreen: React.FC = observer(() => {
           和主页完全一致：向上翻页时整条会跟着内容一起滚走，而不是钉在顶部。
           液态玻璃风格下走真玻璃（页面内可采到壁纸）；其他风格保持半透明实底。
         */}
-          {glassOn ? (
-            <GlassSurface
-              backdrop="wallpaper"
-              radii={{
-                tl: 0,
-                tr: 0,
-                br: headerBottomRadius(),
-                bl: headerBottomRadius(),
-              }}
-              style={[
-                styles.header,
-                {
-                  height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
-                  paddingTop: insets.top + 8,
-                  paddingBottom: HEADER_EXTRA,
-                },
-              ]}>
-              <BackButton onPress={() => navigation.goBack()} iconSize={20} />
-              <Text style={styles.headerTitle}>图像生成</Text>
-              <View style={styles.headerSpacer} />
-              {modeToggle}
-            </GlassSurface>
-          ) : (
-            <View
-              style={[
-                styles.header,
-                {
-                  height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
-                  paddingTop: insets.top,
-                  paddingBottom: HEADER_EXTRA,
-                  // 底色规则与主页头部一致（磨砂/液态玻璃/普通）
-                  backgroundColor: headerBackground,
-                },
-              ]}>
-              <BackButton onPress={() => navigation.goBack()} iconSize={20} />
-              <Text style={styles.headerTitle}>图像生成</Text>
-              <View style={styles.headerSpacer} />
-              {modeToggle}
-            </View>
-          )}
+          <Reanimated.View style={topBarPin}>
+            {glassOn ? (
+              <GlassSurface
+                // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
+                staticFrost
+                backdrop="wallpaper"
+                radii={{
+                  tl: 0,
+                  tr: 0,
+                  br: headerBottomRadius(),
+                  bl: headerBottomRadius(),
+                }}
+                style={[
+                  styles.header,
+                  {
+                    height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
+                    paddingTop: insets.top,
+                    paddingBottom: HEADER_EXTRA,
+                  },
+                ]}>
+                <BackButton
+                  onPress={handleBack}
+                  iconSize={HEADER_ICON_SIZE}
+                />
+                <Text style={styles.headerTitle}>图像生成</Text>
+                <View style={styles.headerSpacer} />
+                {modeToggle}
+              </GlassSurface>
+            ) : (
+              <View
+                style={[
+                  styles.header,
+                  {
+                    height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
+                    paddingTop: insets.top,
+                    paddingBottom: HEADER_EXTRA,
+                    // 底色规则与主页头部一致（磨砂/液态玻璃/普通）
+                    backgroundColor: headerBackground,
+                  },
+                ]}>
+                <BackButton
+                  onPress={handleBack}
+                  iconSize={HEADER_ICON_SIZE}
+                />
+                <Text style={styles.headerTitle}>图像生成</Text>
+                <View style={styles.headerSpacer} />
+                {modeToggle}
+              </View>
+            )}
+          </Reanimated.View>
 
           <View style={styles.content}>
             {/* 1. 模型/参数行（「下拉状态栏」）：玻璃胶囊 */}
             <View style={styles.toolbar}>
-              <PillLabel style={styles.toolbarPill} radius={21}>
+              {!cloudMode ? (
+                <PillLabel style={styles.toolbarPillRight} radius={21}>
+                  <View style={styles.toolbarRight}>
+                    <Text style={styles.toolbarParam} numberOfLines={1}>
+                      {store.localWidth}×{store.localHeight} ·{' '}
+                      {store.localSteps}步 ·{' '}
+                      {store.localBackend === 'gpu' ? 'GPU' : 'CPU'}
+                    </Text>
+                  </View>
+                </PillLabel>
+              ) : null}
+              <PillLabel
+                style={[
+                  styles.toolbarPill,
+                  ...(cloudMode ? [] : [{marginLeft: 'auto' as const}]),
+                ]}
+                radius={21}>
                 <TouchableOpacity
                   style={styles.toolbarLeft}
                   hitSlop={8}
@@ -508,18 +958,27 @@ export const ImageGenScreen: React.FC = observer(() => {
               ) : null}
             </View>
 
-            {/* 2. 预览（云端） */}
-            {cloudMode ? (
+            {/* 2. 预览（云端 / 本机共用，始终显示）。本机模式框随出图比例自适应 */}
+            {true ? (
               <Entrance index={0} screenKey="imagegen">
                 {/* rimOnly：生成图保持清晰，只描一圈玻璃高光边 */}
-                <GlassSurface rimOnly style={styles.previewWrap}>
+                <GlassSurface
+                  rimOnly
+                  style={[
+                    styles.previewWrap,
+                    ...(!cloudMode
+                      ? [{aspectRatio: store.localWidth / store.localHeight}]
+                      : []),
+                  ]}>
                   <View style={styles.sourceBadge}>
                     <Icon
                       source="cloud-outline"
                       size={12}
                       color={theme.colors.onSurfaceVariant}
                     />
-                    <Text style={styles.sourceBadgeText}>云端</Text>
+                    <Text style={styles.sourceBadgeText}>
+                      {cloudMode ? '云端' : '本机'}
+                    </Text>
                   </View>
                   {previewUri ? (
                     <Image
@@ -549,20 +1008,64 @@ export const ImageGenScreen: React.FC = observer(() => {
               </Entrance>
             ) : null}
 
+            {/* 本机生成进度：紧贴顶部预览框下方，点生成时自动滚到这里 */}
+            {localProg ? (
+              <View style={localCpuStyles.progressWrap}>
+                <ProgressBar
+                  progress={localProg.pct ?? 0}
+                  indeterminate={localProg.pct == null}
+                  color={theme.colors.primary}
+                />
+                <PillLabel style={localCpuStyles.notePill} radius={15}>
+                  <Text
+                    style={[
+                      localCpuStyles.progText,
+                      {color: theme.colors.onSurfaceVariant},
+                    ]}>
+                    {localProg.stage}
+                    {localProg.sPerIt
+                      ? ` · ${localProg.sPerIt.toFixed(1)}s/步`
+                      : ''}
+                    {localProg.etaSec && localProg.etaSec > 0
+                      ? ` · 剩余约 ${fmtDuration(localProg.etaSec)}`
+                      : ''}
+                    {` · 已用 ${fmtDuration(localProg.elapsed)}`}
+                  </Text>
+                </PillLabel>
+              </View>
+            ) : null}
+
             {/* 2. 提示词 */}
             <Entrance index={1} screenKey="imagegen">
               <SectionLabel title="提示词" style={styles.sectionLabel} />
               <SurfaceCard paper elevation={0} style={styles.card}>
                 <Card.Content style={styles.cardContent}>
-                  <Text style={styles.inputLabel}>正向提示词</Text>
+                  {/* 局部重绘用独立提示词（默认空）；其余模式共用正向提示词 */}
+                  <Text style={styles.inputLabel}>
+                    {!cloudMode && store.localGenMode === 'inpaint'
+                      ? '重绘提示词（留空 = 自动补质量词）'
+                      : '正向提示词'}
+                  </Text>
                   <GlassTextField
                     multiline
                     numberOfLines={3}
-                    value={store.positivePrompt}
-                    onChangeText={v => store.setPositivePrompt(v)}
+                    value={
+                      !cloudMode && store.localGenMode === 'inpaint'
+                        ? store.inpaintPrompt
+                        : store.positivePrompt
+                    }
+                    onChangeText={v =>
+                      !cloudMode && store.localGenMode === 'inpaint'
+                        ? store.setInpaintPrompt(v)
+                        : store.setPositivePrompt(v)
+                    }
                     style={styles.promptGlass}
                     inputStyle={styles.promptInput}
-                    placeholder="例如：sky, white clouds, ultra-detailed"
+                    placeholder={
+                      !cloudMode && store.localGenMode === 'inpaint'
+                        ? '描述重画区域想要的内容（如：green grass）；留空自动补质量词'
+                        : '例如：sky, white clouds, ultra-detailed'
+                    }
                   />
 
                   <Text style={styles.inputLabel}>负向提示词</Text>
@@ -623,7 +1126,44 @@ export const ImageGenScreen: React.FC = observer(() => {
                 <SectionLabel title="本机模型" style={styles.sectionLabel} />
                 <SurfaceCard paper elevation={0} style={styles.card}>
                   <Card.Content style={styles.cardContent}>
-                    {store.localModels.length === 0 ? (
+                    {/* MNN 官方 SD1.5 包：独立多文件目录，不在 localModels(.gguf) 里。
+                        下载后在这里显示「已就绪」，点一下即切到 MNN 引擎。 */}
+                    {mnnDownloaded ? (
+                      <TouchableOpacity
+                        style={[
+                          styles.localModelRow,
+                          store.localBackend === 'mnn' &&
+                            styles.localModelRowActive,
+                        ]}
+                        onPress={() => {
+                          store.setLocalBackend('mnn');
+                          store.setLocalGenMode('txt2img');
+                        }}
+                        activeOpacity={0.75}>
+                        <Icon
+                          source={
+                            store.localBackend === 'mnn'
+                              ? 'radiobox-marked'
+                              : 'radiobox-blank'
+                          }
+                          size={18}
+                          color={
+                            store.localBackend === 'mnn'
+                              ? theme.colors.primary
+                              : theme.colors.onSurfaceVariant
+                          }
+                        />
+                        <View style={styles.localModelBody}>
+                          <Text style={styles.localModelName} numberOfLines={1}>
+                            MNN SD1.5（OpenCL 官方包）
+                          </Text>
+                          <Text style={styles.localModelMeta}>
+                            已就绪 · 1.11 GB · MNN 引擎（点此选用）
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ) : null}
+                    {store.localModels.length === 0 && !mnnDownloaded ? (
                       <PillLabel style={styles.serverHintPill} radius={15}>
                         <Text style={styles.serverHint}>
                           还没有本机模型。SD1.5 的 .gguf 权重约
@@ -632,7 +1172,9 @@ export const ImageGenScreen: React.FC = observer(() => {
                       </PillLabel>
                     ) : (
                       store.localModels.map(m => {
-                        const active = store.activeLocalModel?.id === m.id;
+                        const active =
+                          store.localBackend !== 'mnn' &&
+                          store.activeLocalModel?.id === m.id;
                         return (
                           <TouchableOpacity
                             key={m.id}
@@ -640,7 +1182,14 @@ export const ImageGenScreen: React.FC = observer(() => {
                               styles.localModelRow,
                               active && styles.localModelRowActive,
                             ]}
-                            onPress={() => store.setLocalModel(m.id)}
+                            onPress={() => {
+                              // 从 MNN 切回普通模型时，后端要跟着回 gpu，
+                              // 否则还停在 mnn 会用错引擎。
+                              if (store.localBackend === 'mnn') {
+                                store.setLocalBackend('gpu');
+                              }
+                              store.setLocalModel(m.id);
+                            }}
                             activeOpacity={0.75}>
                             <Icon
                               source={
@@ -683,7 +1232,7 @@ export const ImageGenScreen: React.FC = observer(() => {
                     {/* 一键去「模型」页下载：那边会按本机档位自动选一个
                         适配的 SD1.5 GGUF（低/中端 Q4_0，高端 Q8_0）。 */}
                     <Button
-                      mode="contained"
+                      mode="text"
                       style={[styles.jumpBtn, glassBtnFilled]}
                       textColor={theme.colors.primary}
                       icon="download"
@@ -703,13 +1252,13 @@ export const ImageGenScreen: React.FC = observer(() => {
                     />
                     <View style={styles.localBtnRow}>
                       <Button
-                        mode="outlined"
+                        mode="text"
                         style={[styles.localBtn, glassBtnOutlined]}
                         onPress={onImportLocalModel}>
                         从文件导入
                       </Button>
                       <Button
-                        mode="contained"
+                        mode="text"
                         style={[styles.localBtn, glassBtnFilled]}
                         textColor={theme.colors.primary}
                         loading={store.downloadingLocal}
@@ -748,6 +1297,10 @@ export const ImageGenScreen: React.FC = observer(() => {
                 <LocalCpuGen
                   prompt={store.positivePrompt}
                   modelPath={store.activeLocalModel?.path}
+                  onStart={() =>
+                    scrollRef.current?.scrollTo({y: 0, animated: true})
+                  }
+                  onProgress={setLocalProg}
                 />
               </Entrance>
             ) : null}
@@ -833,20 +1386,90 @@ export const ImageGenScreen: React.FC = observer(() => {
               </Entrance>
             ) : null}
 
-            {/* 6. 历史（云端出图记录） */}
-            {cloudMode ? (
+            {/* 6. 历史（云端 / 本机出图记录，始终显示）。
+                点击 = 放大预览；长按 = 单删；多选 = 批量彻底删除（连文件） */}
+            {true ? (
               <Entrance index={5} screenKey="imagegen">
                 <View style={styles.historyHeader}>
                   <SectionLabel
-                    title={`历史（${store.history.length}）`}
+                    title={
+                      selMode
+                        ? `已选 ${selIds.length} / ${store.history.length}`
+                        : `历史（${store.history.length}）`
+                    }
                     style={styles.sectionLabel}
                   />
                   {store.history.length > 0 ? (
-                    <PillLabel style={styles.clearPill} radius={12}>
-                      <TouchableOpacity onPress={() => store.clearHistory()}>
-                        <Text style={styles.clearText}>清空</Text>
-                      </TouchableOpacity>
-                    </PillLabel>
+                    <View style={styles.historyActions}>
+                      {selMode ? (
+                        <>
+                          <PillLabel style={styles.clearPill} radius={12}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                setSelIds(
+                                  selIds.length === store.history.length
+                                    ? []
+                                    : store.history.map(h => h.id),
+                                )
+                              }>
+                              <Text style={styles.clearText}>
+                                {selIds.length === store.history.length
+                                  ? '取消全选'
+                                  : '全选'}
+                              </Text>
+                            </TouchableOpacity>
+                          </PillLabel>
+                          <PillLabel style={styles.clearPill} radius={12}>
+                            <TouchableOpacity
+                              disabled={selIds.length === 0}
+                              onPress={() =>
+                                confirmDelete(selIds, () => setSelIds([]))
+                              }>
+                              <Text
+                                style={[
+                                  styles.clearText,
+                                  selIds.length > 0 && {
+                                    color: theme.colors.error,
+                                  },
+                                ]}>
+                                删除所选
+                                {selIds.length > 0
+                                  ? `（${selIds.length}）`
+                                  : ''}
+                              </Text>
+                            </TouchableOpacity>
+                          </PillLabel>
+                          <PillLabel style={styles.clearPill} radius={12}>
+                            <TouchableOpacity
+                              onPress={() => {
+                                setSelMode(false);
+                                setSelIds([]);
+                              }}>
+                              <Text style={styles.clearText}>取消</Text>
+                            </TouchableOpacity>
+                          </PillLabel>
+                        </>
+                      ) : (
+                        <>
+                          <PillLabel style={styles.clearPill} radius={12}>
+                            <TouchableOpacity onPress={() => setSelMode(true)}>
+                              <Text style={styles.clearText}>多选</Text>
+                            </TouchableOpacity>
+                          </PillLabel>
+                          <PillLabel style={styles.clearPill} radius={12}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                confirmDelete(
+                                  store.history.map(h => h.id),
+                                  () => undefined,
+                                )
+                              }>
+                              <Text style={styles.clearText}>清空</Text>
+                            </TouchableOpacity>
+                          </PillLabel>
+                        </>
+                      )}
+                    </View>
                   ) : null}
                 </View>
                 {store.history.length === 0 ? (
@@ -860,26 +1483,68 @@ export const ImageGenScreen: React.FC = observer(() => {
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.historyStrip}>
-                    {store.history.map(item => (
-                      // rimOnly：缩略图保持清晰，只描玻璃边
-                      <GlassSurface
-                        key={item.id}
-                        rimOnly
-                        style={styles.thumbWrap}>
-                        <Image
-                          source={{uri: item.uri}}
-                          style={styles.thumb}
-                          resizeMode="cover"
-                        />
-                        <Text style={styles.thumbMeta} numberOfLines={1}>
-                          {item.width}×{item.height} · {item.steps}步
-                        </Text>
-                      </GlassSurface>
-                    ))}
+                    {store.history.map((item, idx) => {
+                      const selected = selIds.includes(item.id);
+                      return (
+                        // rimOnly：缩略图保持清晰，只描玻璃边
+                        <GlassSurface
+                          key={item.id}
+                          rimOnly
+                          style={[
+                            styles.thumbWrap,
+                            selMode && selected && styles.thumbSelected,
+                          ]}>
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            onPress={() => {
+                              if (selMode) {
+                                toggleSel(item.id);
+                              } else {
+                                setPreviewIdx(idx);
+                              }
+                            }}
+                            onLongPress={() =>
+                              confirmDelete([item.id], () => undefined)
+                            }>
+                            <Image
+                              source={{uri: item.uri}}
+                              style={styles.thumb}
+                              resizeMode="cover"
+                            />
+                          </TouchableOpacity>
+                          {selMode ? (
+                            <View
+                              style={[
+                                styles.selBadge,
+                                selected && styles.selBadgeOn,
+                              ]}>
+                              {selected ? (
+                                <Icon
+                                  source="check"
+                                  size={13}
+                                  color={theme.colors.onPrimary}
+                                />
+                              ) : null}
+                            </View>
+                          ) : null}
+                          <Text style={styles.thumbMeta} numberOfLines={1}>
+                            {item.width}×{item.height} · {item.steps}步
+                          </Text>
+                        </GlassSurface>
+                      );
+                    })}
                   </ScrollView>
                 )}
               </Entrance>
             ) : null}
+
+            {/* 全屏放大预览（点击历史缩略图打开，可左右滑动） */}
+            <ImageView
+              images={store.history.map(h => ({uri: h.uri}))}
+              imageIndex={previewIdx ?? 0}
+              visible={previewIdx != null}
+              onRequestClose={() => setPreviewIdx(null)}
+            />
 
             <View style={{height: 40}} />
           </View>
@@ -908,8 +1573,15 @@ export const ImageGenScreen: React.FC = observer(() => {
                   <SurfaceCard
                     key={s}
                     onPress={() => store.setSampler(s)}
-                    tint={active ? theme.colors.secondary : sheetCardTint}
-                    tintOpacity={active ? 0.42 : sheetCardTintOpacity}
+                    flatMaterial
+                    tint={
+                      active
+                        ? theme.colors.secondary
+                        : theme.colors.surfaceVariant
+                    }
+                    tintOpacity={
+                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
+                    }
                     rimWidth={1.6}
                     style={[styles.chip, active && styles.chipActive]}>
                     <Text
@@ -932,8 +1604,15 @@ export const ImageGenScreen: React.FC = observer(() => {
                   <SurfaceCard
                     key={s}
                     onPress={() => store.setScheduler(s)}
-                    tint={active ? theme.colors.secondary : sheetCardTint}
-                    tintOpacity={active ? 0.42 : sheetCardTintOpacity}
+                    flatMaterial
+                    tint={
+                      active
+                        ? theme.colors.secondary
+                        : theme.colors.surfaceVariant
+                    }
+                    tintOpacity={
+                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
+                    }
                     rimWidth={1.6}
                     style={[styles.chip, active && styles.chipActive]}>
                     <Text
@@ -998,8 +1677,15 @@ export const ImageGenScreen: React.FC = observer(() => {
                   <SurfaceCard
                     key={r}
                     onPress={() => store.setRuntime(r)}
-                    tint={active ? theme.colors.secondary : sheetCardTint}
-                    tintOpacity={active ? 0.42 : sheetCardTintOpacity}
+                    flatMaterial
+                    tint={
+                      active
+                        ? theme.colors.secondary
+                        : theme.colors.surfaceVariant
+                    }
+                    tintOpacity={
+                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
+                    }
                     rimWidth={1.6}
                     style={[styles.chip, active && styles.chipActive]}>
                     <Text
@@ -1032,8 +1718,15 @@ export const ImageGenScreen: React.FC = observer(() => {
                   <SurfaceCard
                     key={String(v)}
                     onPress={() => store.setHiresFix(v)}
-                    tint={active ? theme.colors.secondary : sheetCardTint}
-                    tintOpacity={active ? 0.42 : sheetCardTintOpacity}
+                    flatMaterial
+                    tint={
+                      active
+                        ? theme.colors.secondary
+                        : theme.colors.surfaceVariant
+                    }
+                    tintOpacity={
+                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
+                    }
                     rimWidth={1.6}
                     style={[styles.chip, active && styles.chipActive]}>
                     <Text
@@ -1218,22 +1911,65 @@ export const ImageGenScreen: React.FC = observer(() => {
               <Icon source="cellphone" size={16} color={theme.colors.primary} />
               <Text style={styles.modelSectionTitle}>本机 · 手机</Text>
               <Text style={styles.modelSectionCount}>
-                {store.localModels.length}
+                {store.localModels.length + (mnnDownloaded ? 1 : 0)}
               </Text>
             </View>
-            {store.localModels.length === 0 ? (
+            {mnnDownloaded ? (
+              <SurfaceCard
+                activeOpacity={0.75}
+                onPress={() => {
+                  store.setLocalBackend('mnn');
+                  store.setLocalGenMode('txt2img');
+                  store.setMode('local');
+                }}
+                tint={sheetCardTint}
+                tintOpacity={sheetCardTintOpacity}
+                rimWidth={1.6}
+                style={[
+                  styles.modelCard,
+                  !cloudMode && store.localBackend === 'mnn' &&
+                    styles.modelCardActive,
+                ]}>
+                <View style={styles.modelCardMain}>
+                  <View style={styles.modelNameRow}>
+                    <Text style={styles.modelName} numberOfLines={1}>
+                      MNN SD1.5（OpenCL 官方包）
+                    </Text>
+                    <View style={styles.modelTag}>
+                      <Text style={styles.modelTagText}>MNN</Text>
+                    </View>
+                  </View>
+                  <View style={styles.modelMetaRow}>
+                    <Icon
+                      source="check-circle"
+                      size={13}
+                      color={theme.colors.primary}
+                    />
+                    <Text style={styles.modelMeta}>
+                      已就绪 · 点此用 MNN 引擎出图
+                    </Text>
+                  </View>
+                </View>
+              </SurfaceCard>
+            ) : null}
+            {store.localModels.length === 0 && !mnnDownloaded ? (
               <Text style={styles.modelSectionHint}>
                 还没有本机模型。填下面的直链下载一个 .gguf，或从手机里导入。
               </Text>
             ) : (
               store.localModels.map(m => {
                 const active =
-                  !cloudMode && store.activeLocalModel?.id === m.id;
+                  !cloudMode &&
+                  store.localBackend !== 'mnn' &&
+                  store.activeLocalModel?.id === m.id;
                 return (
                   <SurfaceCard
                     key={`local-${m.id}`}
                     activeOpacity={0.75}
                     onPress={() => {
+                      if (store.localBackend === 'mnn') {
+                        store.setLocalBackend('gpu');
+                      }
                       store.setLocalModel(m.id);
                       store.setMode('local');
                     }}
@@ -1385,21 +2121,29 @@ export const ImageGenScreen: React.FC = observer(() => {
 
 /** 分辨率预设（按需：先小后大）。 */
 const RES_PRESETS = [256, 320, 384, 512] as const;
-/** 步数预设。 */
-const STEP_PRESETS = [4, 6, 8, 10] as const;
-
+/** 宽高比预设：[store.localRatio 值, 界面文案]。实际宽高按面积守恒换算。 */
+const RATIO_PRESETS: [string, string][] = [
+  ['1:1', '1:1'],
+  ['4:3', '4:3'],
+  ['3:4', '3:4'],
+  ['16:9', '16:9'],
+  ['9:16', '9:16'],
+];
 /**
  * 估算耗时（秒）。实测基准（某骁龙8+机型，Mali-G710 OpenCL）：
  *   GPU：256×256 / 4 步 ≈ 73s（采样 54s + VAE 解码 18s）
  *   CPU：256×256 / 4 步 ≈ 110s（采样 69s + VAE 解码 41s）
- * 采样随「像素×步数」线性，解码随「像素」线性。仅用于给用户预期，非精确值。
+ * 采样随「像素×步数」线性，解码随「像素」线性。
+ * 步数已限定 15–30（标准 SD1.5 才清晰），按上式外推即可。
+ * 仅用于给用户预期，非精确值。
  */
 function estimateSeconds(
-  size: number,
+  width: number,
+  height: number,
   steps: number,
   backend: SdGenBackend,
 ): number {
-  const pf = (size * size) / (256 * 256);
+  const pf = (width * height) / (256 * 256);
   if (backend === 'gpu') {
     return Math.round(54 * pf * (steps / 4) + 18 * pf);
   }
@@ -1424,344 +2168,1011 @@ function fmtDuration(sec: number): string {
  * 后端可选：gpu（默认，自动：有 OpenCL GPU 走 GPU，无则回退 CPU）/ cpu（强制纯 CPU）。
  * 体验增强：就绪预检、按需分辨率、真实进度条 + ETA、可取消。
  */
-const LocalCpuGen: React.FC<{prompt: string; modelPath?: string}> = ({
-  prompt,
-  modelPath,
-}) => {
-  const theme = useTheme();
-  const [busy, setBusy] = useState(false);
-  const [img, setImg] = useState<string | null>(null);
-  const [msg, setMsg] = useState('');
-  const [size, setSize] = useState<number>(256);
-  const [steps, setSteps] = useState<number>(4);
-  const [backend, setBackend] = useState<SdGenBackend>('gpu');
-  const [ready, setReady] = useState<boolean | null>(null);
-  const [prog, setProg] = useState<SdGenProgress | null>(null);
-  const [startedAt, setStartedAt] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
-  const busyRef = useRef(false);
+const LocalCpuGen = observer(
+  ({
+    prompt,
+    modelPath,
+    onStart,
+    onProgress,
+  }: {
+    prompt: string;
+    modelPath?: string;
+    onStart?: () => void;
+    onProgress?: (
+      p: {
+        pct: number | null;
+        stage: string;
+        elapsed: number;
+        sPerIt?: number;
+        etaSec?: number;
+      } | null,
+    ) => void;
+  }) => {
+    const theme = useTheme();
+    const store = imageGenStore;
+    const [busy, setBusy] = useState(false);
+    const [img, setImg] = useState<string | null>(null);
+    const [msg, setMsg] = useState('');
+    // 本机出图参数存进 store（持久化），重开页面不再复位。
+    // size 是「基准边」，实际宽高按比例换算（store.localWidth/Height，64 对齐）
+    const size = store.localSize;
+    const width = store.localWidth;
+    const height = store.localHeight;
+    const steps = store.localSteps;
+    const backend = store.localBackend;
+    const setSize = (v: number) => store.setLocalSize(v);
+    const setSteps = (v: number) => store.setLocalSteps(v);
+    const setBackend = (v: SdGenBackend) => store.setLocalBackend(v);
+    const ratio = store.localRatio;
+    const setRatio = (v: string) => store.setLocalRatio(v);
+    // 负向提示词与云端共用顶部提示词卡片里的那一份（store.negativePrompt），
+    // 不在本面板重复放输入框
+    const negative = store.negativePrompt;
+    const cfgScale = store.localCfg;
+    const sampler = store.localSampler;
+    const seed = store.localSeed;
+    const strength = store.localStrength;
+    // 出图模式存 store（持久化，重开回到上次模式）；来源图/笔画是会话内状态
+    const mode = store.localGenMode;
+    const setMode = (v: 'txt2img' | 'img2img' | 'inpaint') =>
+      store.setLocalGenMode(v);
+    // 局部重绘用独立提示词（默认空，不继承正向提示词——重画区域不被旧词牵引）
+    const inpaintPrompt = store.inpaintPrompt;
+    const usePrompt = mode === 'inpaint' ? inpaintPrompt : prompt;
+    const [initPath, setInitPath] = useState<string | null>(null);
+    // 来源图预处理结果（EXIF 摆正 + 中心裁剪到 width:height + 缩放）。
+    // 画布显示和送出图的都是它 —— 所见即所得，且照片不会被拉伸变形。
+    const [preparedPath, setPreparedPath] = useState<string | null>(null);
+    const [strokes, setStrokes] = useState<SdGenMaskStroke[]>([]);
+    const [brush, setBrush] = useState(48);
+    // 蒙版画布的重置令牌：撤销/清空/换图时 +1，让画布重新从 props 同步
+    const [maskResetKey, setMaskResetKey] = useState(0);
+    // SliderRow 的 styles 参数（模块级 createStyles 拿不到 theme，这里现算）
+    const styles = useMemo(() => createStyles(theme), [theme]);
+    // 与页面其它操作按钮一致的玻璃描边（选择照片/用上一张用）
+    const glassBtnOutlined = glassButton(theme);
+    const [ready, setReady] = useState<boolean | null>(null);
+    const [prog, setProg] = useState<SdGenProgress | null>(null);
+    const [startedAt, setStartedAt] = useState(0);
+    const [elapsed, setElapsed] = useState(0);
+    const busyRef = useRef(false);
 
-  const est = estimateSeconds(size, steps, backend);
+    const est =
+      estimateSeconds(width, height, steps, backend) +
+      (mode !== 'txt2img' ? 8 : 0);
 
-  // 预加载：进入即检查本地模块 + 模型是否就绪（结果缓存到 ready，避免每次点都查）
-  useEffect(() => {
-    let alive = true;
-    if (!modelPath) {
-      setReady(false);
+    // 选照片：content:// 转存到 App 私有目录（原生层读不到 content URI）
+    const pickPhoto = async () => {
+      if (!(await ensurePhotoPermission())) {
+        return;
+      }
+      try {
+        const res = await launchImageLibrary({
+          mediaType: 'photo',
+          selectionLimit: 1,
+          quality: 1,
+        });
+        const uri = res.assets?.[0]?.uri;
+        if (!uri) {
+          return;
+        }
+        const fileUri = await persistPickedImage(uri);
+        setInitPath(fileUri.replace(/^file:\/\//, ''));
+        setStrokes([]);
+        setMaskResetKey(k => k + 1);
+        setMsg('');
+      } catch {
+        // 用户取消选择
+      }
+    };
+
+    // 用上一张生成结果当来源图：data URI 落成 PNG 文件
+    const useLastResult = async () => {
+      if (!img) {
+        return;
+      }
+      try {
+        const p = `${RNFS.DocumentDirectoryPath}/sd_init.png`;
+        const b64 = img.includes(',') ? img.split(',')[1] : img;
+        await RNFS.writeFile(p, b64, 'base64');
+        setInitPath(p);
+        setStrokes([]);
+        setMaskResetKey(k => k + 1);
+        setMsg('');
+      } catch (e: any) {
+        setMsg('无法使用上一张：' + (e?.message ?? String(e)));
+      }
+    };
+
+    /** 撤销/清空：改 state 并让画布重新从 props 同步 */
+    const resetMask = (next: SdGenMaskStroke[]) => {
+      setStrokes(next);
+      setMaskResetKey(k => k + 1);
+    };
+
+    // 来源图预处理：选图/换比例后自动按 EXIF 摆正 + 中心裁剪到出图宽高比。
+    // 原生层做（免新依赖），画布所见即最终送出图的画面。
+    useEffect(() => {
+      let alive = true;
+      if (!initPath) {
+        setPreparedPath(null);
+        return () => {
+          alive = false;
+        };
+      }
+      setPreparedPath(null);
+      const out = `${RNFS.DocumentDirectoryPath}/sd_init_prep.png`;
+      sdGenPrepareInitImage(initPath, out, width, height)
+        .then(p => {
+          if (alive) {
+            setPreparedPath(p);
+          }
+        })
+        .catch(e => {
+          if (alive) {
+            setMsg('来源图处理失败：' + (e?.message ?? String(e)));
+          }
+        });
       return () => {
         alive = false;
       };
-    }
-    sdGenIsReady(modelPath)
-      .then(ok => alive && setReady(ok))
-      .catch(() => alive && setReady(false));
-    return () => {
-      alive = false;
-    };
-  }, [modelPath]);
+    }, [initPath, width, height]);
 
-  // 订阅原生进度事件
-  useEffect(() => {
-    const off = addSdGenProgressListener(p => {
-      if (busyRef.current) {
-        setProg(p);
+    // 预加载：进入即检查本地模块 + 模型是否就绪（结果缓存到 ready，避免每次点都查）
+    // backend==='mnn' 时走 MNN 独立模型包，不看 gguf 的 modelPath。
+    useEffect(() => {
+      let alive = true;
+      if (backend === 'mnn') {
+        // MNN 包用下载清单的文件齐全度判定（不依赖 sd.cpp 的 modelPath）。
+        // 不用 sdGenMnnReady：它额外要求 tokenizer.mtok，而那文件是首次
+        // generateMnn 时才从 assets 拷入，刚下载完会误判未就绪。
+        store
+          .isMnnModelDownloaded()
+          .then(ok => alive && setReady(ok))
+          .catch(() => alive && setReady(false));
+        return () => {
+          alive = false;
+        };
       }
-    });
-    return off;
-  }, []);
+      if (!modelPath) {
+        setReady(false);
+        return () => {
+          alive = false;
+        };
+      }
+      sdGenIsReady(modelPath)
+        .then(ok => alive && setReady(ok))
+        .catch(() => alive && setReady(false));
+      return () => {
+        alive = false;
+      };
+    }, [modelPath, backend, store]);
 
-  // 运行中每秒刷新「已用时间」，让用户知道还在动
-  useEffect(() => {
-    if (!busy) {
-      return;
-    }
-    const t = setInterval(
-      () => setElapsed(Math.round((Date.now() - startedAt) / 1000)),
-      1000,
-    );
-    return () => clearInterval(t);
-  }, [busy, startedAt]);
-
-  if (!sdGenAvailable()) {
-    return null;
-  }
-
-  const run = async () => {
-    if (busy) {
-      return;
-    }
-    if (!prompt.trim()) {
-      setMsg('请先填写正向提示词');
-      return;
-    }
-    if (ready === false) {
-      setMsg(
-        modelPath
-          ? '本地模块或模型未就绪（需要 sd-cli + 模型文件）'
-          : '请先在上面选择或下载一个本机模型',
+    // 切换模型时自动套用该模型的推荐采样参数（不同模型的最佳步数/CFG 差别很大：
+    // 例如 Hyper 加速版必须低 CFG + 少步数，套通用 20步/CFG7 会出糊图）。
+    // 首次挂载也套用（防止「上次用 Hyper 时手调过参数，重启后仍以错误参数出糊
+    // 图」）；套用之后用户手动调的参数在本次会话内不会被覆盖（effect 只随
+    // modelPath 变化触发）。
+    const prevModelPathRef = useRef<string | null>(null);
+    useEffect(() => {
+      if (prevModelPathRef.current === modelPath) {
+        return;
+      }
+      prevModelPathRef.current = modelPath ?? null;
+      const name = store.activeLocalModel?.name;
+      if (!name) {
+        return;
+      }
+      const opt = SD_DOWNLOAD_CATALOG.find(
+        o => o.fileName.replace(/\.gguf$/i, '') === name,
       );
-      return;
-    }
-    busyRef.current = true;
-    setBusy(true);
-    setImg(null);
-    setProg(null);
-    setMsg('');
-    setStartedAt(Date.now());
-    setElapsed(0);
-    try {
-      const uri = await sdGenGenerate(prompt, {
-        steps,
-        threads: 8,
-        width: size,
-        height: size,
-        modelPath,
-        backend,
+      if (opt) {
+        store.setLocalSteps(opt.rec.steps);
+        store.setLocalCfg(opt.rec.cfg);
+        store.setLocalSampler(opt.rec.sampler);
+      }
+    }, [modelPath, store]);
+
+    // 订阅原生进度事件
+    useEffect(() => {
+      const off = addSdGenProgressListener(p => {
+        if (busyRef.current) {
+          setProg(p);
+        }
       });
-      setImg(uri);
-      setMsg(
-        `本地生成完成（${size}×${size} / ${steps} 步 · ${
-          backend === 'gpu' ? 'GPU' : 'CPU'
-        }）`,
-      );
-    } catch (e: any) {
-      if (e?.code === 'CANCELLED') {
-        setMsg('已取消');
-      } else {
-        setMsg('本地生成失败：' + (e?.message ?? String(e)));
+      return off;
+    }, []);
+
+    // 运行中每秒刷新「已用时间」，让用户知道还在动
+    useEffect(() => {
+      if (!busy) {
+        return;
       }
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-      setProg(null);
+      const t = setInterval(
+        () => setElapsed(Math.round((Date.now() - startedAt) / 1000)),
+        1000,
+      );
+      return () => clearInterval(t);
+    }, [busy, startedAt]);
+
+    if (!sdGenAvailable()) {
+      return null;
     }
-  };
 
-  const pct =
-    prog?.total && prog?.step != null
-      ? Math.min(1, Math.max(0, prog.step / prog.total))
-      : undefined;
-  const stageText = prog?.message ?? (busy ? '准备中…' : '');
-
-  // 玻璃芯片：液态玻璃底 + 选中态（淡蓝）。选中态的描边/底/字色必须在这里
-  // 用 theme 现算（localCpuStyles 是模块级 StyleSheet，拿不到 theme）。
-  const glassOn = uiStore.themeStyle === 'liquid-glass';
-  // 选中 = 淡蓝：与图像增强页保持一致 —— secondary（蓝）描边 + 蓝字；
-  // 玻璃模式的浅蓝底由 SurfaceCard 的 secondary tint 提供（见下方 tintOpacity），
-  // 非玻璃风格用浅蓝容器底。描边收到 1.5px，避免厚边+浓底显得「颜色溢出边框」。
-  const activeText = theme.colors.secondary;
-  const cpuChip = (active: boolean) => [
-    localCpuStyles.chip,
-    active && {
-      borderWidth: 1.5,
-      borderColor: theme.colors.secondary,
-      backgroundColor: glassOn ? undefined : theme.colors.secondaryContainer,
-    },
-  ];
-
-  return (
-    <View style={localCpuStyles.wrap}>
-      <PillLabel style={localCpuStyles.badgePill} radius={12} rimWidth={1.4}>
-        <View style={localCpuStyles.badgeRow}>
-          <Icon source="cellphone" size={13} color={theme.colors.primary} />
-          <Text
-            style={[localCpuStyles.badgeText, {color: theme.colors.primary}]}>
-            {backend === 'gpu' ? '本机 · 手机 GPU' : '本机 · 手机 CPU'}
-          </Text>
-        </View>
-      </PillLabel>
-      {ready === false ? (
-        <PillLabel
-          style={localCpuStyles.hintPill}
-          tint="#EF4444"
-          tintOpacity={0.14}
-          radius={15}>
-          <Text style={[localCpuStyles.hint, {color: theme.colors.error}]}>
-            {modelPath
+    const run = async () => {
+      if (busy) {
+        return;
+      }
+      // 局部重绘允许空提示词——但「真的空」在扩散模型里等于只朝无条件方向
+      // 生成，重画区域会出灰绿模糊团（步数拉多也没用）。空的时候垫上通用
+      // 质量提示词，让重画区域至少清晰、与周围衔接。
+      const finalPrompt =
+        mode === 'inpaint' && !usePrompt.trim()
+          ? 'high quality, detailed, sharp focus'
+          : usePrompt;
+      if (!finalPrompt.trim()) {
+        setMsg('请先填写正向提示词');
+        return;
+      }
+      if (backend === 'mnn' && mode !== 'txt2img') {
+        setMsg('MNN 引擎只支持文生图，请切回「文生图」模式');
+        return;
+      }
+      if (ready === false) {
+        setMsg(
+          backend === 'mnn'
+            ? 'MNN 模型包未就绪，请先在「模型」页下载 MNN SD1.5 官方包'
+            : modelPath
               ? '本地模块或模型未就绪（需要 sd-cli + 模型文件）'
-              : '请先在上方选择或下载一个本机模型'}
-          </Text>
+              : '请先在上面选择或下载一个本机模型',
+        );
+        return;
+      }
+      if (mode !== 'txt2img' && !initPath) {
+        setMsg('请先选择一张来源照片（或用上一张生成结果）');
+        return;
+      }
+      if (mode !== 'txt2img' && !preparedPath) {
+        setMsg('来源图处理中，请稍候…');
+        return;
+      }
+      if (mode === 'inpaint' && strokes.length === 0) {
+        setMsg('请先用手指涂抹要重画的区域');
+        return;
+      }
+      // 先把页面滚回顶部预览框，进度条就在它下面
+      onStart?.();
+      busyRef.current = true;
+      setBusy(true);
+      setImg(null);
+      setProg(null);
+      setMsg('');
+      setStartedAt(Date.now());
+      setElapsed(0);
+      try {
+        // 局部重绘：先把笔画画成蒙版 PNG（白 = 重画区，与 -W/-H 同尺寸）
+        let maskFile = '';
+        if (mode === 'inpaint') {
+          maskFile = `${RNFS.DocumentDirectoryPath}/sd_mask.png`;
+          await sdGenMakeMask(width, height, strokes, maskFile);
+        }
+        // MNN 走独立引擎：官方 taobao-mnn 多文件包，512×512 固定，
+        // 只吃正向提示词/步数/种子/OpenCL 开关，不吃负向/CFG/采样器/宽高/来源图。
+        // 先试 OpenCL（快）；引擎崩溃退出（段错误/abort 等，多因机型 GPU
+        // 内核不兼容）时自动降级 CPU 重试一次——MNN 的 CPU 慢但兼容面广。
+        // 取消(CANCELLED)不重试；CPU 再失败则把引擎日志尾部透给用户。
+        const uri =
+          backend === 'mnn'
+            ? await (async () => {
+                try {
+                  return await sdGenGenerateMnn(
+                    store.mnnModelDir,
+                    finalPrompt,
+                    {
+                      steps,
+                      seed,
+                      useGpu: true,
+                    },
+                  );
+                } catch (err: any) {
+                  if (err?.code !== 'SD_FAIL') {
+                    throw err;
+                  }
+                  setMsg('MNN GPU 崩溃，自动改用 CPU 重试…');
+                  return await sdGenGenerateMnn(
+                    store.mnnModelDir,
+                    finalPrompt,
+                    {
+                      steps,
+                      seed,
+                      useGpu: false,
+                    },
+                  );
+                }
+              })()
+            : await sdGenGenerate(finalPrompt, {
+                steps,
+                threads: 8,
+                width,
+                height,
+                modelPath,
+                backend,
+                negative,
+                cfgScale,
+                seed,
+                sampler,
+                initImagePath: mode !== 'txt2img' ? (preparedPath ?? '') : '',
+                maskPath: maskFile,
+                strength,
+              });
+        setImg(uri);
+        // 写进 store 历史：顶部预览 + 历史条都能看到，且重开页面仍在
+        await store.addLocalResult(uri, {
+          steps,
+          backend,
+          width,
+          height,
+          prompt: finalPrompt,
+        });
+        const modeLabel =
+          mode === 'txt2img'
+            ? '文生图'
+            : mode === 'img2img'
+              ? '图生图'
+              : '局部重绘';
+        const engineLabel =
+          backend === 'mnn' ? 'MNN' : backend === 'gpu' ? 'GPU' : 'CPU';
+        const sizeLabel = backend === 'mnn' ? '512×512' : `${width}×${height}`;
+        setMsg(
+          `本地生成完成（${modeLabel} · ${sizeLabel} / ${steps} 步 · ${engineLabel}）`,
+        );
+      } catch (e: any) {
+        if (e?.code === 'CANCELLED') {
+          setMsg('已取消');
+        } else {
+          setMsg('本地生成失败：' + (e?.message ?? String(e)));
+        }
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+        setProg(null);
+      }
+    };
+
+    const pct =
+      prog?.total && prog?.step != null
+        ? Math.min(1, Math.max(0, prog.step / prog.total))
+        : undefined;
+    const stageText = prog?.message ?? (busy ? '准备中…' : '');
+
+    // 把进度上报给父级（渲染在顶部预览框下方）；结束后清空
+    useEffect(() => {
+      if (!busy) {
+        onProgress?.(null);
+        return;
+      }
+      onProgress?.({
+        pct: pct ?? null,
+        stage: stageText,
+        elapsed,
+        sPerIt: prog?.sPerIt,
+        etaSec: prog?.etaSec,
+      });
+    }, [busy, pct, stageText, elapsed, prog?.sPerIt, prog?.etaSec, onProgress]);
+
+    // 玻璃芯片：液态玻璃底 + 选中态（淡蓝）。选中态的描边/底/字色必须在这里
+    // 用 theme 现算（localCpuStyles 是模块级 StyleSheet，拿不到 theme）。
+    const glassOn = uiStore.themeStyle === 'liquid-glass';
+    // 选中 = 蓝：与图像增强页保持一致 —— secondary（蓝）描边 + 蓝字。
+    // tintOpacity 对 flatMaterial 的 chip 已不生效：MIUIX / 液态玻璃下这些
+    // chip 都走 GlassSurface 的纯 View 实色分支（选中=实蓝底+白字），由该分支
+    // 决定浓度，不看这里的数值。保留原值仅为 standard 等潜在路径，勿再靠它调蓝。
+    const chipTintOpacity = (active: boolean) => (active ? 0.5 : 0.72);
+    // 选中态文字蓝（「随机」种子 chip 等复用）；原代码就依赖此变量，勿删。
+    const activeText = theme.colors.secondary;
+    const cpuChip = (active: boolean) => [
+      localCpuStyles.chip,
+      active && {
+        borderWidth: 1.5,
+        borderColor: theme.colors.secondary,
+        backgroundColor: glassOn ? undefined : theme.colors.secondaryContainer,
+      },
+    ];
+
+    return (
+      <View style={localCpuStyles.wrap}>
+        <PillLabel style={localCpuStyles.badgePill} radius={12} rimWidth={1.4}>
+          <View style={localCpuStyles.badgeRow}>
+            <Icon source="cellphone" size={13} color={theme.colors.primary} />
+            <Text
+              style={[localCpuStyles.badgeText, {color: theme.colors.primary}]}>
+              {backend === 'mnn'
+                ? '本机 · MNN 引擎'
+                : backend === 'gpu'
+                  ? '本机 · 手机 GPU'
+                  : '本机 · 手机 CPU'}
+            </Text>
+          </View>
         </PillLabel>
-      ) : null}
-
-      <PillLabel style={localCpuStyles.labelPill} radius={12}>
-        <Text
-          style={[
-            localCpuStyles.label,
-            {color: theme.colors.onSurfaceVariant},
-          ]}>
-          后端
-        </Text>
-      </PillLabel>
-      <View style={localCpuStyles.row}>
-        {(['gpu', 'cpu'] as const).map(b => {
-          const active = backend === b;
-          return (
-            <SurfaceCard
-              key={b}
-              disabled={busy}
-              onPress={() => setBackend(b)}
-              tint={active ? theme.colors.secondary : undefined}
-              tintOpacity={active ? 0.26 : undefined}
-              rimWidth={1.6}
-              style={cpuChip(active)}>
-              <Text
-                style={[
-                  localCpuStyles.chipText,
-                  active && {color: activeText, fontWeight: '700'},
-                ]}>
-                {b === 'gpu' ? '手机 GPU' : 'CPU'}
-              </Text>
-            </SurfaceCard>
-          );
-        })}
-      </View>
-      {backend === 'gpu' ? (
-        <PillLabel style={localCpuStyles.hintPill} radius={15}>
-          <Text
-            style={[
-              localCpuStyles.hint,
-              {color: theme.colors.onSurfaceVariant},
-            ]}>
-            自动选择：有 OpenCL GPU（Mali/Adreno）走 GPU，否则回退 CPU
-          </Text>
-        </PillLabel>
-      ) : null}
-
-      <PillLabel style={localCpuStyles.labelPill} radius={12}>
-        <Text
-          style={[
-            localCpuStyles.label,
-            {color: theme.colors.onSurfaceVariant},
-          ]}>
-          分辨率
-        </Text>
-      </PillLabel>
-      <View style={localCpuStyles.row}>
-        {RES_PRESETS.map(s => {
-          const active = size === s;
-          return (
-            <SurfaceCard
-              key={s}
-              disabled={busy}
-              onPress={() => setSize(s)}
-              tint={active ? theme.colors.secondary : undefined}
-              tintOpacity={active ? 0.26 : undefined}
-              rimWidth={1.6}
-              style={cpuChip(active)}>
-              <Text
-                style={[
-                  localCpuStyles.chipText,
-                  active && {color: activeText, fontWeight: '700'},
-                ]}>
-                {s}
-              </Text>
-            </SurfaceCard>
-          );
-        })}
-      </View>
-
-      <PillLabel style={localCpuStyles.labelPill} radius={12}>
-        <Text
-          style={[
-            localCpuStyles.label,
-            {color: theme.colors.onSurfaceVariant},
-          ]}>
-          步数
-        </Text>
-      </PillLabel>
-      <View style={localCpuStyles.row}>
-        {STEP_PRESETS.map(s => {
-          const active = steps === s;
-          return (
-            <SurfaceCard
-              key={s}
-              disabled={busy}
-              onPress={() => setSteps(s)}
-              tint={active ? theme.colors.secondary : undefined}
-              tintOpacity={active ? 0.26 : undefined}
-              rimWidth={1.6}
-              style={cpuChip(active)}>
-              <Text
-                style={[
-                  localCpuStyles.chipText,
-                  active && {color: activeText, fontWeight: '700'},
-                ]}>
-                {s}
-              </Text>
-            </SurfaceCard>
-          );
-        })}
-      </View>
-
-      <PillLabel style={localCpuStyles.notePill} radius={15}>
-        <Text
-          style={[localCpuStyles.est, {color: theme.colors.onSurfaceVariant}]}>
-          {backend === 'gpu'
-            ? `预计 ${fmtDuration(est)}（${size}×${size} / ${steps} 步，手机 GPU；无 OpenCL 的机型回退 CPU 会更慢）`
-            : `预计 ${fmtDuration(est)}（${size}×${size} / ${steps} 步，纯 CPU）`}
-        </Text>
-      </PillLabel>
-
-      <Button
-        mode="contained"
-        icon={busy ? 'close' : backend === 'gpu' ? 'gpu' : 'cellphone'}
-        style={[localCpuStyles.btn, glassButton(theme, 'filled')]}
-        textColor={theme.colors.primary}
-        onPress={busy ? () => sdGenCancel() : run}>
-        {busy ? '取消' : backend === 'gpu' ? '本地 GPU 生成' : '本地 CPU 生成'}
-      </Button>
-
-      {busy ? (
-        <View style={localCpuStyles.progressWrap}>
-          <ProgressBar
-            progress={pct ?? 0}
-            indeterminate={pct == null}
-            color={theme.colors.primary}
-          />
-          <PillLabel style={localCpuStyles.notePill} radius={15}>
+        {ready === false ? (
+          <PillLabel
+            style={localCpuStyles.hintPill}
+            tint="#EF4444"
+            tintOpacity={0.14}
+            radius={15}>
             <Text
               style={[
-                localCpuStyles.progText,
-                {color: theme.colors.onSurfaceVariant},
+                localCpuStyles.hint,
+                {color: theme.dark ? theme.colors.error : '#991B1B'},
               ]}>
-              {stageText}
-              {prog?.sPerIt ? ` · ${prog.sPerIt.toFixed(1)}s/步` : ''}
-              {prog?.etaSec && prog.etaSec > 0
-                ? ` · 剩余约 ${fmtDuration(prog.etaSec)}`
-                : ''}
-              {` · 已用 ${fmtDuration(elapsed)}`}
+              {modelPath
+                ? '本地模块或模型未就绪（需要 sd-cli + 模型文件）'
+                : '请先在上方选择或下载一个本机模型'}
             </Text>
           </PillLabel>
-        </View>
-      ) : null}
+        ) : null}
 
-      {msg ? (
-        <PillLabel style={localCpuStyles.hintPill} radius={15}>
+        <SurfaceCard
+          style={localCpuStyles.paramCard}
+          backdrop="wallpaper"
+          forceFrosted
+          blur
+          blurAmount={28}
+          blurRounds={5}
+          glassType="regular"
+          tintOpacity={0.18}
+          radius={18}
+          rimWidth={1.6}
+          noPressScale>
+          <SectionLabel
+            title="出图模式"
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.row}>
+            {(
+              [
+                ['txt2img', '文生图'],
+                ['img2img', '图生图'],
+                ['inpaint', '局部重绘'],
+              ] as const
+            ).map(([mv, label]) => {
+              const active = mode === mv;
+              return (
+                <SurfaceCard
+                  key={mv}
+                  disabled={busy}
+                  onPress={() => setMode(mv)}
+                  flatMaterial
+                  tint={
+                    active
+                      ? theme.colors.secondary
+                      : theme.colors.surfaceVariant
+                  }
+                  tintOpacity={chipTintOpacity(active)}
+                  rimWidth={1.6}
+                  style={cpuChip(active)}>
+                  <Text
+                    style={[
+                      localCpuStyles.chipText,
+                      // 层级保险：任何叠层都不许盖住 chip 文字
+                      {color: theme.colors.onSurface},
+                      active && {
+                        color: active
+                          ? theme.colors.onSecondary
+                          : theme.colors.onSurface,
+                        fontWeight: '700',
+                      },
+                    ]}>
+                    {label}
+                  </Text>
+                </SurfaceCard>
+              );
+            })}
+          </View>
+          {mode !== 'txt2img' ? (
+            <>
+              <View style={styles.localBtnRow}>
+                <Button
+                  mode="outlined"
+                  style={[styles.localBtn, glassBtnOutlined]}
+                  disabled={busy}
+                  onPress={pickPhoto}>
+                  选择照片
+                </Button>
+                <Button
+                  mode="outlined"
+                  style={[styles.localBtn, glassBtnOutlined]}
+                  disabled={busy || !img}
+                  onPress={useLastResult}>
+                  用上一张
+                </Button>
+              </View>
+              <PillLabel style={localCpuStyles.hintPill} radius={15}>
+                <Text
+                  style={[
+                    localCpuStyles.hint,
+                    {color: theme.colors.onSurfaceVariant},
+                  ]}>
+                  照片自动中心裁剪到 {width}×{height} 出图（不拉伸变形）。
+                  来源图分辨率低于出图尺寸时结果会偏糊，建议出图尺寸 ≤
+                  来源图长边。
+                  {mode === 'img2img'
+                    ? '不涂蒙版 = 整图按强度重绘'
+                    : '在下面涂抹要重画的区域'}
+                </Text>
+              </PillLabel>
+            </>
+          ) : null}
+          {/* 图生图：也要看得见导入的来源图（此前只有局部重绘会显示画布） */}
+          {mode === 'img2img' && preparedPath ? (
+            <View
+              style={[
+                localCpuStyles.maskCanvas,
+                {aspectRatio: width / height},
+              ]}>
+              <Image
+                source={{uri: `file://${preparedPath}`}}
+                style={localCpuStyles.maskImage}
+                resizeMode="stretch"
+              />
+            </View>
+          ) : null}
+          {mode === 'inpaint' && preparedPath ? (
+            <>
+              <MaskCanvas
+                width={width}
+                height={height}
+                imageUri={`file://${preparedPath}`}
+                brush={brush}
+                initialStrokes={strokes}
+                resetKey={maskResetKey}
+                onCommit={setStrokes}
+              />
+              <PillLabel style={localCpuStyles.hintPill} radius={15}>
+                <Text
+                  style={[
+                    localCpuStyles.hint,
+                    {color: theme.colors.onSurfaceVariant},
+                  ]}>
+                  单指涂抹，双指缩放画布（1×～4×）
+                </Text>
+              </PillLabel>
+              <SliderRow
+                label="笔刷大小"
+                value={brush}
+                min={4}
+                max={160}
+                step={2}
+                onValue={setBrush}
+                stepText={`${brush}px`}
+                styles={styles}
+                accessory={
+                  <View style={localCpuStyles.chipRow}>
+                    <SurfaceCard
+                      disabled={busy || strokes.length === 0}
+                      onPress={() => resetMask(strokes.slice(0, -1))}
+                      rimWidth={0}
+                      style={localCpuStyles.chipLg}>
+                      <Text
+                        style={[
+                          localCpuStyles.chipText,
+                          {color: theme.colors.onSurfaceVariant},
+                        ]}>
+                        撤销
+                      </Text>
+                    </SurfaceCard>
+                    <SurfaceCard
+                      disabled={busy || strokes.length === 0}
+                      onPress={() => resetMask([])}
+                      rimWidth={0}
+                      style={localCpuStyles.chipLg}>
+                      <Text
+                        style={[
+                          localCpuStyles.chipText,
+                          {color: theme.colors.onSurfaceVariant},
+                        ]}>
+                        清空
+                      </Text>
+                    </SurfaceCard>
+                  </View>
+                }
+              />
+            </>
+          ) : null}
+
+          <SectionLabel
+            title="后端"
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.row}>
+            {(['gpu', 'mnn', 'cpu'] as const).map(b => {
+              const active = backend === b;
+              return (
+                <SurfaceCard
+                  key={b}
+                  disabled={busy}
+                  onPress={() => setBackend(b)}
+                  flatMaterial
+                  tint={
+                    active
+                      ? theme.colors.secondary
+                      : theme.colors.surfaceVariant
+                  }
+                  tintOpacity={chipTintOpacity(active)}
+                  rimWidth={1.6}
+                  style={cpuChip(active)}>
+                  <Text
+                    style={[
+                      localCpuStyles.chipText,
+                      // 层级保险：任何叠层都不许盖住 chip 文字
+                      {color: theme.colors.onSurface},
+                      active && {
+                        color: active
+                          ? theme.colors.onSecondary
+                          : theme.colors.onSurface,
+                        fontWeight: '700',
+                      },
+                    ]}>
+                    {b === 'gpu'
+                      ? '手机 GPU'
+                      : b === 'mnn'
+                        ? 'MNN（实验）'
+                        : 'CPU'}
+                  </Text>
+                </SurfaceCard>
+              );
+            })}
+          </View>
+          {backend === 'gpu' ? (
+            <PillLabel style={localCpuStyles.hintPill} radius={15}>
+              <Text
+                style={[
+                  localCpuStyles.hint,
+                  {color: theme.colors.onSurfaceVariant},
+                ]}>
+                自动选择：有 OpenCL GPU（Mali/Adreno）走 GPU，否则回退 CPU
+              </Text>
+            </PillLabel>
+          ) : null}
+          {backend === 'mnn' ? (
+            <>
+              <PillLabel style={localCpuStyles.hintPill} radius={15}>
+                <Text
+                  style={[
+                    localCpuStyles.hint,
+                    {color: theme.colors.onSurfaceVariant},
+                  ]}>
+                  MNN 引擎（Local Dream 同款架构）：Mali 上比 sd-cli 快数倍；
+                  512×512 固定尺寸，不支持负向/CFG/采样器调节
+                </Text>
+              </PillLabel>
+              {store.mnnDownloading ? (
+                <PillLabel style={localCpuStyles.hintPill} radius={15}>
+                  <Text
+                    style={[
+                      localCpuStyles.hint,
+                      {color: theme.colors.primary},
+                    ]}>
+                    MNN 模型包下载中{' '}
+                    {Math.round(store.mnnDownloadProgress * 100)}%
+                  </Text>
+                </PillLabel>
+              ) : null}
+            </>
+          ) : null}
+
+          <SectionLabel
+            title="分辨率"
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.row}>
+            {RES_PRESETS.map(s => {
+              const active = size === s;
+              return (
+                <SurfaceCard
+                  key={s}
+                  disabled={busy}
+                  onPress={() => setSize(s)}
+                  flatMaterial
+                  tint={
+                    active
+                      ? theme.colors.secondary
+                      : theme.colors.surfaceVariant
+                  }
+                  tintOpacity={chipTintOpacity(active)}
+                  rimWidth={1.6}
+                  style={cpuChip(active)}>
+                  <Text
+                    style={[
+                      localCpuStyles.chipText,
+                      // 层级保险：任何叠层都不许盖住 chip 文字
+                      {color: theme.colors.onSurface},
+                      active && {
+                        color: active
+                          ? theme.colors.onSecondary
+                          : theme.colors.onSurface,
+                        fontWeight: '700',
+                      },
+                    ]}>
+                    {s}
+                  </Text>
+                </SurfaceCard>
+              );
+            })}
+          </View>
+
+          <SectionLabel
+            title={`比例（实际 ${width}×${height}）`}
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.row}>
+            {RATIO_PRESETS.map(([r, label]) => {
+              const active = ratio === r;
+              return (
+                <SurfaceCard
+                  key={r}
+                  disabled={busy}
+                  onPress={() => setRatio(r)}
+                  flatMaterial
+                  tint={
+                    active
+                      ? theme.colors.secondary
+                      : theme.colors.surfaceVariant
+                  }
+                  tintOpacity={chipTintOpacity(active)}
+                  rimWidth={1.6}
+                  style={cpuChip(active)}>
+                  <Text
+                    style={[
+                      localCpuStyles.chipText,
+                      // 层级保险：任何叠层都不许盖住 chip 文字
+                      {color: theme.colors.onSurface},
+                      active && {
+                        color: active
+                          ? theme.colors.onSecondary
+                          : theme.colors.onSurface,
+                        fontWeight: '700',
+                      },
+                    ]}>
+                    {label}
+                  </Text>
+                </SurfaceCard>
+              );
+            })}
+          </View>
+          {ratio !== '1:1' ? (
+            <PillLabel style={localCpuStyles.hintPill} radius={15}>
+              <Text
+                style={[
+                  localCpuStyles.hint,
+                  {color: theme.colors.onSurfaceVariant},
+                ]}>
+                非正方形按面积守恒换算（总像素≈{size}²），64 对齐
+              </Text>
+            </PillLabel>
+          ) : null}
+
+          <View style={{marginTop: 10}}>
+            <SliderRow
+              label="步数"
+              value={steps}
+              min={15}
+              max={30}
+              step={1}
+              onValue={v => setSteps(Math.round(v))}
+              stepText="越高越细，也越慢"
+              styles={styles}
+            />
+          </View>
+
+          <SliderRow
+            label="CFG 引导"
+            value={cfgScale}
+            min={1}
+            max={15}
+            step={0.5}
+            onValue={store.setLocalCfg}
+            stepText={cfgScale.toFixed(1)}
+            styles={styles}
+          />
+          {mode !== 'txt2img' ? (
+            <SliderRow
+              label="重绘强度"
+              value={strength}
+              min={0.2}
+              max={1}
+              step={0.05}
+              onValue={store.setLocalStrength}
+              stepText={`${Math.round(strength * 100)}%`}
+              styles={styles}
+            />
+          ) : null}
+
+          <SectionLabel
+            title="种子"
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.seedWrap}>
+            <GlassTextField
+              value={seed < 0 ? '' : String(seed)}
+              onChangeText={v => {
+                const n = parseInt(v, 10);
+                store.setLocalSeed(Number.isFinite(n) ? n : -1);
+              }}
+              placeholder="留空 = 每次随机"
+              keyboardType="number-pad"
+              style={[styles.inputGlass, {marginBottom: 0}]}
+              inputStyle={[styles.inputText, {paddingRight: 64}]}
+            />
+            <Pressable
+              disabled={busy}
+              onPress={() => store.setLocalSeed(-1)}
+              style={[
+                localCpuStyles.seedChip,
+                seed < 0 && {
+                  borderColor: theme.colors.secondary,
+                  backgroundColor: theme.colors.secondaryContainer,
+                },
+              ]}>
+              <Text
+                style={[
+                  localCpuStyles.seedChipText,
+                  seed < 0 && {color: activeText, fontWeight: '700'},
+                ]}>
+                随机
+              </Text>
+            </Pressable>
+          </View>
+
+          <SectionLabel
+            title="采样器"
+            pill={false}
+            style={localCpuStyles.paramLabel}
+          />
+          <View style={localCpuStyles.row}>
+            {(
+              [
+                ['auto', '自动'],
+                ['euler_a', 'Euler a'],
+                ['euler', 'Euler'],
+                ['dpm++2m', 'DPM++ 2M'],
+                ['lcm', 'LCM'],
+                ['heun', 'Heun'],
+              ] as const
+            ).map(([sv, label]) => {
+              const active = sampler === sv;
+              return (
+                <SurfaceCard
+                  key={sv}
+                  disabled={busy}
+                  onPress={() => store.setLocalSampler(sv)}
+                  flatMaterial
+                  tint={
+                    active
+                      ? theme.colors.secondary
+                      : theme.colors.surfaceVariant
+                  }
+                  tintOpacity={chipTintOpacity(active)}
+                  rimWidth={1.6}
+                  style={cpuChip(active)}>
+                  <Text
+                    style={[
+                      localCpuStyles.chipText,
+                      // 层级保险：任何叠层都不许盖住 chip 文字
+                      {color: theme.colors.onSurface},
+                      active && {
+                        color: active
+                          ? theme.colors.onSecondary
+                          : theme.colors.onSurface,
+                        fontWeight: '700',
+                      },
+                    ]}>
+                    {label}
+                  </Text>
+                </SurfaceCard>
+              );
+            })}
+          </View>
+        </SurfaceCard>
+
+        <PillLabel style={localCpuStyles.notePill} radius={15}>
           <Text
             style={[
-              localCpuStyles.hint,
+              localCpuStyles.est,
               {color: theme.colors.onSurfaceVariant},
             ]}>
-            {msg}
+            {backend === 'gpu'
+              ? `预计 ${fmtDuration(est)}（${size}×${size} / ${steps} 步，手机 GPU；无 OpenCL 的机型回退 CPU 会更慢）`
+              : `预计 ${fmtDuration(est)}（${size}×${size} / ${steps} 步，纯 CPU）`}
           </Text>
         </PillLabel>
-      ) : null}
-      {img ? (
-        <Image
-          source={{uri: img}}
-          style={localCpuStyles.preview}
-          resizeMode="contain"
-        />
-      ) : null}
-    </View>
-  );
-};
+
+        <SurfaceCard
+          forceFrosted
+          blur
+          blurAmount={26}
+          blurRounds={5}
+          radius={14}
+          rimWidth={1.6}
+          tintOpacity={0.24}
+          style={localCpuStyles.btn}
+          contentStyle={localCpuStyles.genBtnInner}
+          onPress={busy ? () => sdGenCancel() : run}>
+          <Icon
+            source={
+              busy
+                ? 'close'
+                : backend === 'gpu'
+                  ? 'cellphone-link'
+                  : 'cellphone'
+            }
+            size={18}
+            color={theme.colors.primary}
+          />
+          <Text
+            style={[localCpuStyles.genBtnText, {color: theme.colors.primary}]}>
+            {busy
+              ? '取消'
+              : backend === 'gpu'
+                ? '本地 GPU 生成'
+                : '本地 CPU 生成'}
+          </Text>
+        </SurfaceCard>
+
+        {msg ? (
+          <PillLabel style={localCpuStyles.hintPill} radius={15}>
+            <Text
+              style={[
+                localCpuStyles.hint,
+                {color: theme.colors.onSurfaceVariant},
+              ]}>
+              {msg}
+            </Text>
+          </PillLabel>
+        ) : null}
+      </View>
+    );
+  },
+);
 
 const localCpuStyles = StyleSheet.create({
   wrap: {marginTop: 10},
+  // 参数区：一整块磨砂大玻璃，把下面所有参数分组包在一起
+  paramCard: {
+    marginTop: 4,
+    paddingHorizontal: 12,
+    paddingTop: 2,
+    paddingBottom: 12,
+    borderRadius: 18,
+  },
+  // 参数小标题：蓝杠 + 15px 标题；组之间留足空隙，不要挤在一起
+  paramLabel: {marginTop: 18, marginBottom: 8},
   btn: {borderRadius: 14},
-  preview: {width: '100%', height: 320, marginTop: 8, borderRadius: 12},
+  // 面板内结果预览：高度不写死，宽高比在使用处按出图尺寸自适应
+  preview: {width: '100%', marginTop: 8, borderRadius: 12},
+  // 局部重绘蒙版画布：宽高比在使用处按出图尺寸自适应，照片拉伸铺满，Svg 蒙版叠加
+  maskCanvas: {
+    width: '100%',
+    borderRadius: 12,
+    overflow: 'hidden',
+    marginTop: 8,
+    backgroundColor: '#00000010',
+  },
+  maskImage: {width: '100%', height: '100%'},
+  zoomBackdrop: {
+    flex: 1,
+    backgroundColor: '#000000D9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  zoomCard: {width: '100%', borderRadius: 16, padding: 14},
+  zoomTitle: {fontSize: 15, fontWeight: '700', marginBottom: 8},
   label: {fontSize: 12},
   // 参数小标题外的扁平液态玻璃胶囊（margin 移到胶囊外层）
   labelPill: {alignSelf: 'flex-start', marginTop: 8, marginBottom: 4},
@@ -1779,6 +3190,41 @@ const localCpuStyles = StyleSheet.create({
     overflow: 'hidden',
   },
   chipText: {fontSize: 13, fontWeight: '600'},
+  // 笔刷大小卡右下角的撤销/清空：比普通 chip 稍大，做成胶囊
+  chipRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  chipLg: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  // 种子行：输入框占满整行，随机按钮绝对定位嵌在输入框右侧内部（小号）
+  seedWrap: {position: 'relative'},
+  seedChip: {
+    position: 'absolute',
+    right: 8,
+    top: '50%',
+    marginTop: -14,
+    height: 28,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.14)',
+    backgroundColor: 'rgba(0,0,0,0.05)',
+  },
+  seedChipText: {fontSize: 12, fontWeight: '600', color: '#5A6270'},
+  // 生成按钮：磨砂玻璃（SurfaceCard 磨砂 + 内容居中）
+  genBtnInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  genBtnText: {fontSize: 15, fontWeight: '700'},
   // 小字玻璃胶囊（撑满换行）：行距/字号交给内部 Text，间距由胶囊控制
   hintPill: {alignSelf: 'stretch', marginTop: 8, marginBottom: 4},
   notePill: {alignSelf: 'stretch', marginTop: 10, marginBottom: 4},
@@ -1811,16 +3257,14 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       overflow: 'hidden',
     },
     headerTitle: {
-      // 比主页标题(23)略小一档，配合矮一截的顶部栏
-      fontSize: 21,
-      fontWeight: '800',
+      // 与其他二级页顶栏统一：同一档字号/字重/字距（此前是 21、无字距，
+      // 看起来比别的页面小一号）。返回按钮自带 marginRight:10，不再叠加。
+      fontSize: HEADER_TITLE_SIZE,
+      fontWeight: HEADER_TITLE_WEIGHT,
+      letterSpacing: 0.2,
       color: theme.colors.onSurface,
-      // 原来只写了 marginLeft: 4，标题紧贴返回按钮、上下也没做视觉对齐，
-      // 看起来就是「光标和文字没对齐」。返回按钮自带 marginRight:10，
-      // 这里不再叠加，避免间距过宽；另外给一个接近字号的 lineHeight，
-      // 让标题的文字基线和按钮中心落在同一条线上。
       marginLeft: 0,
-      lineHeight: 26,
+      lineHeight: 28,
     },
     headerSpacer: {flex: 1},
     content: {paddingHorizontal: 16, paddingTop: 4},
@@ -1828,7 +3272,11 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 12,
+      marginBottom: 16,
+      // 两胶囊之间保底留 10 的间隙：窄屏（360dp）上参数名一长，
+      // 左「参数」和右「模型名」会贴到一起。gap 是下限，剩余空间仍由
+      // space-between 均分到两侧。
+      gap: 10,
     },
     toolbarLeft: {
       flexDirection: 'row',
@@ -1842,14 +3290,22 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       color: theme.colors.onSurface,
       flexShrink: 1,
     },
-    toolbarRight: {flexDirection: 'row', alignItems: 'center', gap: 4},
-    // 工具栏两颗玻璃胶囊（模型行 / 参数行）；左侧模型名会长，允许收缩
-    toolbarPill: {paddingVertical: 9, flexShrink: 1},
-    toolbarPillRight: {paddingVertical: 9},
+    toolbarRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      flexShrink: 1,
+    },
+    // 工具栏两颗玻璃胶囊（模型名 / 参数）：统一固定高度 34，视觉上严格等高对齐
+    // （模型胶囊里带 22px 图标，若不写死高度会比参数胶囊高一截）。两侧都可收缩，
+    // 名字过长时省略号截断，不会把对方顶出屏幕。
+    toolbarPill: {height: 34, paddingVertical: 0, flexShrink: 1},
+    toolbarPillRight: {height: 34, paddingVertical: 0, flexShrink: 1},
     toolbarParam: {
       fontSize: 12,
       color: theme.colors.onSurfaceVariant,
       maxWidth: 200,
+      flexShrink: 1,
     },
     // ── 顶栏右侧：运行位置切换（云端 / 本机）──
     // 胶囊分段控件；靠右由 headerSpacer(flex:1) 顶过去，竖向由 header
@@ -1928,7 +3384,7 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     localBtnRow: {flexDirection: 'row', gap: 10, marginTop: 10},
     localBtn: {flex: 1, borderRadius: 14},
     // 独立整行按钮（非并排），不设 flex:1 以免在纵向布局里被拉伸
-    jumpBtn: {borderRadius: 14, marginTop: 8, marginBottom: 2},
+    jumpBtn: {borderRadius: 14, marginTop: 8, marginBottom: 14},
     dlProgressWrap: {marginTop: 10},
     // ── 模型弹窗分区标题 ──
     modelSectionHead: {
@@ -2267,8 +3723,8 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       // 往卡片垂直中心靠，不再贴着上下边框（只动纵向，不影响左右）
       paddingVertical: 7,
       paddingHorizontal: 10,
-      // 与上一张玻璃卡的间距：6 → 10（用户反馈玻璃元素挨太近）
-      marginBottom: 10,
+      // 与上一张玻璃卡的间距：6 → 10 → 14（用户反馈仍挨太近）
+      marginBottom: 14,
       borderRadius: cardRadius(),
       backgroundColor: theme.colors.background,
       borderWidth: 1,
@@ -2283,10 +3739,16 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       marginHorizontal: 6,
     },
     sliderLabel: {
-      fontSize: 14,
+      fontSize: 15,
       fontWeight: '700',
       color: theme.colors.onSurface,
     },
+    sliderLabelWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexShrink: 1,
+    },
+    sliderBar: {width: 4, height: 14, borderRadius: 2, marginRight: 7},
     sliderValue: {fontSize: 15, fontWeight: '800', color: theme.colors.primary},
     // 自绘滑块的触控层：高度给到 44dp（触控最小尺寸），视觉轨道只有中间一条，
     // 所以「看得见的细」和「按得住」不冲突
@@ -2337,6 +3799,13 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       marginTop: 6,
       marginHorizontal: 6,
     },
+    // 滑块下方一行：左侧数值胶囊，右侧附带操作（撤销/清空）
+    sliderFootRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
     stepLabel: {fontSize: 14, fontWeight: '600', color: theme.colors.onSurface},
     stepControl: {flexDirection: 'row', alignItems: 'center'},
     stepBtn: {
@@ -2376,8 +3845,11 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
       borderWidth: 1,
       borderColor: theme.colors.secondary,
     },
+    // ⚠️ 不要加 zIndex：Android 上 zIndex 会转 elevation 新建原生合成层，
+    // 正是 MIUIX 磨砂下 chip 重绘变白块的帮凶之一（2026-11-09）。
     chipText: {fontSize: 12, color: theme.colors.onSurfaceVariant},
-    chipTextActive: {color: theme.colors.onSurface, fontWeight: '700'},
+    // 选中态是 secondary 实色底，文字必须配 onSecondary（否则深字压蓝底看不清）
+    chipTextActive: {color: theme.colors.onSecondary, fontWeight: '700'},
 
     genBtn: {marginTop: 22, borderRadius: 20, paddingVertical: 6},
     // 「服务」模块下的说明文字（原来在生成按钮下方）
@@ -2432,6 +3904,26 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     // 历史空状态小胶囊（贴字宽）
     emptyHistoryPill: {alignSelf: 'flex-start'},
     historyStrip: {gap: 10, paddingRight: 16},
+    historyActions: {flexDirection: 'row', gap: 8, alignItems: 'center'},
+    // 多选模式的选中态：缩略图描边 + 角标勾
+    thumbSelected: {borderWidth: 2, borderColor: theme.colors.secondary},
+    selBadge: {
+      position: 'absolute',
+      top: 6,
+      right: 6,
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      borderWidth: 1.5,
+      borderColor: '#FFFFFFCC',
+      backgroundColor: '#00000066',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    selBadgeOn: {
+      backgroundColor: theme.colors.primary,
+      borderColor: theme.colors.primary,
+    },
     // rimOnly 玻璃边容器：圆角 + 裁剪，照片保持清晰
     thumbWrap: {width: 108, borderRadius: 12, overflow: 'hidden'},
     thumb: {

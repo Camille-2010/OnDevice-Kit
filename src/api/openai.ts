@@ -1,4 +1,5 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
+import {AppState} from 'react-native';
 
 import {SSEParser} from './sseParser';
 import {
@@ -238,10 +239,13 @@ export async function fetchModelsWithHeaders(
     });
 
     const data = await response.json();
+    // 恶意/异常 200 响应(data.data 为对象/字符串)曾直接 as 数组导致
+    // 调用方 map/find 抛 TypeError——先做形状校验(2026-11-11 审计)
+    const rawList = Array.isArray(data?.data) ? data.data : [];
     return {
       models: liftModelEntryCapabilities(
-        (data.data || []) as RemoteModelInfo[],
-        data.models,
+        rawList as RemoteModelInfo[],
+        data?.models,
       ),
       headers: responseHeaders,
     };
@@ -338,6 +342,21 @@ function mimeForPath(path: string): string {
 // turns, so a history image encodes at most once).
 const remoteImageCache = new Map<string, string>();
 let remoteImageCacheBytes = 0;
+
+// 后台释放：退到后台时清空 encode-once 缓存（纯缓存，可随时重建）。
+// 前台对话期间永不触发，多轮重发图片的复用不受影响；回前台后首次
+// 重发图片会重新读盘编码（异步，无感知）。try 包住以防单测环境
+// 的 AppState mock 不全导致 import 失败。
+try {
+  AppState.addEventListener('change', state => {
+    if (state === 'background') {
+      remoteImageCache.clear();
+      remoteImageCacheBytes = 0;
+    }
+  });
+} catch {
+  /* 非 App 运行环境忽略 */
+}
 
 function cacheRemoteImage(path: string, dataUri: string): void {
   if (remoteImageCache.has(path)) {

@@ -18,6 +18,9 @@ import {
   exportPal,
   exportAllPals,
   exportChatSessionAsMarkdown,
+  exportChatSessionAsText,
+  exportChatSessionByFormat,
+  exportChatSessionsByFormat,
 } from '../exportUtils';
 import {userId} from '../chat';
 import {format} from 'date-fns';
@@ -895,6 +898,211 @@ describe('exportUtils', () => {
 
       expect(Share.open).toHaveBeenCalledWith(
         expect.objectContaining({type: 'application/json'}),
+      );
+    });
+  });
+
+  describe('exportChatSessionAsText', () => {
+    const makeTextMessage = (
+      id: string,
+      author: string,
+      text: string,
+      createdAt: number,
+    ): any => ({
+      id,
+      author,
+      text,
+      type: 'text',
+      metadata: null,
+      createdAt,
+      toMessageObject: () => ({
+        id,
+        type: 'text',
+        text,
+        author: {id: author},
+        createdAt,
+        metadata: {},
+      }),
+    });
+
+    const written = () => {
+      const call = (RNFS.writeFile as jest.Mock).mock.calls.at(-1);
+      return {path: call?.[0] as string, content: call?.[1] as string};
+    };
+
+    beforeEach(() => {
+      // 仓库返回「最新在前」，与真实查询一致（position DESC）。
+      chatSessionRepository.getSessionById = jest.fn().mockResolvedValue({
+        session: {
+          id: 'session-1',
+          title: 'My Chat',
+          date: '2024-01-01T00:00:00Z',
+          activePalId: null,
+        },
+        messages: [
+          makeTextMessage('m2', 'assistant-1', 'It is 4.', 1704067260000),
+          makeTextMessage('m1', userId, 'What is 2+2?', 1704067200000),
+        ],
+        completionSettings: {settings: '{}'},
+      } as any);
+    });
+
+    it('writes a .txt file and shares it as text/plain', async () => {
+      await exportChatSessionAsText('session-1');
+
+      const {path} = written();
+      expect(path).toMatch(/\.txt$/);
+      expect(Share.open).toHaveBeenCalledWith(
+        expect.objectContaining({type: 'text/plain'}),
+      );
+    });
+
+    it('renders the title, roles and message text, oldest first', async () => {
+      await exportChatSessionAsText('session-1');
+
+      const {content} = written();
+      expect(content).toContain('My Chat');
+      expect(content).toContain('[用户]');
+      expect(content).toContain('[助手]');
+      expect(content.indexOf('What is 2+2?')).toBeLessThan(
+        content.indexOf('It is 4.'),
+      );
+    });
+
+    it('throws when the session does not exist', async () => {
+      (chatSessionRepository.getSessionById as jest.Mock).mockResolvedValueOnce(
+        null,
+      );
+
+      await expect(exportChatSessionAsText('nonexistent')).rejects.toThrow(
+        'Session not found',
+      );
+    });
+  });
+
+  describe('exportChatSessionByFormat', () => {
+    beforeEach(() => {
+      chatSessionRepository.getSessionById = jest.fn().mockResolvedValue({
+        session: {
+          id: 'session-1',
+          title: 'My Chat',
+          date: '2024-01-01T00:00:00Z',
+          activePalId: null,
+        },
+        messages: [],
+        completionSettings: {settings: '{}'},
+      } as any);
+    });
+
+    it('exports .md / .json / .txt for the three formats', async () => {
+      await exportChatSessionByFormat('session-1', 'markdown');
+      expect(Share.open).toHaveBeenLastCalledWith(
+        expect.objectContaining({type: 'text/markdown'}),
+      );
+
+      await exportChatSessionByFormat('session-1', 'json');
+      expect(Share.open).toHaveBeenLastCalledWith(
+        expect.objectContaining({type: 'application/json'}),
+      );
+
+      await exportChatSessionByFormat('session-1', 'text');
+      expect(Share.open).toHaveBeenLastCalledWith(
+        expect.objectContaining({type: 'text/plain'}),
+      );
+    });
+
+    it('only reads the requested session — never merges other sessions', async () => {
+      await exportChatSessionByFormat('session-1', 'markdown');
+
+      // 只按 id 查这一条；不调 getAllSessions（那就是「导出全部会话」的老路径）。
+      expect(chatSessionRepository.getSessionById).toHaveBeenCalledTimes(1);
+      expect(chatSessionRepository.getSessionById).toHaveBeenCalledWith(
+        'session-1',
+      );
+      expect(chatSessionRepository.getAllSessions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('exportChatSessionsByFormat (多会话)', () => {
+    const written = () => {
+      const call = (RNFS.writeFile as jest.Mock).mock.calls.at(-1);
+      return {path: call?.[0] as string, content: call?.[1] as string};
+    };
+
+    const makeSession = (id: string, title: string, text: string) => ({
+      session: {id, title, date: '2024-01-01T00:00:00Z', activePalId: null},
+      messages: [
+        {
+          id: `${id}-m1`,
+          author: userId,
+          text,
+          type: 'text',
+          metadata: null,
+          createdAt: 1704067200000,
+          toMessageObject: () => ({
+            id: `${id}-m1`,
+            type: 'text',
+            text,
+            author: {id: userId},
+            createdAt: 1704067200000,
+            metadata: {},
+          }),
+        } as any,
+      ],
+      completionSettings: {settings: '{}'},
+    });
+
+    beforeEach(() => {
+      chatSessionRepository.getSessionById = jest.fn((id: string) =>
+        Promise.resolve(
+          id === 'a'
+            ? (makeSession('a', 'Chat A', 'hello A') as any)
+            : (makeSession('b', 'Chat B', 'hello B') as any),
+        ),
+      );
+    });
+
+    it('json: 顶层是数组，按传入顺序排列，元素结构与单会话一致', async () => {
+      await exportChatSessionsByFormat(['a', 'b'], 'json');
+
+      const {path, content} = written();
+      expect(path).toMatch(/\.json$/);
+      const parsed = JSON.parse(content);
+      expect(Array.isArray(parsed)).toBe(true);
+      expect(parsed.map((s: any) => s.id)).toEqual(['a', 'b']);
+      expect(parsed[0].messages[0].text).toBe('hello A');
+      expect(Share.open).toHaveBeenLastCalledWith(
+        expect.objectContaining({type: 'application/json'}),
+      );
+    });
+
+    it('markdown: 每条会话一段，顺序与入参一致', async () => {
+      await exportChatSessionsByFormat(['b', 'a'], 'markdown');
+
+      const {path, content} = written();
+      expect(path).toMatch(/\.md$/);
+      expect(content.match(/^# .*$/gm)).toEqual(['# Chat B', '# Chat A']);
+      expect(content.indexOf('hello B')).toBeLessThan(
+        content.indexOf('hello A'),
+      );
+    });
+
+    it('text: 每条会话一段，顺序与入参一致', async () => {
+      await exportChatSessionsByFormat(['a', 'b'], 'text');
+
+      const {path, content} = written();
+      expect(path).toMatch(/\.txt$/);
+      expect(content.indexOf('hello A')).toBeLessThan(
+        content.indexOf('hello B'),
+      );
+      expect(Share.open).toHaveBeenLastCalledWith(
+        expect.objectContaining({type: 'text/plain'}),
+      );
+    });
+
+    it('空列表直接报错，不生成空文件', async () => {
+      await expect(exportChatSessionsByFormat([], 'json')).rejects.toThrow(
+        '没有可导出的会话',
       );
     });
   });

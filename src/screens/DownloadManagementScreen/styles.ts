@@ -49,6 +49,11 @@ export const createStyles = (theme: Theme) =>
       height: 28,
       backgroundColor: theme.colors.outlineVariant,
     },
+    overviewRefresh: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      marginTop: 10,
+    },
 
     /* 通用卡片 */
     card: {
@@ -72,7 +77,9 @@ export const createStyles = (theme: Theme) =>
     },
     sectionTitle: {
       alignSelf: 'flex-start',
-      marginBottom: 8,
+      // 与设置页 / 侧边栏的分组胶囊间距一致（14），避免磨砂态下
+      // 材质胶囊带着阴影贴到下方卡片上（用户要求确认不黏连）
+      marginBottom: 14,
     },
     sectionTitleInner: {
       flexDirection: 'row',
@@ -158,6 +165,15 @@ export const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 12,
+    },
+    progressRowDivider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.outlineVariant,
+    },
+    progressMeta: {
+      fontSize: 11,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 6,
     },
     progressTrack: {
       height: 6,

@@ -58,8 +58,8 @@ const BAND_RATIO = 0.38; // 光带宽度占模块宽度的比例
 export const SheenSurface: React.FC<Props> = observer(
   ({
     radius = 18,
-    interval = 4200,
-    duration = 2000,
+    interval = 5200,
+    duration = 3200,
     touchLight = true,
     style,
     children,
@@ -79,13 +79,23 @@ export const SheenSurface: React.FC<Props> = observer(
       [],
     );
 
+    // 光斑收尾定时器：卸载时必须清掉，否则会在已卸载组件上 setLights。
+    const lightTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+    useEffect(
+      () => () => {
+        lightTimers.current.forEach(t => clearTimeout(t));
+        lightTimers.current = [];
+      },
+      [],
+    );
+
     // ── 流动高光带：0 -> 1 走一趟，然后停 interval 再重来 ──
     useEffect(() => {
       if (!enabled || box.w <= 0) {
         return;
       }
       // 动画全关：不启动循环。
-      // ⚠️ 尤其重要：关掉动画后每个分段只剩 1ms，Animated.loop 会变成
+      // 尤其重要：关掉动画后每个分段只剩 1ms，Animated.loop 会变成
       // 「每帧跑一次空动画」的无限空转，白烧 CPU/掉帧。
       if (!MOTION_ENABLED) {
         sheen.setValue(0);
@@ -93,7 +103,7 @@ export const SheenSurface: React.FC<Props> = observer(
       }
       const loop = Animated.loop(
         Animated.sequence([
-          // ⚠️ 去掉 easing：RN 0.82 新架构下 Animated.timing 同时带
+          // 去掉 easing：RN 0.82 新架构下 Animated.timing 同时带
           // easing + useNativeDriver:true 会报
           //   "Interpolation property 'easing' is not supported by
           //    native animated module"
@@ -219,20 +229,25 @@ export const SheenSurface: React.FC<Props> = observer(
               },
             ]}>
             <LinearGradient
+              // 峰值减半 + 7 档渐变（两翼加过渡带）：柔光而非灯管
               colors={
                 theme.dark
                   ? [
                       'rgba(255,255,255,0)',
+                      'rgba(255,255,255,0.02)',
+                      'rgba(255,255,255,0.05)',
+                      'rgba(255,255,255,0.13)',
                       'rgba(255,255,255,0.06)',
-                      'rgba(255,255,255,0.2)',
-                      'rgba(255,255,255,0.06)',
+                      'rgba(255,255,255,0.02)',
                       'rgba(255,255,255,0)',
                     ]
                   : [
                       'rgba(255,255,255,0)',
-                      'rgba(255,255,255,0.3)',
-                      'rgba(255,255,255,0.85)',
-                      'rgba(255,255,255,0.3)',
+                      'rgba(255,255,255,0.06)',
+                      'rgba(255,255,255,0.18)',
+                      'rgba(255,255,255,0.52)',
+                      'rgba(255,255,255,0.22)',
+                      'rgba(255,255,255,0.06)',
                       'rgba(255,255,255,0)',
                     ]
               }
@@ -249,8 +264,14 @@ export const SheenSurface: React.FC<Props> = observer(
             key={l.id}
             pointerEvents="none"
             onLayout={() => {
-              // 动画走完就清掉，避免越堆越多
-              setTimeout(() => removeLight(l.id), 820);
+              // 动画走完就清掉，避免越堆越多；timer 存起来供卸载时清理
+              const timer = setTimeout(() => {
+                lightTimers.current = lightTimers.current.filter(
+                  t => t !== timer,
+                );
+                removeLight(l.id);
+              }, 820);
+              lightTimers.current.push(timer);
             }}
             style={[
               styles.lightWrap,

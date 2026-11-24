@@ -5,27 +5,31 @@
 在手机上离线运行完整的 GPT-SoVITS v2（BERT 韵律 → GPT 语义自回归解码 → SoVITS 声码），
 不联网、不需要电脑常驻。**默认角色：阿罗娜（中配）**，角色包随 APK 自带。
 
-## 组成
+## 组成（多音色）
 
 | 部分 | 体积 | 来源 |
 | --- | --- | --- |
-| 角色包（参考音频 + 预计算特征） | ~440 KB | APK 内置（`android/app/src/main/assets/gsv/`） |
-| bert.onnx（所有角色共享） | 599 MB | 首次导入/下载 |
-| gpt_encoder / gpt_step / sovits.onnx（阿罗娜专属） | ~400 MB | 首次导入/下载 |
+| 共享 BERT（bert.onnx，所有音色共用） | 599 MB | 下载 / 导入一次 |
+| 角色包（参考音频 + 预计算特征） | ~440 KB / 音色 | 内置（阿罗娜）/ 下载 / 导入 |
+| 角色权重（gpt_encoder/gpt_step/sovits） | ~400 MB / 音色 | 下载 / 导入 |
 
-权重是一次性的：导入或下载完成后即可删除电脑端文件，之后完全离线。
+目录结构：`gsv/models/bert.onnx` + `gsv/roles/<代号>/pack|models/`。
+内置音色阿罗娜的角色包随 APK 自带；其它音色三条路添加（见下）。
 
-## 权重导入（二选一）
+## 添加音色（三选一，页面「添加其他音色」里都有）
 
-**方式 A · 局域网下载（推荐）**
+1. **服务器一键下载**：电脑双击 `F:\gsv-minimal\启动模型服务.bat`
+   （自动组装并伺服 `gsv_server/`，窗口打印局域网地址）→ App 填地址 →
+   输入音色代号 → 「① 服务器下载」（缺共享 BERT 时会一并带上）。
+   新角色先在 PC 上跑 `python make_gsv_server.py --role <代号> --pack <包目录> --models <onnx目录>`。
+2. **USB + Download 导入**：把 `代号_meta.json`、`代号_ref_bert.bin`、
+   `代号_prompt_semantic.bin`、`代号_refer_spec.bin`（可选 `代号_ref.wav`）
+   和 `代号_gpt_encoder.onnx`、`代号_gpt_step.onnx`、`代号_sovits.onnx`
+   拷到手机 Download → App 里「② Download 导入」。
+3. **只导角色包小文件**：「③ 选角色包文件」用系统选择器多选 5 个小文件
+   （权重之后用 1/2 补齐）。
 
-1. 电脑双击 `F:\gsv-minimal\启动模型服务.bat`（在 `onnx_arona_fp16` 目录起一个
-   `python -m http.server 8000`）；
-2. 手机与电脑连同一 Wi-Fi，App 里填 `http://电脑IP:8000` → 「从电脑下载」。
-
-**方式 B · USB 拷贝**
-
-把 4 个 `.onnx` 文件拷到手机 `Download/` 目录 → App 里点「从下载目录导入」。
+共享 BERT 也可以单独 USB 拷 `bert.onnx` 到 Download → 「从下载目录导入 BERT」.
 
 ## 使用
 

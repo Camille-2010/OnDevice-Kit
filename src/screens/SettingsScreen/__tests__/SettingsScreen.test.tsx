@@ -11,8 +11,9 @@ import {
 } from '../../../../jest/test-utils';
 
 import {SettingsScreen} from '../SettingsScreen';
+import {SliderRow} from '../../../components/SliderRow/SliderRow';
 
-import {modelStore, uiStore, ttsStore} from '../../../store';
+import {modelStore, uiStore, ttsStore, memoryTuningStore} from '../../../store';
 import {l10n} from '../../../locales';
 
 jest.useFakeTimers();
@@ -335,18 +336,47 @@ describe('SettingsScreen', () => {
       expect(getByTestId('image-max-tokens-slider')).toBeTruthy();
     });
 
-    const slider = getByTestId('image-max-tokens-slider');
+    // 新版 SliderRow 是自绘手势滑块（responder 事件），在 SettingsScreen
+    // 层验证挂载与接线；数值联动用独立 SliderRow 单测覆盖（见下）。
+    expect(getByTestId('image-max-tokens-slider')).toBeTruthy();
+  });
 
-    act(() => {
-      fireEvent(slider, 'onValueChange', 768);
+  describe('SliderRow (image max tokens wiring)', () => {
+    it('applies drag values and reports onValue on release', async () => {
+      const onValue = jest.fn();
+      const {getByTestId} = render(
+        <SliderRow
+          testID="slider"
+          label="tokens"
+          value={512}
+          min={256}
+          max={4096}
+          step={1}
+          onValue={onValue}
+        />,
+      );
+      const hit = getByTestId('slider');
+
+      // 布局：轨道宽 300px（256~4096 共 3840 步）
+      fireEvent(hit, 'layout', {
+        nativeEvent: {layout: {width: 300, height: 8, x: 0, y: 0}},
+      });
+
+      // grant 起点在 x=100，move 到 x=51：
+      // applyFromX 扣半个滑块宽（22/2=11）：ratio=(51-11)/300
+      // → value = 256 + (40/300)*3840 = 768
+      fireEvent(hit, 'responderGrant', {
+        nativeEvent: {locationX: 100, locationY: 4},
+      });
+      fireEvent(hit, 'responderMove', {
+        nativeEvent: {locationX: 51, locationY: 4},
+      });
+      fireEvent(hit, 'responderRelease', {});
+
+      await waitFor(() => {
+        expect(onValue).toHaveBeenCalledWith(768);
+      });
     });
-
-    // Fast-forward time by 300ms to trigger debounced callback within act
-    act(() => {
-      jest.advanceTimersByTime(300);
-    });
-
-    expect(modelStore.setImageMaxTokens).toHaveBeenCalledWith(768);
   });
 
   it('toggles the speculative decoding switch in advanced settings', async () => {
@@ -1376,5 +1406,35 @@ describe('SettingsScreen', () => {
       // Should show effective value clamped to n_ctx (2048)
       expect(getByText(/effective: 2048/)).toBeTruthy();
     });
+  });
+});
+
+describe('SettingsScreen · 内存页', () => {
+  it('按「对话模型 / 语音合成 / 立即释放」三段渲染，选项能写回设置', () => {
+    const {getByTestId, queryByTestId} = render(<SettingsScreen />, {
+      settingsRoute: 'memory',
+    });
+
+    // 对话模型：原有三个开关都还在（没有被重构删掉）
+    expect(getByTestId('use-mlock-switch')).toBeTruthy();
+    expect(getByTestId('use-mmap-switch')).toBeTruthy();
+
+    // 语音合成：闲置释放选项真的写回 store
+    act(() => {
+      fireEvent.press(getByTestId('idle-release-tts-5'));
+    });
+    expect(memoryTuningStore.ttsIdleMinutes).toBe(5);
+
+    act(() => {
+      fireEvent.press(getByTestId('idle-release-tts-0'));
+    });
+    expect(memoryTuningStore.ttsIdleMinutes).toBe(0);
+
+    // 页面刻意不再逐个功能摆开关（只保留最必要的一处）
+    expect(queryByTestId('idle-release-rvc-5')).toBeNull();
+    expect(queryByTestId('idle-release-superres-5')).toBeNull();
+
+    // 立即释放按钮存在（真实释放要动原生资源，不在单测里点）
+    expect(getByTestId('memory-release-now-button')).toBeTruthy();
   });
 });

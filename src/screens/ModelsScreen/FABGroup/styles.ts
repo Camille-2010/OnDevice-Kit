@@ -38,7 +38,7 @@ export const createStyles = (theme: Theme) => {
       gap: 10,
     },
     // 标签玻璃胶囊：和 48px 图标钮严格等高，上下沿齐平。
-    // ⚠️ 两个坑：
+    // 两个坑：
     // 1. PillLabel 基础样式自带 alignSelf:'flex-start'（顶对齐）——图标钮
     //    放大到 48px 后，34px 高的胶囊会贴在行顶部，文字比图标高出一截。
     //    必须在这里覆盖成 stretch。

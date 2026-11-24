@@ -7,6 +7,10 @@ export const unlink = jest.fn().mockImplementation(path => {
   console.log('deleting: ', path);
   return Promise.resolve();
 });
+// 2026-11-22 voiceResultCache 用到 readDir 与公共/缓存目录常量，补齐缺省
+export const readDir = jest.fn(() => Promise.resolve([]));
+export const CachesDirectoryPath = '/path/to/cache';
+export const DownloadDirectoryPath = '/path/to/downloads';
 export const exists = jest.fn().mockImplementation(path => {
   const fileExists = !deletedFiles.has(path);
   if (fileExists) {

@@ -11,6 +11,13 @@ import {
   playPcmBase64,
   stopPcmPlayback,
 } from '../services/tts/cloudPlayer';
+import {
+  peekVoiceResultTemp,
+  saveVoiceResultPcmTemp,
+  readVoiceResultWav,
+  downloadVoiceResultToPublic,
+} from '../services/audio/voiceResultCache';
+import {notifyVoiceError} from '../utils/voiceErrorNotify';
 
 const KEYCHAIN_SERVICE = 'com.pocketpalai.cloud-tts';
 
@@ -234,12 +241,17 @@ export class CloudTTSStore {
       runInAction(() => {
         this.error = '请输入要朗读的文字';
       });
+      notifyVoiceError('云端语音失败', '请输入要朗读的文字');
       return false;
     }
     if (!this.ready) {
       runInAction(() => {
         this.error = '请先填写云端服务地址、API Key 和模型名';
       });
+      notifyVoiceError(
+        '云端语音失败',
+        '请先填写云端服务地址、API Key 和模型名',
+      );
       return false;
     }
 
@@ -248,6 +260,7 @@ export class CloudTTSStore {
       runInAction(() => {
         this.error = '云端服务地址不合法';
       });
+      notifyVoiceError('云端语音失败', '云端服务地址不合法');
       return false;
     }
 
@@ -256,6 +269,24 @@ export class CloudTTSStore {
       this.error = null;
       this.isSpeaking = true;
     });
+
+    // 2026-11-22 全语音功能接入：相同文本+参数 → 直接播放上一次的合成
+    // 结果（不重复调云端接口）。读取失败当未命中，走正常合成。
+    const cacheKey = `cloud-tts|${this.model}|${this.voice}|${this.speed}|${input}`;
+    const cachedPath = peekVoiceResultTemp('cloud-tts', cacheKey);
+    if (cachedPath) {
+      try {
+        const {bytes, sampleRate, channels} =
+          await readVoiceResultWav(cachedPath);
+        await playPcmBase64(bytesToBase64(bytes), sampleRate, channels);
+        runInAction(() => {
+          this.isSpeaking = false;
+        });
+        return true;
+      } catch {
+        // 缓存读取失败 → 未命中
+      }
+    }
 
     try {
       const res = await axios.post(
@@ -283,6 +314,16 @@ export class CloudTTSStore {
       if (!bytes || bytes.length === 0) {
         throw new Error('服务端没有返回音频数据');
       }
+
+      // 2026-11-22 全语音功能接入：裸 PCM 包 WAV 头落一份临时缓存
+      // （同文本复用 + 下载按钮数据源；下一条不同文本自动替换）
+      await saveVoiceResultPcmTemp(
+        'cloud-tts',
+        cacheKey,
+        bytes,
+        24000,
+        1,
+      ).catch(() => {});
 
       await playPcmBase64(bytesToBase64(bytes), 24000, 1);
       return true;
@@ -315,11 +356,39 @@ export class CloudTTSStore {
         this.error = msg;
         this.isSpeaking = false;
       });
+      notifyVoiceError('云端语音失败', msg);
       return false;
     } finally {
       runInAction(() => {
         this.isSpeaking = false;
       });
+    }
+  }
+
+  /**
+   * 把上一次云端合成的语音复制到公共 Download 目录（文件管理刷新可见）。
+   * 手动下载的副本不在缓存槽里，永不被自动清理。
+   */
+  async downloadResult(): Promise<string | null> {
+    try {
+      const dest = await downloadVoiceResultToPublic(
+        'cloud-tts',
+        'OnDeviceKit-TTS',
+      );
+      if (!dest) {
+        runInAction(() => {
+          this.error = '还没有可下载的合成结果';
+        });
+        notifyVoiceError('语音下载失败', '还没有可下载的合成结果，先播放一次');
+      }
+      return dest;
+    } catch (e: any) {
+      const msg = e?.message ?? '下载失败';
+      runInAction(() => {
+        this.error = msg;
+      });
+      notifyVoiceError('语音下载失败', msg);
+      return null;
     }
   }
 }

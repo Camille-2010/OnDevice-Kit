@@ -3,13 +3,15 @@ import React, {useRef, ReactNode, useState} from 'react';
 import {observer} from 'mobx-react';
 import {runInAction} from 'mobx';
 
-import {Icon} from 'react-native-paper';
+import {Button, Icon} from 'react-native-paper';
 import {AppIcon} from '../../components/AppIcon';
 import {
   Alert,
   Animated,
   BackHandler,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -34,12 +36,22 @@ import {SurfaceCard, GlassSurface} from '../../components/GlassSurface';
 import {usePendingMessage} from '../../hooks/useDeepLinking';
 import {Pal} from '../../types/pal';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import Reanimated from 'react-native-reanimated';
+
+import {
+  usePinnedTopBarStyle,
+  usePageFade,
+  PAGE_FADE,
+} from '../../components/PageFade';
+import {MOTION_ENABLED} from '../../utils/disableMotion';
+
 import {useNavigation} from '@react-navigation/native';
 import {ROUTES} from '../../utils/navigationConstants';
 import {
   headerBg,
   HEADER_EXTRA,
   HEADER_HEIGHT,
+  HEADER_ICON_SIZE,
   HEADER_TITLE_SIZE,
   HEADER_TITLE_WEIGHT,
   headerBottomRadius,
@@ -48,6 +60,7 @@ import {
 
 import {
   apiStore,
+  modelDockStore,
   modelStore,
   chatSessionStore,
   palStore,
@@ -92,6 +105,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
   ({onBackToHome}: ChatScreenProps) => {
     const theme = useTheme();
     const insets = useSafeAreaInsets();
+    // 转场钉顶：翻页壳浮起/下沉时顶栏钉在屏幕顶部，只有内容位移。
+    const topBarPin = usePinnedTopBarStyle();
     const currentMessageInfo = useRef<{
       createdAt: number;
       id: string;
@@ -102,6 +117,48 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
 
     // 对话页两态：list = 历史会话列表（模型未加载时为加载提示），chat = 聊天视图
     const [viewMode, setViewMode] = useState<'list' | 'chat'>('list');
+
+    // list ↔ chat 是组件内部 state 切换，不走 App 的 homeSub 转场，所以以前
+    // 点「开始新对话」是硬切、没有动画。这里挂一条和设置页同款的 PageFade：
+    // 淡出 → 换内容 → 淡入浮起。顶栏共用、由 topBarPin 钉住，不参与位移。
+    const viewFade = usePageFade();
+    const viewBusy = useRef(false);
+    const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const switchViewMode = (next: 'list' | 'chat') => {
+      if (next === viewMode || viewBusy.current) {
+        return;
+      }
+      viewBusy.current = true;
+      let swapped = false;
+      const doSwap = () => {
+        if (swapped) {
+          return;
+        }
+        swapped = true;
+        setViewMode(next);
+        requestAnimationFrame(() => {
+          viewFade.playIn();
+          viewBusy.current = false;
+        });
+      };
+      if (MOTION_ENABLED) {
+        viewFade.playOut(doSwap);
+        viewTimer.current = setTimeout(
+          doSwap,
+          Math.round(PAGE_FADE.exit * 0.92),
+        );
+      } else {
+        doSwap();
+      }
+    };
+    React.useEffect(
+      () => () => {
+        if (viewTimer.current) {
+          clearTimeout(viewTimer.current);
+        }
+      },
+      [],
+    );
 
     const activePalId = chatSessionStore.activePalId;
     const activePal = activePalId
@@ -115,6 +172,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
 
     // 顶栏 ⋮ 下拉面板
     const [moreMenuVisible, setMoreMenuVisible] = useState(false);
+    // 模型扩展坞切换面板（扩展坞启用时，顶栏胶囊点开随时切模型）
+    const [dockPickerVisible, setDockPickerVisible] = useState(false);
     // 「模型设置」打开的模型参数面板（与模型页同一套，真正可设置）
     const [configureModel, setConfigureModel] = useState<Model | undefined>();
 
@@ -141,7 +200,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
       {
         label: '历史记录',
         icon: 'loading' as const, // AppIcon 没有 history，用 Clock 图标
-        onPress: () => closeMoreMenu(() => setViewMode('list')),
+        onPress: () => closeMoreMenu(() => switchViewMode('list')),
       },
       {
         label: '开始新对话',
@@ -149,7 +208,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
         onPress: () =>
           closeMoreMenu(() => {
             chatSessionStore.resetActiveSession();
-            setViewMode('chat');
+            switchViewMode('chat');
           }),
       },
       {
@@ -277,10 +336,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
         return;
       }
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        setViewMode('list');
+        switchViewMode('list');
         return true;
       });
       return () => sub.remove();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [viewMode]);
     React.useEffect(() => {
       let cancelled = false;
@@ -418,8 +478,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
     return (
       <View style={styles.page}>
         {showTopBar && (
-          <View
+          <Reanimated.View
             style={[
+              topBarPin,
               styles.subHeader,
               // 液态玻璃：底色让给下面的玻璃层。原 headerTranslucent 的
               // rgba(241,242,247,0.40) 压在深色壁纸上就是用户反馈的
@@ -456,11 +517,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
             <BackButton
               onPress={() => {
                 if (viewMode === 'chat') {
-                  setViewMode('list');
+                  switchViewMode('list');
                 } else {
                   onBackToHome?.();
                 }
               }}
+              iconSize={HEADER_ICON_SIZE}
             />
             <Text style={styles.subTitle}>对话</Text>
             {/*
@@ -492,6 +554,38 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
                     numberOfLines={1}
                     testID="chat-active-assistant-name">
                     {activePal.name}
+                  </Text>
+                </View>
+              </PressFeedback>
+            ) : null}
+            {/*
+              模型扩展坞切换器（ChatGPT 官方 App 的做法）：
+              扩展坞启用时顶栏常驻「当前模型」胶囊——一个聊天界面里随时
+              切换模型，上下文自动接续（代码不清历史，换了模型接着聊）。
+            */}
+            {modelDockStore.active && modelDockStore.currentModel ? (
+              <PressFeedback
+                testID="chat-dock-model-chip"
+                onPress={() => setDockPickerVisible(true)}
+                scaleTo={0.95}
+                glowOpacity={0.12}
+                style={styles.assistantChip}>
+                <View style={styles.assistantChipInner}>
+                  <AppIcon
+                    name="models"
+                    size={14}
+                    color={theme.colors.onSecondaryContainer}
+                  />
+                  <Text
+                    style={[
+                      styles.assistantChipText,
+                      {color: theme.colors.onSecondaryContainer},
+                    ]}
+                    numberOfLines={1}
+                    testID="chat-dock-model-name">
+                    {modelDockStore.getSelectedModel(
+                      modelDockStore.currentModelId,
+                    )?.label ?? modelDockStore.currentModel?.label}
                   </Text>
                 </View>
               </PressFeedback>
@@ -603,7 +697,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
                 </Animated.View>
               ) : null}
             </View>
-          </View>
+          </Reanimated.View>
         )}
         {/*
         遮罩：点菜单外区域关闭下拉面板。
@@ -620,77 +714,86 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
           />
         ) : null}
 
-        {viewMode === 'list' ? (
-          <ChatSessionList onOpenChat={() => setViewMode('chat')} />
-        ) : (
-          <View style={styles.chatWrap}>
-            <ChatView
-              renderBubble={renderBubble}
-              messages={chatSessionStore.currentSessionMessages}
-              activePal={activePal}
-              onSendPress={handleSendPress}
-              onStopPress={handleStopPress}
-              onPalSettingsSelect={handleOpenPalSheet}
-              user={user}
-              isStopVisible={modelStore.inferencing}
-              isStreaming={modelStore.isStreaming}
-              sendButtonVisibilityMode="always"
-              showImageUpload={true}
-              // ChatScreen 自己画了「对话」顶栏（含 ⋮ 菜单），
-              // ChatView 内置的 ChatHeader（「聊天」+ 编辑 + ⋮）必须关掉，
-              // 否则屏幕上会出现两行标题栏。
-              showHeader={false}
-              // 本地视觉模型 或 云端对话已就绪 时都允许附图：
-              // 云端多模态模型不需要本地视觉模型也能看图。
-              isVisionEnabled={visionEnabled || apiStore.ready}
-              initialInputText={pendingMessage || undefined}
-              onInitialTextConsumed={clearPendingMessage}
-              inputProps={{
-                showThinkingToggle: thinkingSupported,
-                isThinkingEnabled: thinkingEnabled,
-                onThinkingToggle: handleThinkingToggle,
-                supportsEffort: reasoningCapability.supportsEffort,
-                effortValues: reasoningCapability.effortValues,
-                reasoningEffort,
-                onEffortCycle: handleEffortCycle,
-              }}
-              textInputProps={{
-                placeholder: apiStore.ready
-                  ? l10n.chat.typeYourMessage
-                  : !modelStore.engine
-                    ? modelStore.isContextLoading
-                      ? l10n.chat.loadingModel
-                      : l10n.chat.modelNotLoaded
-                    : l10n.chat.typeYourMessage,
-              }}
-            />
-            {uiStore.chatWarning && (
-              <ErrorSnackbar
-                error={uiStore.chatWarning}
-                onDismiss={() => uiStore.clearChatWarning()}
-              />
+        {/* list ↔ chat 共用一个常驻动画壳：只换里面的内容，壳本身不卸载，
+            PageFade 的进度轨道才能连续（淡出→换内容→淡入浮起）。
+            renderToHardwareTextureAndroid 让逐帧只画纹理、不重绘整棵子树。 */}
+        <Reanimated.View
+          style={styles.contentFade}
+          renderToHardwareTextureAndroid={viewFade.hardwareTex}>
+          <Reanimated.View style={[styles.fill, viewFade.animatedStyle]}>
+            {viewMode === 'list' ? (
+              <ChatSessionList onOpenChat={() => switchViewMode('chat')} />
+            ) : (
+              <View style={styles.chatWrap}>
+                <ChatView
+                  renderBubble={renderBubble}
+                  messages={chatSessionStore.currentSessionMessages}
+                  activePal={activePal}
+                  onSendPress={handleSendPress}
+                  onStopPress={handleStopPress}
+                  onPalSettingsSelect={handleOpenPalSheet}
+                  user={user}
+                  isStopVisible={modelStore.inferencing}
+                  isStreaming={modelStore.isStreaming}
+                  sendButtonVisibilityMode="always"
+                  showImageUpload={true}
+                  // ChatScreen 自己画了「对话」顶栏（含 ⋮ 菜单），
+                  // ChatView 内置的 ChatHeader（「聊天」+ 编辑 + ⋮）必须关掉，
+                  // 否则屏幕上会出现两行标题栏。
+                  showHeader={false}
+                  // 本地视觉模型 或 云端对话已就绪 时都允许附图：
+                  // 云端多模态模型不需要本地视觉模型也能看图。
+                  isVisionEnabled={visionEnabled || apiStore.ready}
+                  initialInputText={pendingMessage || undefined}
+                  onInitialTextConsumed={clearPendingMessage}
+                  inputProps={{
+                    showThinkingToggle: thinkingSupported,
+                    isThinkingEnabled: thinkingEnabled,
+                    onThinkingToggle: handleThinkingToggle,
+                    supportsEffort: reasoningCapability.supportsEffort,
+                    effortValues: reasoningCapability.effortValues,
+                    reasoningEffort,
+                    onEffortCycle: handleEffortCycle,
+                  }}
+                  textInputProps={{
+                    placeholder: apiStore.ready
+                      ? l10n.chat.typeYourMessage
+                      : !modelStore.engine
+                        ? modelStore.isContextLoading
+                          ? l10n.chat.loadingModel
+                          : l10n.chat.modelNotLoaded
+                        : l10n.chat.typeYourMessage,
+                  }}
+                />
+                {uiStore.chatWarning && (
+                  <ErrorSnackbar
+                    error={uiStore.chatWarning}
+                    onDismiss={() => uiStore.clearChatWarning()}
+                  />
+                )}
+                {modelStore.modelLoadError && (
+                  <ErrorSnackbar
+                    error={modelStore.modelLoadError}
+                    onDismiss={() => modelStore.clearModelLoadError()}
+                    onReport={handleReportModelError}
+                  />
+                )}
+                <ModelErrorReportSheet
+                  isVisible={isErrorReportVisible}
+                  onClose={handleCloseErrorReport}
+                  error={errorToReport}
+                />
+              {activePal && (
+                <PalSheet
+                  isVisible={isPalSheetVisible}
+                  onClose={handleClosePalSheet}
+                  pal={activePal}
+                />
+              )}
+              </View>
             )}
-            {modelStore.modelLoadError && (
-              <ErrorSnackbar
-                error={modelStore.modelLoadError}
-                onDismiss={() => modelStore.clearModelLoadError()}
-                onReport={handleReportModelError}
-              />
-            )}
-            <ModelErrorReportSheet
-              isVisible={isErrorReportVisible}
-              onClose={handleCloseErrorReport}
-              error={errorToReport}
-            />
-            {activePal && (
-              <PalSheet
-                isVisible={isPalSheetVisible}
-                onClose={handleClosePalSheet}
-                pal={activePal}
-              />
-            )}
-          </View>
-        )}
+          </Reanimated.View>
+        </Reanimated.View>
 
         {/* 助手选择面板：放在页面级（不依赖 viewMode），
             在会话列表页 / 未开始新对话时也能选择或切换助手 */}
@@ -715,6 +818,88 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
             onPickExistingVision={() => setConfigureModel(undefined)}
           />
         ) : null}
+
+        {/*
+          模型扩展坞切换面板：一个聊天界面里随时切模型（ChatGPT 官方 App
+          的做法）。上下文自动接续——代码不清理历史，换了模型接着聊；
+          切换时按新模型的上下文预算自动压缩历史；不想带旧记忆就
+          「新开聊天」，旧会话自动保存在手机里以后再用。
+        */}
+        <Modal
+          visible={dockPickerVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setDockPickerVisible(false)}>
+          <View style={styles.dockSheetOverlay}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setDockPickerVisible(false)}
+            />
+            <View style={styles.dockSheet}>
+              <Text style={styles.dockSheetTitle}>切换模型</Text>
+              <Text style={styles.dockSheetHint}>
+                上下文自动接续，切换时自动压缩历史；不想带旧记忆就新开聊天
+              </Text>
+              <ScrollView style={styles.dockSheetList}>
+                {modelDockStore.engines.map(engine => {
+                  const selected = engine.id === modelDockStore.currentModelId;
+                  return (
+                    <Pressable
+                      key={engine.id}
+                      onPress={() => modelDockStore.setCurrentModel(engine.id)}
+                      style={[
+                        styles.dockEngineRow,
+                        selected && styles.dockEngineRowSelected,
+                      ]}>
+                      <View style={{flex: 1}}>
+                        <Text style={styles.dockEngineLabel}>
+                          {engine.vendor} · {engine.label}
+                        </Text>
+                        <Text style={styles.dockEngineMeta} numberOfLines={1}>
+                          {engine.quota.badge} ·{' '}
+                          {modelDockStore.hasKey(engine.id)
+                            ? '已配 Key'
+                            : '未配 Key'}
+                        </Text>
+                      </View>
+                      {selected ? (
+                        <Icon
+                          source="check"
+                          size={20}
+                          color={theme.colors.primary}
+                        />
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              <View style={styles.dockSheetActions}>
+                <Button
+                  mode="outlined"
+                  compact
+                  style={{flex: 1}}
+                  onPress={() => {
+                    setDockPickerVisible(false);
+                    void chatSessionStore
+                      .createNewSession('新对话')
+                      .then(() => switchViewMode('chat'));
+                  }}>
+                  新开聊天（不带旧记忆）
+                </Button>
+                <Button
+                  mode="contained"
+                  compact
+                  style={{flex: 1}}
+                  onPress={() => {
+                    setDockPickerVisible(false);
+                    uiStore.requestMoreSub('modelDock');
+                  }}>
+                  管理模型与密钥
+                </Button>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   },
@@ -725,6 +910,13 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     page: {
       flex: 1,
       backgroundColor: 'transparent',
+    },
+    // list ↔ chat 动画壳：外层常驻占满剩余空间，内层承载淡入浮起位移。
+    contentFade: {
+      flex: 1,
+    },
+    fill: {
+      flex: 1,
     },
     chatWrap: {
       flex: 1,
@@ -827,6 +1019,67 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     subTitle: {
       fontSize: HEADER_TITLE_SIZE,
       fontWeight: HEADER_TITLE_WEIGHT,
+      letterSpacing: 0.2,
       color: theme.colors.onSurface,
+    },
+    // 模型扩展坞切换面板（ChatGPT 式随时切模型）
+    dockSheetOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.4)',
+      justifyContent: 'center',
+      padding: 20,
+    },
+    dockSheet: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: 20,
+      padding: 16,
+      elevation: 10,
+      shadowColor: '#000',
+      shadowOpacity: 0.18,
+      shadowRadius: 18,
+      shadowOffset: {width: 0, height: 6},
+    },
+    dockSheetTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.colors.onSurface,
+    },
+    dockSheetHint: {
+      fontSize: 12,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 2,
+      marginBottom: 10,
+    },
+    dockSheetList: {
+      maxHeight: 320,
+      marginBottom: 8,
+    },
+    dockEngineRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
+      borderRadius: 12,
+    },
+    dockEngineRowSelected: {
+      backgroundColor: theme.dark
+        ? 'rgba(255,255,255,0.08)'
+        : 'rgba(41,124,242,0.10)',
+    },
+    dockEngineLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
+    dockEngineMeta: {
+      fontSize: 11,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 2,
+    },
+    dockSheetActions: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 4,
     },
   });

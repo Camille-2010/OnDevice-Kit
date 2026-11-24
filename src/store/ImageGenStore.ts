@@ -4,6 +4,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 
+import {
+  removePartialDownload,
+  withDownloadLock,
+} from '../services/downloads/downloadGuard';
+
 /**
  * 图像生成 store。
  *
@@ -148,19 +153,30 @@ export const MODEL_CATALOG: LocalModel[] = [
 /**
  * 端侧 SD 权重下载源（stable-diffusion.cpp 可直读的单文件 GGUF）。
  *
- * 源：`second-state/stable-diffusion-v1-5-GGUF`（Hugging Face 官方仓库，
- * 与 stable-diffusion.cpp 配套）。国内走 hf-mirror 镜像（稳定、快），
- * 失败再回退 huggingface 直连。Q4_0 最省内存（低/中端），Q8_0 更清晰（高端）。
+ * 全部来自 Hugging Face 的真实公开仓库（下载前逐个验证过 GGUF 文件头与大小），
+ * 国内走 hf-mirror 镜像（稳定、快），失败再回退 huggingface 直连。
+ * 每个条目标明擅长的画风（写实 / 动漫 / 通用），下载后自动出现在图像生成页的
+ * 模型选择器里可直接切换。
  */
 export interface SdDownloadOption {
   id: string;
   label: string;
+  /** 擅长的画风（界面上的小标签） */
+  tag: '通用' | '写实' | '动漫';
+  /** 一句话说明擅长什么 */
+  desc: string;
   fileName: string;
   sizeGB: number;
   /** 适配的最低设备档位 */
   minTier: 'low' | 'mid' | 'high' | 'flagship';
   url: string;
   fallbackUrl: string;
+  /**
+   * 该模型的推荐采样参数：选中此模型时自动套用（不同模型的最佳
+   * 步数/CFG 差别很大——例如 Hyper 加速版必须低 CFG，套默认 20步/CFG7
+   * 会出糊图且拉步数无效）。
+   */
+  rec: {steps: number; cfg: number; sampler: string};
 }
 
 const SD_HF_MIRROR =
@@ -168,25 +184,77 @@ const SD_HF_MIRROR =
 const SD_HF_ORIGIN =
   'https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main';
 
+/** Hugging Face 仓库文件的双通道下载地址：hf-mirror 优先，HF 直连回退 */
+const hfLinks = (repo: string, file: string) => ({
+  url: `https://hf-mirror.com/${repo}/resolve/main/${file}`,
+  fallbackUrl: `https://huggingface.co/${repo}/resolve/main/${file}`,
+});
+
 export const SD_DOWNLOAD_CATALOG: SdDownloadOption[] = [
   {
     id: 'sd15-q4_0',
     label: 'SD1.5 · Q4_0（省内存）',
+    tag: '通用',
+    desc: '最通用的底模，什么风格都能出，最省内存；新手先用它',
     fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
     sizeGB: 1.57,
     minTier: 'low',
+    rec: {steps: 20, cfg: 7, sampler: 'auto'},
     url: `${SD_HF_MIRROR}/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf`,
     fallbackUrl: `${SD_HF_ORIGIN}/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf`,
   },
   {
     id: 'sd15-q8_0',
     label: 'SD1.5 · Q8_0（更清晰）',
+    tag: '通用',
+    desc: '同底模的高精度版，细节和稳定度更好，需要较大内存',
     fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf',
     sizeGB: 1.76,
     minTier: 'high',
+    rec: {steps: 20, cfg: 7, sampler: 'auto'},
     url: `${SD_HF_MIRROR}/stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf`,
     fallbackUrl: `${SD_HF_ORIGIN}/stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf`,
   },
+  {
+    id: 'epicrealism-q4_0',
+    label: 'epiCRealism（写实人物·推荐）',
+    tag: '写实',
+    desc: '真实人像 / 摄影质感，标准参数直出，写实首选',
+    fileName: 'epiCRealism-Q4_0.gguf',
+    sizeGB: 1.63,
+    minTier: 'low',
+    rec: {steps: 25, cfg: 7, sampler: 'auto'},
+    ...hfLinks('ygohel18/epiCRealism-SD15-GGUF', 'epiCRealism-Q4_0.gguf'),
+  },
+  {
+    id: 'rv60-q4_0',
+    label: 'Realistic Vision V6.0 Hyper（写实·加速）',
+    tag: '写实',
+    desc: 'Hyper 加速版：步数少出图快，但必须低 CFG——选中已自动配好；常规出图更推荐 epiCRealism',
+    fileName: 'realisticVisionV60B1_v51HyperVAE-Q4_0.gguf',
+    sizeGB: 1.57,
+    minTier: 'low',
+    rec: {steps: 8, cfg: 2, sampler: 'auto'},
+    ...hfLinks(
+      'second-state/Realistic_Vision_V6.0_B1-GGUF',
+      'realisticVisionV60B1_v51HyperVAE-Q4_0.gguf',
+    ),
+  },
+  {
+    id: 'anythingv5-q4_0',
+    label: 'Anything V5（动漫）',
+    tag: '动漫',
+    desc: '最经典的动漫模型，二次元 / 插画首选，配动漫风提示词效果最佳',
+    fileName: 'anything_v50.q4_0.gguf',
+    sizeGB: 1.57,
+    minTier: 'low',
+    rec: {steps: 25, cfg: 7, sampler: 'auto'},
+    ...hfLinks('mzwing/Anything-GGUF', 'anything_v50.q4_0.gguf'),
+  },
+  // 注：曾考察过 MeinaMix（DaNS2025/MeinaMixFinal.GGUF）——解析其 GGUF 头
+  // 发现是 UNet-only 的 ComfyUI-GGUF 格式（686 张量，无 VAE/无 CLIP），与
+  // sd.cpp 的全管线单文件格式不兼容，已排除。收录新模型前务必做同样的
+  // 头部结构校验（VAE/UNet/CLIP 三组件齐全）。
 ];
 
 /** 运行位置：云端（电脑/服务器上的 A1111）/ 本机（手机 CPU）。 */
@@ -280,6 +348,48 @@ export class ImageGenStore {
   localModelId = '';
   /** 图像增强（超分）上次选中的模型 id：重开页面时默认回到它 */
   enhanceSrModelId = '';
+  /** 默认超分模型的迁移版本号。
+   *  老用户本地存着旧默认（如 cugan-2x），改默认值后他们看不到变化；
+   *  用这个版本号做一次性迁移：小于当前版本就丢弃旧选择、回到新默认。 */
+  enhanceSrDefaultVer = 0;
+  /** 本机出图（LocalCpuGen）用户参数：单独存，避免和云端高级参数混淆；会持久化。
+   *  负向提示词不在这里 —— 与云端共用 negativePrompt（顶部提示词卡片只有一个输入框）。 */
+  localSteps = 20;
+  localSize = 512;
+  localBackend: 'gpu' | 'cpu' | 'mnn' = 'gpu';
+  /** CFG 引导系数（本机出图） */
+  localCfg = 7;
+  /** 采样器（sd.cpp 枚举名；'auto' = 模型默认 euler_a） */
+  localSampler = 'dpm++2m';
+  /** 种子；-1 = 每次随机 */
+  localSeed = -1;
+  /** 重绘强度（图生图/局部重绘） */
+  localStrength = 0.75;
+  /** 出图宽高比（localSize 为基准边，实际宽高按面积守恒换算，64 对齐） */
+  localRatio = '1:1';
+  /** 本机出图模式（持久化，重开页面回到上次用的模式） */
+  localGenMode: 'txt2img' | 'img2img' | 'inpaint' = 'txt2img';
+  /** 局部重绘专用提示词：默认空（不继承正向提示词），重画区域不受旧提示词牵引 */
+  inpaintPrompt = '';
+
+  /** 实际出图宽（由 localSize × localRatio 换算，64 的倍数） */
+  get localWidth(): number {
+    return this.ratioDims()[0];
+  }
+  /** 实际出图高 */
+  get localHeight(): number {
+    return this.ratioDims()[1];
+  }
+  private ratioDims(): [number, number] {
+    const [rw, rh] = this.localRatio.split(':').map(Number);
+    const r = rw > 0 && rh > 0 ? rw / rh : 1;
+    const snap = (v: number) => Math.max(192, Math.round(v / 64) * 64);
+    // 面积守恒：W×H ≈ localSize²，两边都 64 对齐（SD 的 VAE 友好尺寸）
+    const w = snap(this.localSize * Math.sqrt(r));
+    const h = snap(this.localSize / Math.sqrt(r));
+    return [w, h];
+  }
+
   /** 本机模型下载状态 */
   downloadingLocal = false;
   /** 下载进度 0~1 */
@@ -328,8 +438,30 @@ export class ImageGenStore {
         'localModels',
         'localModelId',
         'enhanceSrModelId',
+        'enhanceSrDefaultVer',
+        'localSteps',
+        'localSize',
+        'localBackend',
+        'localCfg',
+        'localSampler',
+        'localSeed',
+        'localStrength',
+        'localRatio',
+        'localGenMode',
+        'inpaintPrompt',
       ],
       storage: AsyncStorage,
+    }).then(() => {
+      // 步数下限提高到 15（标准 SD1.5 低于 15 步会糊成一团）：
+      // 旧持久化值若低于 15，拉回 20；采样器旧默认 auto（euler_a）→ DPM++ 2M。
+      runInAction(() => {
+        if (this.localSteps < 15) {
+          this.localSteps = 20;
+        }
+        if (this.localSampler === 'auto') {
+          this.localSampler = 'dpm++2m';
+        }
+      });
     });
   }
 
@@ -353,6 +485,14 @@ export class ImageGenStore {
     if (this.enhanceSrModelId !== id) {
       runInAction(() => {
         this.enhanceSrModelId = id;
+      });
+    }
+  }
+  /** 记录「默认超分模型」已迁移到的版本（只升不降） */
+  markEnhanceSrDefaultVer(v: number) {
+    if (this.enhanceSrDefaultVer !== v) {
+      runInAction(() => {
+        this.enhanceSrDefaultVer = v;
       });
     }
   }
@@ -428,6 +568,56 @@ export class ImageGenStore {
       this.denoise = Math.max(0, Math.min(1, Number(v.toFixed(2))));
     });
   }
+  setLocalSteps(v: number) {
+    runInAction(() => {
+      this.localSteps = Math.max(15, Math.min(30, Math.round(v)));
+    });
+  }
+  setLocalSize(v: number) {
+    runInAction(() => {
+      this.localSize = Math.max(64, Math.min(2048, Math.round(v / 64) * 64));
+    });
+  }
+  setLocalBackend(v: 'gpu' | 'cpu' | 'mnn') {
+    runInAction(() => {
+      this.localBackend = v;
+    });
+  }
+  setLocalCfg(v: number) {
+    runInAction(() => {
+      this.localCfg = Math.max(1, Math.min(20, Number(v.toFixed(1))));
+    });
+  }
+  setLocalSampler(v: string) {
+    runInAction(() => {
+      this.localSampler = v;
+    });
+  }
+  setLocalSeed(v: number) {
+    runInAction(() => {
+      this.localSeed = Math.max(-1, Math.min(2147483647, Math.round(v)));
+    });
+  }
+  setLocalStrength(v: number) {
+    runInAction(() => {
+      this.localStrength = Math.max(0.2, Math.min(1, Number(v.toFixed(2))));
+    });
+  }
+  setLocalRatio(v: string) {
+    runInAction(() => {
+      this.localRatio = v;
+    });
+  }
+  setLocalGenMode(v: 'txt2img' | 'img2img' | 'inpaint') {
+    runInAction(() => {
+      this.localGenMode = v;
+    });
+  }
+  setInpaintPrompt(v: string) {
+    runInAction(() => {
+      this.inpaintPrompt = v;
+    });
+  }
 
   // ── 运行位置 ────────────────────────────────────────────────
   setMode(m: GenMode) {
@@ -493,6 +683,220 @@ export class ImageGenStore {
     return /\.gguf$/i.test(named) ? named : `${named}.gguf`;
   }
 
+  // ── MNN 引擎模型（官方 taobao-mnn SD1.5 OpenCL 包，多文件）──
+  /** 官方包文件清单与期望大小（字节）：下载后逐一校验，杜绝截断文件 */
+  private static readonly MNN_SD15_FILES: [string, number][] = [
+    ['text_encoder.mnn', 249944],
+    ['text_encoder.mnn.weight', 238120368],
+    ['unet.mnn', 1248536],
+    ['unet.mnn.weight', 863262988],
+    ['vae_decoder.mnn', 128248],
+    ['vae_decoder.mnn.weight', 49639112],
+    ['vocab.json', 1059962],
+    ['merges.txt', 524619],
+    ['alphas.txt', 6999],
+  ];
+  private static readonly MNN_SD15_BASE_MIRROR =
+    'https://hf-mirror.com/taobao-mnn/stable-diffusion-v1-5-mnn-opencl/resolve/main';
+  private static readonly MNN_SD15_BASE_ORIGIN =
+    'https://huggingface.co/taobao-mnn/stable-diffusion-v1-5-mnn-opencl/resolve/main';
+
+  /**
+   * MNN 模型包是否已完整下载。
+   * 判定口径必须与 downloadMnnSd15Opencl 的落盘校验一致：那里用 2% 容差
+   * （见 diff <= 0.02），这里原来却要求字节数精确相等，导致有的文件下载
+   * 成功后重进页面又被判成「未下载」。改为按清单校验全部大权重文件，
+   * 且用同样的 2% 容差；小配置文件只判存在。
+   */
+  async isMnnModelDownloaded(): Promise<boolean> {
+    try {
+      const dir = this.mnnModelDir;
+      for (const [name, expected] of ImageGenStore.MNN_SD15_FILES) {
+        let size: number;
+        try {
+          const st = await RNFS.stat(`${dir}/${name}`);
+          size = Number(st.size);
+        } catch {
+          return false;
+        }
+        // 大文件（>1MB）按 2% 容差，小文件只要求非空
+        if (expected > 1024 * 1024) {
+          if (Math.abs(size - expected) / expected > 0.02) {
+            return false;
+          }
+        } else if (size <= 0) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** MNN 引擎模型目录（generateMnn 的 modelDir 就传它） */
+  get mnnModelDir(): string {
+    return `${RNFS.DocumentDirectoryPath}/sd-mnn-models/sd15-opencl`;
+  }
+  mnnDownloading = false;
+  mnnDownloadProgress = 0;
+  /** 当前正在下载的 MNN 文件名（UI 显示用） */
+  mnnDownloadFile = '';
+
+  /**
+   * 下载 MNN 官方 SD1.5 模型包（9 个文件，双源 + 逐文件大小校验）。
+   * tokenizer.mtok 不在下载清单里——由原生层在生成时从 App assets 拷入。
+   */
+  async downloadMnnSd15Opencl(): Promise<boolean> {
+    if (this.mnnDownloading) {
+      return false;
+    }
+    runInAction(() => {
+      this.mnnDownloading = true;
+      this.mnnDownloadProgress = 0;
+      this.error = null;
+    });
+    try {
+      const dir = this.mnnModelDir;
+      if (!(await RNFS.exists(dir))) {
+        await RNFS.mkdir(dir);
+      }
+      const files = ImageGenStore.MNN_SD15_FILES;
+      let done = 0;
+      for (const [name, expected] of files) {
+        const dest = `${dir}/${name}`;
+        // 已存在且大小一致 → 跳过（支持中断后补齐）
+        try {
+          const st = await RNFS.stat(dest);
+          if (Number(st.size) === expected) {
+            done++;
+            continue;
+          }
+        } catch {
+          // 不存在，正常下载
+        }
+        runInAction(() => {
+          this.mnnDownloadFile = name;
+        });
+        const ok = await this.downloadMnnFileResumable(
+          name,
+          expected,
+          dest,
+          frac => {
+            runInAction(() => {
+              this.mnnDownloadProgress = Math.min(
+                0.99,
+                (done + frac) / files.length,
+              );
+            });
+          },
+        );
+        if (!ok) {
+          // 该文件的半截残留一并清掉，避免占空间
+          await RNFS.unlink(dest).catch(() => undefined);
+          runInAction(() => {
+            this.error = `MNN 模型文件 ${name} 下载失败（已重试多次并轮换镜像/直连）`;
+          });
+          return false;
+        }
+        done++;
+        runInAction(() => {
+          this.mnnDownloadProgress = done / files.length;
+        });
+      }
+      runInAction(() => {
+        this.mnnDownloadProgress = 1;
+      });
+      return true;
+    } catch (e: any) {
+      runInAction(() => {
+        this.error = 'MNN 模型下载失败：' + (e?.message ?? String(e));
+      });
+      return false;
+    } finally {
+      runInAction(() => {
+        this.mnnDownloading = false;
+      });
+    }
+  }
+
+  /**
+   * 单文件下载（带卡死看门狗 + 双源轮替重试）。
+   * hf-mirror 的大文件传输偶尔会中途停滞，RNFS.downloadFile 没有超时，
+   * 不加看门狗就会永久挂起（用户实测「下载到一半卡住」就是这个）。
+   * 策略：镜像 → 直连 → 镜像 → 直连 共 4 次尝试；每次 45 秒无字节推进
+   * 即 stopDownload 取消，换下一个源重来。
+   */
+  private async downloadMnnFileResumable(
+    name: string,
+    expected: number,
+    dest: string,
+    onFrac: (frac: number) => void,
+  ): Promise<boolean> {
+    const bases = [
+      ImageGenStore.MNN_SD15_BASE_MIRROR,
+      ImageGenStore.MNN_SD15_BASE_ORIGIN,
+      ImageGenStore.MNN_SD15_BASE_MIRROR,
+      ImageGenStore.MNN_SD15_BASE_ORIGIN,
+    ];
+    for (let attempt = 0; attempt < bases.length; attempt++) {
+      // 每次尝试前清掉上一轮的半截文件（RNFS 不支持断点续传）
+      try {
+        if (await RNFS.exists(dest)) {
+          await RNFS.unlink(dest);
+        }
+      } catch {
+        // 忽略
+      }
+      const baseU = bases[attempt];
+      let jobId = -1;
+      let lastBytes = -1;
+      let lastTick = Date.now();
+      const watchdog = setInterval(() => {
+        if (jobId > 0 && Date.now() - lastTick > 45000) {
+          // 45 秒无字节推进 = 卡死，取消本次（promise 会以错误结束）
+          RNFS.stopDownload(jobId);
+        }
+      }, 5000);
+      try {
+        const task = RNFS.downloadFile({
+          fromUrl: `${baseU}/${name}`,
+          toFile: dest,
+          connectionTimeout: 20000,
+          progressInterval: 500,
+          progress: p => {
+            if (p.bytesWritten !== lastBytes) {
+              lastBytes = p.bytesWritten;
+              lastTick = Date.now();
+            }
+            if (p.contentLength > 0) {
+              onFrac(Math.min(1, p.bytesWritten / p.contentLength));
+            }
+          },
+        });
+        jobId = task.jobId;
+        const res = await task.promise;
+        clearInterval(watchdog);
+        if (res.statusCode !== 200) {
+          continue;
+        }
+        const st = await RNFS.stat(dest);
+        const diff = Math.abs(Number(st.size) - expected) / expected;
+        if (diff <= 0.02) {
+          return true;
+        }
+        // 大小不符 = 截断/损坏 → 删掉，下一次尝试换源
+        await RNFS.unlink(dest).catch(() => undefined);
+      } catch {
+        clearInterval(watchdog);
+        // 本次尝试失败（卡死被看门狗取消/网络错误）→ 换下一个源
+      }
+    }
+    // 全部尝试失败：删掉最后留下的半截文件，避免占着几百 MB 直到下次下载
+    await RNFS.unlink(dest).catch(() => undefined);
+    return false;
+  }
+
   private async ensureModelsDir(): Promise<string> {
     if (!(await RNFS.exists(LOCAL_MODELS_DIR))) {
       await RNFS.mkdir(LOCAL_MODELS_DIR);
@@ -533,26 +937,36 @@ export class ImageGenStore {
    * 下载一个端侧模型到 App 私有目录。
    * 直链即可（Hugging Face resolve 链接、镜像链接都行）。
    */
-  async downloadLocalModel(
-    url: string,
-    name?: string,
-  ): Promise<LocalSdModel | null> {
+  downloadLocalModel(url: string, name?: string): Promise<LocalSdModel | null> {
     if (this.downloadingLocal) {
-      return null;
+      return Promise.resolve(null);
     }
     const from = url.trim();
     if (!/^https?:\/\//i.test(from)) {
       runInAction(() => {
         this.error = '请填写 http(s) 开头的模型直链';
       });
-      return null;
+      return Promise.resolve(null);
     }
     const fileName = this.normalizeModelFileName(
       name || decodeURIComponent(from.split('?')[0].split('/').pop() || ''),
     );
+    // 原来 `downloadingLocal` 的检查在 `await ensureModelsDir()` **之前**、
+    // 置位却在它之后，连点会同时通过检查。这里按目标文件名做 singleflight，
+    // 锁在同步阶段就占位，连点与 catalog 的 fallback 二次调用都不会重复下载。
+    return withDownloadLock(`sd:${fileName}`, () =>
+      this.downloadLocalModelLocked(from, fileName),
+    );
+  }
+
+  private async downloadLocalModelLocked(
+    from: string,
+    fileName: string,
+  ): Promise<LocalSdModel | null> {
+    let dest = '';
     try {
       const dir = await this.ensureModelsDir();
-      const dest = `${dir}/${fileName}`;
+      dest = `${dir}/${fileName}`;
       // 先清掉同名半截文件，避免下载失败后残留被当成可用模型
       if (await RNFS.exists(dest)) {
         await RNFS.unlink(dest);
@@ -565,12 +979,29 @@ export class ImageGenStore {
         this.error = null;
       });
 
+      // 卡死看门狗：hf-mirror 大文件传输偶尔中途停滞，RNFS 无超时——
+      // 45 秒无字节推进即 stopDownload，让外层的镜像/直连回退接管
+      // （与 MNN 下载流的看门狗同款；GGUF 模型下载同样是 GB 级大文件）。
+      let jobId = -1;
+      let lastBytes = -1;
+      let lastTick = Date.now();
+      const watchdog = setInterval(() => {
+        if (jobId > 0 && Date.now() - lastTick > 45000) {
+          RNFS.stopDownload(jobId);
+        }
+      }, 5000);
+
       const task = RNFS.downloadFile({
         fromUrl: from,
         toFile: dest,
+        connectionTimeout: 20000,
         progressInterval: 500,
         progressDivider: 2,
         progress: p => {
+          if (p.bytesWritten !== lastBytes) {
+            lastBytes = p.bytesWritten;
+            lastTick = Date.now();
+          }
           if (p.contentLength > 0) {
             const ratio = p.bytesWritten / p.contentLength;
             runInAction(() => {
@@ -586,7 +1017,12 @@ export class ImageGenStore {
           }
         },
       });
-      const res = await task.promise;
+      jobId = task.jobId;
+      try {
+        var res = await task.promise;
+      } finally {
+        clearInterval(watchdog);
+      }
       if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
         throw new Error(`HTTP ${res.statusCode}`);
       }
@@ -601,6 +1037,9 @@ export class ImageGenStore {
       });
       return model;
     } catch (e: any) {
+      // 失败留下的半截 .gguf 必须删掉：否则注册过的同名模型会指向坏文件，
+      // 用户只能删了重下（表现为「同一个模型反复下载」）。
+      void removePartialDownload(dest);
       runInAction(() => {
         this.downloadingLocal = false;
         this.downloadProgress = 0;
@@ -633,6 +1072,36 @@ export class ImageGenStore {
     let model = await this.downloadLocalModel(opt.url, opt.fileName);
     if (!model && opt.fallbackUrl) {
       model = await this.downloadLocalModel(opt.fallbackUrl, opt.fileName);
+    }
+    return model;
+  }
+
+  /** 下载下载目录里的任意一个 SD 权重（镜像失败自动回退 HF 直连）。 */
+  async downloadSdCatalogOption(
+    opt: SdDownloadOption,
+  ): Promise<LocalSdModel | null> {
+    let model = await this.downloadLocalModel(opt.url, opt.fileName);
+    if (!model && opt.fallbackUrl) {
+      model = await this.downloadLocalModel(opt.fallbackUrl, opt.fileName);
+    }
+    if (model) {
+      // 完整性校验：实际文件大小与目录标注差超过 5% 视为下载不完整。
+      // 截断的 GGUF 能被加载一部分权重，生成的就是糊图——必须拦住。
+      try {
+        const st = await RNFS.stat(model.path);
+        const expected = opt.sizeGB * 1e9;
+        const actual = Number(st.size) || 0;
+        if (actual > 0 && Math.abs(actual - expected) / expected > 0.05) {
+          this.removeLocalModel(model.id);
+          runInAction(() => {
+            this.error =
+              '模型下载不完整（文件大小与标注不符），已自动清理，请重新下载';
+          });
+          return null;
+        }
+      } catch {
+        // stat 失败不拦（个别设备 stat 异常，宁可放行也别误杀正常下载）
+      }
     }
     return model;
   }
@@ -788,10 +1257,118 @@ export class ImageGenStore {
     });
   }
 
-  clearHistory() {
+  /** 清空历史（file:// 条目连文件一起删 = 彻底删除） */
+  async clearHistory() {
+    const old = this.history;
     runInAction(() => {
       this.history = [];
     });
+    for (const item of old) {
+      await this.unlinkEntry(item);
+    }
+  }
+
+  /** 历史图落盘目录(本机/云端出图共用;条目只存 file:// 路径) */
+  private readonly historyDir = `${RNFS.DocumentDirectoryPath}/sd-history`;
+
+  /**
+   * 把本机出图结果写进历史（顶部预览 / 历史条据此显示，且会持久化）。
+   * 图片落盘成文件（AsyncStorage 存 base64 会膨胀到几 MB 且拖慢启动），
+   * 历史条目里只存 file:// 路径；删除历史时连文件一起删（彻底删除）。
+   */
+  async addLocalResult(
+    uri: string,
+    opts: {
+      steps: number;
+      backend: 'gpu' | 'cpu' | 'mnn';
+      width: number;
+      height: number;
+      /** 实际使用的提示词（局部重绘 = 重绘提示词，其余 = 正向提示词） */
+      prompt: string;
+    },
+  ) {
+    const id = `${Date.now()}`;
+    let stored = uri;
+    // data URI → 落盘成文件
+    if (uri.startsWith('data:')) {
+      try {
+        const dir = `${this.historyDir}`;
+        if (!(await RNFS.exists(dir))) {
+          await RNFS.mkdir(dir);
+        }
+        const ext = uri.startsWith('data:image/jpeg') ? '.jpg' : '.png';
+        const path = `${dir}/${id}${ext}`;
+        const b64 = uri.includes(',') ? uri.split(',')[1] : uri;
+        await RNFS.writeFile(path, b64, 'base64');
+        stored = `file://${path}`;
+      } catch {
+        stored = uri; // 落盘失败就退回 data URI，至少历史不丢
+      }
+    }
+    const item: GenImage = {
+      id,
+      uri: stored,
+      prompt: opts.prompt,
+      negative: this.negativePrompt,
+      steps: opts.steps,
+      guidance: 0,
+      seed: -1,
+      width: opts.width,
+      height: opts.height,
+      sampler: '端侧',
+      scheduler:
+        opts.backend === 'gpu' ? 'GPU' : opts.backend === 'mnn' ? 'MNN' : 'CPU',
+      createdAt: Date.now(),
+    };
+    const merged = [item, ...this.history];
+    // 先取被挤出上限的条目再截断：旧代码在 slice 之后取，恒为空数组，
+    // 被挤出的本地图文件从不删除（磁盘泄漏，2026-11-05 审查 P2）
+    const evicted = merged.slice(30);
+    runInAction(() => {
+      this.history = merged.slice(0, 30);
+      this.lastOkAt = Date.now();
+    });
+    for (const e of evicted) {
+      void this.unlinkEntry(e);
+    }
+  }
+
+  /** 删除一条历史（file:// 条目连文件一起删 = 彻底删除） */
+  async deleteHistoryItem(id: string) {
+    const item = this.history.find(h => h.id === id);
+    if (item) {
+      await this.unlinkEntry(item);
+    }
+    runInAction(() => {
+      this.history = this.history.filter(h => h.id !== id);
+    });
+  }
+
+  /** 批量删除 */
+  async deleteHistoryItems(ids: string[]) {
+    for (const id of ids) {
+      const item = this.history.find(h => h.id === id);
+      if (item) {
+        await this.unlinkEntry(item);
+      }
+    }
+    const idSet = new Set(ids);
+    runInAction(() => {
+      this.history = this.history.filter(h => !idSet.has(h.id));
+    });
+  }
+
+  private async unlinkEntry(item: GenImage) {
+    if (item.uri.startsWith('file://')) {
+      try {
+        const path = item.uri.replace(/^file:\/\//, '');
+        if (await RNFS.exists(path)) {
+          await RNFS.unlink(path);
+        }
+      } catch {
+        // 文件可能已被系统清理，忽略
+      }
+    }
   }
 
   /**
@@ -873,9 +1450,24 @@ export class ImageGenStore {
         // info 不是合法 JSON 就算了，不影响出图
       }
 
+      // 云端结果也落盘(与本机结果同目录):data URI 直接进持久化 history
+      // 会把几 MB 的 base64 写进 AsyncStorage 拖慢启动(2026-11-05 审查 P1)
+      let storedUri = `data:image/png;base64,${b64}`;
+      try {
+        const dir = this.historyDir;
+        if (!(await RNFS.exists(dir))) {
+          await RNFS.mkdir(dir);
+        }
+        const path = `${dir}/${Date.now()}.png`;
+        await RNFS.writeFile(path, b64, 'base64');
+        storedUri = `file://${path}`;
+      } catch {
+        storedUri = `data:image/png;base64,${b64}`; // 落盘失败退回 data URI
+      }
+
       const item: GenImage = {
         id: `${Date.now()}`,
-        uri: `data:image/png;base64,${b64}`,
+        uri: storedUri,
         prompt: this.positivePrompt,
         negative: this.negativePrompt,
         steps: this.steps,
@@ -888,14 +1480,20 @@ export class ImageGenStore {
         createdAt: Date.now(),
       };
 
+      // 挤出上限的条目若已落盘,连文件一起删(与本机路径同款收尾)
+      const merged = [item, ...this.history];
+      const evicted = merged.slice(30);
       runInAction(() => {
-        this.history = [item, ...this.history].slice(0, 30);
+        this.history = merged.slice(0, 30);
         this.lastOkAt = Date.now();
         // 出图成功 = 这次用的模型确实能用，记下来
         this.readyModelName = this.modelName;
         this.status = '';
         this.isGenerating = false;
       });
+      for (const e of evicted) {
+        void this.unlinkEntry(e);
+      }
       return item;
     } catch (e: any) {
       const msg =

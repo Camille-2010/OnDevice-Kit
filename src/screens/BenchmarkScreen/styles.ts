@@ -1,21 +1,29 @@
 import {Platform, StyleSheet} from 'react-native';
 import type {Theme} from '../../utils/types';
+import {cardBg, cardRadius} from '../../theme/cards';
 
-export const createStyles = (theme: Theme) =>
-  StyleSheet.create({
+/**
+ * 跑分页样式：卡片底色 / 圆角 / 内边距跟随「界面风格」。
+ * 与设置页、侧栏、通知页共用 cardBg() / cardRadius()，不再各写一套数值。
+ */
+export const createStyles = (theme: Theme, themeStyle: string) => {
+  const isStandard = themeStyle === 'standard';
+  const radius = cardRadius();
+  return StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: 'transparent',
     },
     scrollView: {
       flex: 1,
-      padding: 16,
+      padding: isStandard ? 12 : 16,
     },
     card: {
       marginBottom: 16,
       // Paper 的 Card 默认走 contained 模式 → surfaceVariant（比卡片面深一档）。
-      // 这里显式压回卡片面，和全应用其他模块同色。
-      backgroundColor: theme.colors.surface,
+      // 这里显式压回全应用统一卡片面；玻璃模式下 SurfaceCard 会剥掉底色。
+      backgroundColor: cardBg(theme),
+      borderRadius: radius,
     },
     description: {
       flex: 1,
@@ -102,7 +110,7 @@ export const createStyles = (theme: Theme) =>
     warningContainer: {
       backgroundColor: theme.colors.errorContainer,
       padding: 16,
-      borderRadius: 8,
+      borderRadius: Math.max(8, radius - 6),
       marginBottom: 16,
     },
     warningList: {
@@ -148,7 +156,7 @@ export const createStyles = (theme: Theme) =>
     },
     detailsContainer: {
       backgroundColor: theme.colors.surfaceVariant,
-      borderRadius: 8,
+      borderRadius: Math.max(8, radius - 6),
       padding: 12,
       marginTop: 8,
     },
@@ -175,3 +183,4 @@ export const createStyles = (theme: Theme) =>
       fontStyle: 'italic',
     },
   });
+};

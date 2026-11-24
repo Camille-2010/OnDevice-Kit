@@ -103,7 +103,7 @@ export const AnimatedDialog: React.FC<AnimatedDialogProps> = ({
 
   // 遮罩透明度：整组（遮罩 + 卡片）一起淡入淡出。
   //
-  // ⚠️ 卡片**不能**再叠一层 opacity。遮罩是卡片的父级，父级 opacity 已经
+  // 卡片**不能**再叠一层 opacity。遮罩是卡片的父级，父级 opacity 已经
   // 作用到子树上；再给卡片一个 opacity = progress，两者相乘就是 progress²，
   // 卡片前半程会比遮罩暗一大截，看起来「先暗后亮」，不像一个整体。
   // 所以：淡入交给遮罩层，卡片只负责缩放。

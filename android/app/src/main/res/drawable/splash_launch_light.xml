@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 冷启动窗口背景（浅色）：纯色底 + 居中的「真图标 + 应用名」合成图。
+     与 JS 侧 HydrationHold 的布局（96dp 图标 + 16dp 间距 + 22sp 粗体名称）
+     按密度 2x/3x/4x 对齐，JS 接管时内容位置不变 → 视觉上无跳变。
+     2026-11-14：修复「系统深色 + App 浅色」时启动黑屏闪一下。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <bitmap
+            android:src="@drawable/splash_logo_light"
+            android:gravity="center" />
+    </item>
+</layer-list>

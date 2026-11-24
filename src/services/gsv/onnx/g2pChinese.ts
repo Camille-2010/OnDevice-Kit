@@ -17,6 +17,10 @@ import {pinyin} from 'pinyin-pro';
 
 import {GSV_SYMBOL_TO_ID} from './data/gsvSymbols';
 import {OPENCPOP_MAP} from './data/opencpopMap';
+import {
+  MUST_NEURAL_TONE_WORDS,
+  MUST_NOT_NEURAL_TONE_WORDS,
+} from './data/toneSandhiWords';
 
 // ── symbol tables ──
 
@@ -47,6 +51,9 @@ const REP_MAP: Record<string, string> = {
 };
 
 const HANZI_RE = /[\u4e00-\u9fa5]/;
+
+/** python neural_sandhi 词尾语气词表（这些字在句读位置读轻声） */
+const TONE5_PARTICLES = '吧呢哈啊呐噻嘛吖嗨哦哒额滴哩哟喽啰耶喔诶';
 
 const CN_DIGITS = '零一二三四五六七八九';
 const CN_UNITS: [number, string][] = [
@@ -252,10 +259,9 @@ function charPinyins(chars: string[], fullText: string): string[] {
 function hanziPhones(
   pinyinWithTone: string,
   hanzi: string,
-  prevChar: string,
-  nextChar: string,
+  effTone: string,
 ): string[] {
-  const {initial, final, tone} = splitInitialFinal(pinyinWithTone);
+  const {initial, final} = splitInitialFinal(pinyinWithTone);
   let pinyin = initial + final;
 
   if (initial) {
@@ -276,7 +282,6 @@ function hanziPhones(
     return ['UNK'];
   }
   const [symC, symV] = entry;
-  const effTone = effectiveTone(hanzi, pinyin, tone, prevChar, nextChar);
   return [symC, symV + effTone];
 }
 
@@ -335,7 +340,28 @@ function effectiveTone(
   ) {
     return '5';
   }
-  if ('的地得'.includes(hanzi)) {
+  // 得 follows its resolved reading: děi(必须)/dé(获得) keep base tone,
+  // only the particle de reads tone5（python 词尾的地得规则）
+  if (hanzi === '得') {
+    return pinyin === 'de' ? '5' : tone;
+  }
+  if (hanzi === '的' || hanzi === '地') {
+    return '5';
+  }
+  // 语气词尾（python neural_sandhi 词尾叹词表，短语级近似：
+  // 句读位置的这些字读轻声）
+  if (
+    TONE5_PARTICLES.includes(hanzi) &&
+    (!nextChar || !HANZI_RE.test(nextChar))
+  ) {
+    return '5';
+  }
+  // python neural_sandhi 来去 rule: 上来/下去/回来/进来… 的来去读轻声
+  if (
+    (hanzi === '来' || hanzi === '去') &&
+    prevChar &&
+    '上下进出回过起开'.includes(prevChar)
+  ) {
     return '5';
   }
   return tone;
@@ -354,8 +380,99 @@ function toneOfNext(char: string): string {
   return tone;
 }
 
-/** Full Chinese g2p: normalize -> per-char pinyin -> symbol phones. */
-export function g2pChinese(rawText: string): G2pResult {
+/**
+ * 声调三段流水线（替代 Python 的词级 ToneSandhi，端侧没有分词器）：
+ *  1. 字符级：一/不/个/的地得/了着过（existing effectiveTone）
+ *  2. 轻声词表扫描：MUST_NEURAL 命中的词末字 -> tone 5（MUST_NOT 区间跳过）
+ *  3. 三声连读 run：连续 tone3 汉字串按 [2,3] / [2,2,3] / [2,3,2,3] 成对
+ * 没进词典的三声词组由 pass 3 短语级兜住（真实口语本就跨词连读）。
+ */
+function computeTones(chars: string[], pys: string[], text: string): string[] {
+  const tones: string[] = new Array(chars.length).fill('');
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (!HANZI_RE.test(ch)) {
+      continue;
+    }
+    const py = pys[i];
+    if (py.length < 2 || !/[a-z]/.test(py[0])) {
+      continue;
+    }
+    const base = py[py.length - 1];
+    const {initial, final} = splitInitialFinal(py);
+    const prev = i > 0 ? chars[i - 1] : '';
+    const next = i + 1 < chars.length ? chars[i + 1] : '';
+    tones[i] = effectiveTone(ch, initial + final, base, prev, next);
+  }
+
+  // ── pass 2: 轻声词表 ──
+  const mustNotSpans: Array<[number, number]> = [];
+  for (const w of MUST_NOT_NEURAL_TONE_WORDS) {
+    if (w.length < 2) {
+      continue;
+    }
+    let at = text.indexOf(w);
+    while (at !== -1) {
+      mustNotSpans.push([at, at + w.length]);
+      at = text.indexOf(w, at + 1);
+    }
+  }
+  const inMustNot = (s: number, e: number) =>
+    mustNotSpans.some(([a, b]) => s < b && e > a);
+  for (const w of MUST_NEURAL_TONE_WORDS) {
+    if (w.length < 2) {
+      continue;
+    }
+    let at = text.indexOf(w);
+    while (at !== -1) {
+      const lastIdx = at + w.length - 1;
+      if (
+        !inMustNot(at, at + w.length) &&
+        HANZI_RE.test(chars[lastIdx] ?? '') &&
+        /^[1-4]$/.test(tones[lastIdx])
+      ) {
+        tones[lastIdx] = '5';
+      }
+      at = text.indexOf(w, at + 1);
+    }
+  }
+
+  // ── pass 3: 三声连读 run ──
+  let i = 0;
+  while (i < chars.length) {
+    if (!HANZI_RE.test(chars[i]) || tones[i] !== '3') {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (
+      j + 1 < chars.length &&
+      HANZI_RE.test(chars[j + 1]) &&
+      tones[j + 1] === '3'
+    ) {
+      j++;
+    }
+    const run = j - i + 1;
+    if (run === 3) {
+      tones[i] = '2';
+      tones[i + 1] = '2';
+    } else if (run >= 2) {
+      for (let k = i; k + 1 <= j; k += 2) {
+        tones[k] = '2';
+      }
+    }
+    i = j + 1;
+  }
+  return tones;
+}
+
+/** Full Chinese g2p: normalize -> per-char pinyin -> phrase sandhi -> phones.
+ *  overrides：G2PW 神经消歧的读音覆盖（字符位置 → TONE3 拼音），
+ *  在变调流水线之前替换 pinyin-pro 的读音（与 Python 顺序一致）。 */
+export function g2pChinese(
+  rawText: string,
+  overrides?: Map<number, string>,
+): G2pResult {
   const text = normalizeChinese(rawText);
   if (!text) {
     return {phones: [], word2ph: [], normText: ''};
@@ -363,15 +480,21 @@ export function g2pChinese(rawText: string): G2pResult {
 
   const chars = Array.from(text);
   const pys = charPinyins(chars, text);
+  if (overrides) {
+    for (const [i, py] of overrides) {
+      if (i >= 0 && i < chars.length && HANZI_RE.test(chars[i])) {
+        pys[i] = py;
+      }
+    }
+  }
+  const tones = computeTones(chars, pys, text);
 
   const phones: string[] = [];
   const word2ph: number[] = [];
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
     if (HANZI_RE.test(ch)) {
-      const prev = i > 0 ? chars[i - 1] : '';
-      const next = i + 1 < chars.length ? chars[i + 1] : '';
-      const ph = hanziPhones(pys[i], ch, prev, next);
+      const ph = hanziPhones(pys[i], ch, tones[i]);
       phones.push(...ph);
       word2ph.push(ph.length);
     } else {

@@ -12,7 +12,7 @@ import {
   TTS_PARENT_SUBDIR,
 } from '../../constants';
 import {writeBundledDict} from '../../bundledDict';
-import {downloadTtsFile} from '../../modelSource';
+import {downloadTtsFile, resolveTtsUrl} from '../../modelSource';
 import {ttsRuntime} from '../../runtime';
 import {createEngineStreamingHandle} from '../../streamingHandle';
 import type {
@@ -168,10 +168,19 @@ export class KittenEngine implements Engine {
         return;
       }
       const manifest = JSON.parse(await RNFS.readFile(manifestPath, 'utf8'));
-      const base: string =
-        manifest?.baseUrl ?? `${KITTEN_MODEL_BASE_URL}/voices`;
+      // 审计补强:manifest 是下载来的外部文件——
+      //   · baseUrl 必须按 constants.ts 约定经 resolveTtsUrl 改写为可达源
+      //     (此前直接用原始 baseUrl=huggingface.co,大陆网络挂起;
+      //      kokoro/supertonic 早已改写,唯独 kitten 漏)
+      //   · 音色 id 只允许安全字符,防 `${id}.json` 路径穿越与 URL 注入
+      const rawBase = String(manifest?.baseUrl ?? '');
+      const base: string = rawBase
+        ? resolveTtsUrl(rawBase).replace(/\/+$/, '')
+        : `${KITTEN_MODEL_BASE_URL}/voices`;
       const voiceIds: string[] = Array.isArray(manifest?.voices)
         ? manifest.voices
+            .map((v: unknown) => String(v ?? ''))
+            .filter((v: string) => /^[A-Za-z0-9_-]{1,64}$/.test(v))
         : [];
       if (voiceIds.length === 0) {
         return;

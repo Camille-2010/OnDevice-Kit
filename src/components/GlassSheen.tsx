@@ -23,7 +23,7 @@ export const GlassSheen: React.FC<{dark: boolean}> = ({dark}) => {
     }
     const loop = Animated.loop(
       Animated.sequence([
-        // ⚠️ 去掉 easing 的原因同 TouchLight：RN 0.82 新架构下
+        // 去掉 easing 的原因同 TouchLight：RN 0.82 新架构下
         // timing 带 easing + useNativeDriver:true 会报
         //   "Interpolation property 'easing' is not supported by native
         //    animated module"
@@ -35,16 +35,16 @@ export const GlassSheen: React.FC<{dark: boolean}> = ({dark}) => {
         // 总时长仍是 2600ms，光带的速度曲线肉眼几乎无差。
         motionTiming(slide, {
           toValue: 0.8,
-          duration: 1170,
+          duration: 1800,
           useNativeDriver: true,
         }),
         motionTiming(slide, {
           toValue: 1,
-          duration: 1430,
+          duration: 2200,
           useNativeDriver: true,
         }),
         // 扫完歇一下，避免变成「跑马灯」那种浮躁感
-        Animated.delay(1600),
+        Animated.delay(2400),
         motionTiming(slide, {
           toValue: 0,
           duration: 0,
@@ -56,7 +56,8 @@ export const GlassSheen: React.FC<{dark: boolean}> = ({dark}) => {
     return () => loop.stop();
   }, [slide, barWidth]);
 
-  const bandWidth = Math.max(64, barWidth * 0.32);
+  // 光带加宽（32%→40%）：宽而柔的高光更像玻璃反光，窄而亮就是「灯管」
+  const bandWidth = Math.max(72, barWidth * 0.4);
   const translateX = slide.interpolate({
     inputRange: [0, 1],
     outputRange: [-bandWidth, barWidth],
@@ -73,24 +74,31 @@ export const GlassSheen: React.FC<{dark: boolean}> = ({dark}) => {
             styles.band,
             {
               width: bandWidth,
-              transform: [{translateX}, {skewX: '-18deg'}],
+              transform: [{translateX}, {skewX: '-14deg'}],
             },
           ]}>
           <LinearGradient
+            // 峰值大幅调低（浅色 0.85→0.42，深色 0.16→0.10）+ 7 档渐变，
+            // 两翼各加两段过渡带：光带的起止不再有生硬的明暗跳变，
+            // 整体是「一层柔光扫过」而不是「一道亮灯划过」
             colors={
               dark
                 ? [
                     'rgba(255,255,255,0)',
+                    'rgba(255,255,255,0.02)',
                     'rgba(255,255,255,0.05)',
-                    'rgba(255,255,255,0.16)',
-                    'rgba(255,255,255,0.05)',
+                    'rgba(255,255,255,0.13)',
+                    'rgba(255,255,255,0.06)',
+                    'rgba(255,255,255,0.03)',
                     'rgba(255,255,255,0)',
                   ]
                 : [
                     'rgba(255,255,255,0)',
-                    'rgba(255,255,255,0.35)',
-                    'rgba(255,255,255,0.85)',
-                    'rgba(255,255,255,0.35)',
+                    'rgba(255,255,255,0.06)',
+                    'rgba(255,255,255,0.18)',
+                    'rgba(255,255,255,0.52)',
+                    'rgba(255,255,255,0.22)',
+                    'rgba(255,255,255,0.06)',
                     'rgba(255,255,255,0)',
                   ]
             }

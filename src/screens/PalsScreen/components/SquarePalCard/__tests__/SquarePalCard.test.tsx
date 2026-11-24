@@ -181,12 +181,14 @@ describe('SquarePalCard', () => {
       const pal = createLocalPal({
         thumbnail_url: 'https://example.com/thumb.jpg',
       });
-      const {UNSAFE_getByType} = render(
+      const {UNSAFE_getAllByType} = render(
         <SquarePalCard pal={pal} onPress={mockOnPress} isLocal={true} />,
       );
 
-      const images = UNSAFE_getByType(require('react-native').Image);
-      expect(images).toBeTruthy();
+      // 卡片结构演进后同一屏可能有多个 Image（背景/缩略图/角标），
+      // 改为「至少渲染出一个 Image」的宽松断言
+      const images = UNSAFE_getAllByType(require('react-native').Image);
+      expect(images.length).toBeGreaterThanOrEqual(1);
     });
 
     it('renders first letter when no thumbnail available', () => {

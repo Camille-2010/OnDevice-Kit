@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 import {Card, Icon, Text} from 'react-native-paper';
 import {GlassButton as Button} from '../../components/GlassButton';
@@ -7,11 +7,11 @@ import {observer} from 'mobx-react';
 import {useTheme} from '../../hooks';
 import {Entrance} from '../../components/Entrance';
 import {SectionLabel} from '../../components/SectionLabel';
-import {cardRadius, glassButton, buttonRing} from '../../theme/cards';
+import {cardRadius, glassButton} from '../../theme/cards';
 import {ttsStore} from '../../store/TTSStore';
-import {uiStore} from '../../store';
 import {gptSovitsStore} from '../../store/GptSovitsStore';
 import {voiceChangeStore} from '../../store/VoiceChangeStore';
+import {rvcStore} from '../../store/RvcStore';
 import {
   checkLangMismatch,
   detectTextLang,
@@ -45,25 +45,18 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
     const glassBtnFilled = glassButton(theme, 'filled');
     // 玻璃底上的主操作用主色文字（Paper contained 的实底被玻璃底覆盖）
     const glassBtnText = theme.colors.primary;
-    // 选中的选项 = 蓝色玻璃底 + 白字（非玻璃风格下回落成 Paper 默认蓝实底 + 白字）
-    const isGlass = uiStore.themeStyle === 'liquid-glass';
-    const glassBtnActive = isGlass
-      ? {
-          backgroundColor: theme.dark
-            ? 'rgba(59, 130, 246, 0.55)'
-            : 'rgba(59, 130, 246, 0.62)',
-          borderWidth: 1,
-          borderColor: buttonRing(theme),
-        }
-      : {};
-    const activeText = isGlass ? '#FFFFFF' : undefined;
-
     const [text, setText] = useState('');
     const [mode, setMode] = useState<Mode>('cloud');
     const [cloudKind, setCloudKind] = useState<CloudKind>('rvc');
 
     const gsv = gptSovitsStore;
     const vc = voiceChangeStore;
+    const rvc = rvcStore;
+
+    // 本地音色转换（PoC）：进页面就把模型目录/文件状态扫出来
+    useEffect(() => {
+      rvcStore.init().catch(() => {});
+    }, []);
 
     // ── 跨音色重读（GPT-SoVITS）状态 ──
     const cloudBusy = gsv.isSynthesizing;
@@ -142,22 +135,33 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
               ).map(([key, label]) => {
                 const active = mode === key;
                 return (
-                  <Button
+                  <SurfaceCard
                     key={key}
-                    mode={active ? 'contained' : 'outlined'}
-                    compact
-                    style={[
-                      styles.modeBtn,
-                      active ? glassBtnActive : glassBtnOutlined,
-                    ]}
-                    labelStyle={styles.modeBtnLabel}
-                    textColor={active ? activeText : undefined}
+                    forceFrosted
+                    blur
+                    blurAmount={12}
+                    blurRounds={2}
+                    radius={18}
+                    rimWidth={active ? 1.6 : 0.8}
+                    tint={active ? theme.colors.secondary : undefined}
+                    tintOpacity={active ? 0.42 : undefined}
+                    style={styles.modeBtn}
+                    contentStyle={styles.modeBtnInner}
                     onPress={() => {
                       onStop();
                       setMode(key);
                     }}>
-                    {label}
-                  </Button>
+                    <Text
+                      style={[
+                        styles.modeBtnLabel,
+                        active && {
+                          color: '#000000',
+                          fontWeight: '700',
+                        },
+                      ]}>
+                      {label}
+                    </Text>
+                  </SurfaceCard>
                 );
               })}
             </View>
@@ -176,22 +180,33 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                   ).map(([key, label]) => {
                     const active = cloudKind === key;
                     return (
-                      <Button
+                      <SurfaceCard
                         key={key}
-                        mode={active ? 'contained' : 'outlined'}
-                        compact
-                        style={[
-                          styles.modeBtn,
-                          active ? glassBtnActive : glassBtnOutlined,
-                        ]}
-                        labelStyle={styles.modeBtnLabel}
-                        textColor={active ? activeText : undefined}
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={18}
+                        rimWidth={active ? 1.6 : 0.8}
+                        tint={active ? theme.colors.secondary : undefined}
+                        tintOpacity={active ? 0.42 : undefined}
+                        style={styles.modeBtn}
+                        contentStyle={styles.modeBtnInner}
                         onPress={() => {
                           onStop();
                           setCloudKind(key);
                         }}>
-                        {label}
-                      </Button>
+                        <Text
+                          style={[
+                            styles.modeBtnLabel,
+                            active && {
+                              color: '#000000',
+                              fontWeight: '700',
+                            },
+                          ]}>
+                          {label}
+                        </Text>
+                      </SurfaceCard>
                     );
                   })}
                 </View>
@@ -276,6 +291,32 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                           inputStyle={styles.inputText}
                           placeholder="http://192.168.x.x:9870"
                         />
+                        <View style={styles.verifyBtnRow}>
+                          <Button
+                            mode="outlined"
+                            compact
+                            loading={vc.serviceChecking}
+                            style={[styles.smallBtn, glassBtnOutlined]}
+                            labelStyle={styles.smallBtnLabel}
+                            onPress={() => vc.checkService()}>
+                            检测服务
+                          </Button>
+                        </View>
+                        {vc.serviceOk !== null ? (
+                          <Text
+                            style={[
+                              styles.verifyHint,
+                              {
+                                color: vc.serviceOk
+                                  ? theme.colors.primary
+                                  : theme.colors.error,
+                              },
+                            ]}>
+                            {vc.serviceOk
+                              ? `✓ 服务已连通（${vc.serviceLatency}ms，${vc.serviceDetail}）`
+                              : `✗ 连不上：${vc.serviceDetail}`}
+                          </Text>
+                        ) : null}
                         <Text style={styles.fieldLabel}>
                           目标音色模型（.pth 文件名）
                         </Text>
@@ -354,7 +395,9 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                         loading
                         icon="cog"
                         textColor={glassBtnText}>
-                        正在变声…
+                        {vc.uploadPct != null && vc.uploadPct < 1
+                          ? `上传音频 ${Math.round(vc.uploadPct * 100)}%`
+                          : '正在变声…'}
                       </Button>
                     ) : vc.resultPath ? (
                       <View style={styles.rowGap}>
@@ -376,19 +419,45 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                           onPress={() => vc.convert()}>
                           再变一次
                         </Button>
+                        {/* 2026-11-22 全语音功能接入：手动下载本次结果到
+                            Download 目录（文件管理刷新可见，永不被自动清理） */}
+                        <Button
+                          mode="outlined"
+                          style={[styles.genBtn, glassBtnOutlined]}
+                          icon="download"
+                          loading={vc.downloadingResult}
+                          disabled={vc.downloadingResult}
+                          onPress={() => vc.downloadResult()}>
+                          {vc.downloadingResult ? '下载中…' : '下载本次语音'}
+                        </Button>
                       </View>
                     ) : (
-                      <Button
-                        mode="contained"
-                        style={[styles.genBtn, glassBtnFilled]}
-                        icon="cog"
-                        textColor={glassBtnText}
+                      <SurfaceCard
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={20}
+                        rimWidth={1}
+                        style={styles.genBtn}
+                        contentStyle={styles.genBtnInner}
                         disabled={
                           !vc.hasSource || !vc.modelName || !vc.rvcBaseUrl
                         }
                         onPress={() => vc.convert()}>
-                        开始变声
-                      </Button>
+                        <Icon
+                          source="cog"
+                          size={20}
+                          color={theme.colors.primary}
+                        />
+                        <Text
+                          style={[
+                            styles.genBtnText,
+                            {color: theme.colors.primary},
+                          ]}>
+                          开始变声
+                        </Text>
+                      </SurfaceCard>
                     )}
                   </Entrance>
                 </>
@@ -586,8 +655,8 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                 <SectionLabel title="音色" style={styles.sectionLabel} />
                 <SurfaceCard paper elevation={0} style={styles.card}>
                   <Card.Content>
-                    <View style={styles.rowBetween}>
-                      <View style={styles.flex1}>
+                    <View style={styles.voiceHeader}>
+                      <View style={styles.voiceInfo}>
                         <Text style={styles.valueName} numberOfLines={1}>
                           {voice ? voice.name : '还没有选择音色'}
                         </Text>
@@ -599,40 +668,42 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                                   : voice.engine.charAt(0).toUpperCase() +
                                     voice.engine.slice(1)
                               }${voice.language ? ` · ${voice.language}` : ''}`
-                            : '点右边「更换」挑一个，系统音色开箱即用'}
+                            : '点右侧「更换」挑一个，系统音色开箱即用'}
                         </Text>
                       </View>
-                      <Button
-                        mode="outlined"
-                        compact
-                        style={[styles.smallBtn, glassBtnOutlined]}
-                        labelStyle={styles.smallBtnLabel}
-                        onPress={() => ttsStore.openSetupSheet()}>
-                        更换
-                      </Button>
+                      <View style={styles.voiceActions}>
+                        <Button
+                          mode="outlined"
+                          compact
+                          style={[styles.smallBtn, glassBtnOutlined]}
+                          labelStyle={styles.smallBtnLabel}
+                          onPress={() => ttsStore.openSetupSheet()}>
+                          更换
+                        </Button>
+                        {voice ? (
+                          <Button
+                            mode="text"
+                            compact
+                            loading={previewing && previewPreparing}
+                            icon={previewing ? 'stop' : 'play'}
+                            style={[styles.smallBtn, glassBtnOutlined]}
+                            labelStyle={styles.smallBtnLabel}
+                            onPress={() => {
+                              if (previewing) {
+                                onStop();
+                              } else {
+                                ttsStore.preview(voice).catch(() => {});
+                              }
+                            }}>
+                            {previewing
+                              ? previewPreparing
+                                ? '加载中…'
+                                : '停止'
+                              : '试听'}
+                          </Button>
+                        ) : null}
+                      </View>
                     </View>
-                    {voice ? (
-                      <Button
-                        mode="text"
-                        compact
-                        loading={previewing && previewPreparing}
-                        icon={previewing ? 'stop' : 'play'}
-                        style={[styles.previewBtn, glassBtnOutlined]}
-                        labelStyle={styles.previewBtnLabel}
-                        onPress={() => {
-                          if (previewing) {
-                            onStop();
-                          } else {
-                            ttsStore.preview(voice).catch(() => {});
-                          }
-                        }}>
-                        {previewing
-                          ? previewPreparing
-                            ? '正在加载音色…'
-                            : '停止试听'
-                          : '试听这个音色'}
-                      </Button>
-                    ) : null}
                   </Card.Content>
                 </SurfaceCard>
               </Entrance>
@@ -645,13 +716,362 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                     color={theme.colors.onSurfaceVariant}
                   />
                   <Text style={styles.warnText}>
-                    本机没有变声引擎，本地模式用固定音色朗读文字，不是真正的音色转换。
-                    要真变声 / 跨音色重读，请切到云端服务。
+                    本机现在也能做端侧真变声（实验性）：先在下方「机型验证」导入模型，再用「本地变声」。
+                    没导入模型时，本地只能用固定音色朗读文字。
                   </Text>
                 </SurfaceCard>
               </Entrance>
 
               <Entrance index={5} screenKey="voiceChange">
+                <SectionLabel
+                  title="机型验证（本地音色转换 · 实验性）"
+                  style={styles.sectionLabel}
+                />
+                <SurfaceCard paper elevation={0} style={styles.card}>
+                  <Card.Content>
+                    <Text style={styles.verifyMeta}>
+                      {`内存 ${(rvc.deviceRamBytes / 1073741824).toFixed(1)} GB · 可用存储 ${(
+                        rvc.freeDiskBytes / 1073741824
+                      ).toFixed(1)} GB`}
+                    </Text>
+                    <Text style={styles.verifyMeta}>
+                      {rvc.shared
+                        ? `contentvec ${
+                            rvc.shared.contentvecFp16.exists
+                              ? '✓'
+                              : rvc.shared.contentvecFp32.exists
+                                ? '✓ (fp32)'
+                                : '✗'
+                          } · fcpe ${rvc.shared.fcpe.exists ? '✓' : '✗'} · 音色 ${
+                            rvc.voices.filter(v => v.netGExists).length
+                          } 个`
+                        : '扫描模型目录…'}
+                    </Text>
+                    <Text style={styles.verifyHint}>{rvc.importHint}</Text>
+                    <View style={styles.verifyBtnRow}>
+                      <SurfaceCard
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={14}
+                        rimWidth={1}
+                        style={styles.frostBtn}
+                        contentStyle={styles.frostBtnInner}
+                        disabled={rvc.downloading || rvc.modelsReady}
+                        onPress={() => rvcStore.downloadShared()}>
+                        <Text
+                          style={[
+                            styles.frostBtnText,
+                            {
+                              color: rvc.modelsReady
+                                ? theme.colors.onSurfaceVariant
+                                : theme.colors.primary,
+                            },
+                          ]}>
+                          {rvc.modelsReady
+                            ? '共享模型已就绪'
+                            : rvc.downloading
+                              ? '下载中…'
+                              : '下载共享模型（约 425MB）'}
+                        </Text>
+                      </SurfaceCard>
+                      {rvc.mirrorConfigured ? (
+                        <SurfaceCard
+                          forceFrosted
+                          blur
+                          blurAmount={12}
+                          blurRounds={2}
+                          radius={14}
+                          rimWidth={1}
+                          style={styles.frostBtn}
+                          contentStyle={styles.frostBtnInner}
+                          disabled={rvc.downloading || rvc.defaultVoiceReady}
+                          onPress={() => rvcStore.downloadVoice('f0g40k')}>
+                          <Text
+                            style={[
+                              styles.frostBtnText,
+                              {
+                                color: rvc.defaultVoiceReady
+                                  ? theme.colors.onSurfaceVariant
+                                  : theme.colors.primary,
+                              },
+                            ]}>
+                            {rvc.defaultVoiceReady
+                              ? '默认音色已就绪'
+                              : '下载默认音色'}
+                          </Text>
+                        </SurfaceCard>
+                      ) : null}
+                    </View>
+                    {rvc.downloading ? (
+                      <Text style={styles.verifyHint}>
+                        {`${rvc.downloadLabel} · ${Math.round(
+                          rvc.downloadRatio * 100,
+                        )}%`}
+                      </Text>
+                    ) : null}
+                    <View style={styles.verifyBtnRow}>
+                      <SurfaceCard
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={14}
+                        rimWidth={1}
+                        style={styles.frostBtn}
+                        contentStyle={styles.frostBtnInner}
+                        disabled={rvc.importing || rvc.benchmarkRunning}
+                        onPress={() => rvcStore.importFromDownloads()}>
+                        <Text
+                          style={[
+                            styles.frostBtnText,
+                            {color: theme.colors.primary},
+                          ]}>
+                          {rvc.importing ? '导入中…' : '从 Download 导入'}
+                        </Text>
+                      </SurfaceCard>
+                      {rvc.downloading ? (
+                        <Button
+                          mode="outlined"
+                          compact
+                          style={[styles.smallBtn, glassBtnOutlined]}
+                          labelStyle={styles.smallBtnLabel}
+                          onPress={() => rvcStore.cancelDownload()}>
+                          取消
+                        </Button>
+                      ) : null}
+                      <SurfaceCard
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={14}
+                        rimWidth={1}
+                        style={styles.frostBtn}
+                        contentStyle={styles.frostBtnInner}
+                        disabled={!rvc.benchmarkReady && !rvc.benchmarkRunning}
+                        onPress={() => rvcStore.runBenchmark()}>
+                        <Text
+                          style={[
+                            styles.frostBtnText,
+                            {color: theme.colors.primary},
+                          ]}>
+                          {rvc.benchmarkRunning ? '验证中…' : '开始机型验证'}
+                        </Text>
+                      </SurfaceCard>
+                    </View>
+                    {rvc.importMsg ? (
+                      <Text style={styles.verifyHint}>{rvc.importMsg}</Text>
+                    ) : null}
+                    {rvc.importError ? (
+                      <Text style={styles.verifyError}>{rvc.importError}</Text>
+                    ) : null}
+                    {rvc.benchmarkResult ? (
+                      <View style={styles.verifyResult}>
+                        <Text style={styles.verifyVerdict}>
+                          {rvc.benchmarkResult.ok
+                            ? `✅ ${rvc.benchmarkResult.verdictText}`
+                            : `❌ ${rvc.benchmarkResult.verdictText}`}
+                        </Text>
+                        {rvc.benchmarkResult.ok ? (
+                          <>
+                            <Text style={styles.verifyMeta}>
+                              {`加载 ${rvc.benchmarkResult.sessionsLoadedMs}ms · 特征 ${rvc.benchmarkResult.stages.contentvecMs}ms · F0 ${rvc.benchmarkResult.stages.f0Ms}ms · 生成 ${rvc.benchmarkResult.stages.netGMs}ms · 总 ${rvc.benchmarkResult.stages.totalMs}ms`}
+                            </Text>
+                            <SurfaceCard
+                              forceFrosted
+                              blur
+                              blurAmount={12}
+                              blurRounds={2}
+                              radius={14}
+                              rimWidth={1}
+                              style={styles.frostBtn}
+                              contentStyle={styles.frostBtnInner}
+                              onPress={() => rvcStore.togglePreviewResult()}>
+                              <Icon
+                                source={rvc.playingResult ? 'stop' : 'play'}
+                                size={16}
+                                color={theme.colors.primary}
+                              />
+                              <Text
+                                style={[
+                                  styles.frostBtnText,
+                                  {color: theme.colors.primary},
+                                ]}>
+                                {rvc.playingResult
+                                  ? '停止试听'
+                                  : '试听转换结果'}
+                              </Text>
+                            </SurfaceCard>
+                          </>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </Card.Content>
+                </SurfaceCard>
+              </Entrance>
+
+              <Entrance index={6} screenKey="voiceChange">
+                <SectionLabel
+                  title="本地变声（端侧 RVC · 实验性）"
+                  style={styles.sectionLabel}
+                />
+                <SurfaceCard paper elevation={0} style={styles.card}>
+                  <Card.Content>
+                    <View style={styles.rvcCols}>
+                      <View style={styles.rvcCol}>
+                        <Text style={styles.fieldLabelSmall}>目标音色</Text>
+                        {rvc.readyVoices.length > 0 ? (
+                          <View style={[styles.verifyBtnRow, styles.wrapRow]}>
+                            {rvc.readyVoices.map(v => {
+                              const active =
+                                (rvc.selectedVoiceId ??
+                                  rvc.readyVoices[0]?.voiceId) === v.voiceId;
+                              return (
+                                <SurfaceCard
+                                  key={v.voiceId}
+                                  forceFrosted
+                                  blur
+                                  blurAmount={12}
+                                  blurRounds={2}
+                                  radius={14}
+                                  rimWidth={active ? 1.6 : 0.8}
+                                  tint={
+                                    active ? theme.colors.secondary : undefined
+                                  }
+                                  tintOpacity={active ? 0.42 : undefined}
+                                  style={styles.frostBtn}
+                                  contentStyle={styles.frostBtnInner}
+                                  onPress={() =>
+                                    rvcStore.setSelectedVoiceId(v.voiceId)
+                                  }>
+                                  <Text
+                                    style={[
+                                      styles.frostBtnText,
+                                      {color: theme.colors.primary},
+                                      active && {
+                                        color: '#000000',
+                                        fontWeight: '700',
+                                      },
+                                    ]}>
+                                    {v.voiceId}
+                                  </Text>
+                                </SurfaceCard>
+                              );
+                            })}
+                          </View>
+                        ) : (
+                          <Text style={styles.verifyHint}>
+                            还没有可用音色，先去「机型验证」导入
+                          </Text>
+                        )}
+                      </View>
+
+                      <View style={styles.rvcCol}>
+                        <Text style={styles.fieldLabelSmall}>源音频</Text>
+                        <View style={[styles.verifyBtnRow, styles.wrapRow]}>
+                          <SurfaceCard
+                            forceFrosted
+                            blur
+                            blurAmount={12}
+                            blurRounds={2}
+                            radius={14}
+                            rimWidth={1}
+                            style={styles.frostBtn}
+                            contentStyle={styles.frostBtnInner}
+                            onPress={() =>
+                              rvc.localRecording
+                                ? rvcStore.endRecord()
+                                : rvcStore.beginRecord()
+                            }>
+                            <Text
+                              style={[
+                                styles.frostBtnText,
+                                {color: theme.colors.primary},
+                              ]}>
+                              {rvc.localRecording ? '停止' : '录一段'}
+                            </Text>
+                          </SurfaceCard>
+                          <SurfaceCard
+                            forceFrosted
+                            blur
+                            blurAmount={12}
+                            blurRounds={2}
+                            radius={14}
+                            rimWidth={1}
+                            style={styles.frostBtn}
+                            contentStyle={styles.frostBtnInner}
+                            disabled={rvc.localRecording}
+                            onPress={() => rvcStore.pickLocalSource()}>
+                            <Text
+                              style={[
+                                styles.frostBtnText,
+                                {color: theme.colors.primary},
+                              ]}>
+                              选文件
+                            </Text>
+                          </SurfaceCard>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.verifyBtnRow}>
+                      <SurfaceCard
+                        forceFrosted
+                        blur
+                        blurAmount={12}
+                        blurRounds={2}
+                        radius={14}
+                        rimWidth={1}
+                        style={styles.frostBtn}
+                        contentStyle={styles.frostBtnInner}
+                        disabled={!rvc.localCanConvert && !rvc.convertingLocal}
+                        onPress={() => rvcStore.convertLocal()}>
+                        <Text
+                          style={[
+                            styles.frostBtnText,
+                            {color: theme.colors.primary},
+                          ]}>
+                          {rvc.convertingLocal ? '变声中…' : '本地变声'}
+                        </Text>
+                      </SurfaceCard>
+                      {rvc.localResult ? (
+                        <Button
+                          mode="outlined"
+                          compact
+                          icon={rvc.playingLocal ? 'stop' : 'play'}
+                          style={[styles.smallBtn, glassBtnOutlined]}
+                          labelStyle={styles.smallBtnLabel}
+                          onPress={() => rvcStore.togglePlayLocal()}>
+                          {rvc.playingLocal ? '停止' : '播放结果'}
+                        </Button>
+                      ) : null}
+                      {rvc.localResult ? (
+                        <Button
+                          mode="outlined"
+                          compact
+                          icon="download"
+                          style={[styles.smallBtn, glassBtnOutlined]}
+                          labelStyle={styles.smallBtnLabel}
+                          loading={rvc.downloadingLocalResult}
+                          disabled={rvc.downloadingLocalResult}
+                          onPress={() => rvcStore.downloadLocalResult()}>
+                          {rvc.downloadingLocalResult ? '下载中…' : '下载'}
+                        </Button>
+                      ) : null}
+                    </View>
+                    {rvc.localError ? (
+                      <Text style={styles.verifyError}>{rvc.localError}</Text>
+                    ) : null}
+                    {rvc.localHint ? (
+                      <Text style={styles.verifyHint}>{rvc.localHint}</Text>
+                    ) : null}
+                  </Card.Content>
+                </SurfaceCard>
+              </Entrance>
+
+              <Entrance index={7} screenKey="voiceChange">
                 <SectionLabel
                   title="要朗读的文字"
                   style={styles.sectionLabel}
@@ -705,7 +1125,7 @@ export const VoiceChangeScreen: React.FC<{header?: React.ReactNode}> = observer(
                 </SurfaceCard>
               </Entrance>
 
-              <Entrance index={6} screenKey="voiceChange">
+              <Entrance index={7} screenKey="voiceChange">
                 {mode === 'local' ? (
                   playPreparing ? (
                     <SurfaceCard style={styles.hintPill}>
@@ -789,7 +1209,13 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onSurfaceVariant,
     },
     chipWrap: {flexDirection: 'row', gap: 10, flexWrap: 'wrap'},
-    modeBtn: {borderRadius: 999},
+    modeBtn: {borderRadius: 17},
+    modeBtnInner: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     modeBtnLabel: {fontSize: 13},
     card: {borderRadius: cardRadius(), backgroundColor: theme.colors.surface},
     rowBetween: {flexDirection: 'row', alignItems: 'center', gap: 10},
@@ -800,6 +1226,15 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     flex1: {flex: 1, flexShrink: 1},
+    // 音色卡片：左侧名称/来源，右侧「更换 + 试听」同一行（原来按钮竖排，卡片很高）
+    voiceHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 4,
+    },
+    voiceInfo: {flex: 1, flexShrink: 1},
+    voiceActions: {flexDirection: 'row', alignItems: 'center', gap: 8},
     twoCol: {flexDirection: 'row', gap: 10},
     valueName: {fontSize: 15, fontWeight: '700', color: theme.colors.onSurface},
     valueMeta: {
@@ -814,6 +1249,15 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onSurface,
       marginBottom: 6,
       marginTop: 4,
+    },
+    // 字段标题 + 右侧状态（「已选：xxx」「当前：xxx」）同一行，省掉一整行
+    fieldLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginTop: 4,
+      marginBottom: 6,
     },
     input: {
       borderRadius: 12,
@@ -833,8 +1277,19 @@ const createStyles = (theme: Theme) =>
     },
     textAreaText: {fontSize: 13, color: theme.colors.onSurface},
     smallBtn: {borderRadius: 999},
+    // 磨砂按钮（真模糊）
+    frostBtn: {borderRadius: 14},
+    frostBtnInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    frostBtnText: {fontSize: 12.5, fontWeight: '600'},
     smallBtnLabel: {fontSize: 13},
-    previewBtn: {alignSelf: 'flex-start', marginTop: 6, marginLeft: -8},
+    previewBtn: {alignSelf: 'flex-start', marginTop: 6, marginBottom: 2},
     previewBtnLabel: {fontSize: 13},
     statusText: {
       fontSize: 13,
@@ -873,6 +1328,54 @@ const createStyles = (theme: Theme) =>
     },
     warnBtn: {borderRadius: 999, alignSelf: 'flex-start', marginTop: 2},
     warnBtnLabel: {fontSize: 12, marginHorizontal: 0},
+    verifyMeta: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: theme.colors.onSurfaceVariant,
+    },
+    verifyHint: {
+      fontSize: 11,
+      lineHeight: 16,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 8,
+    },
+    verifyError: {
+      fontSize: 12,
+      color: theme.colors.error,
+      marginTop: 8,
+    },
+    // 本地变声：目标音色 / 源音频 两个等高块（各含标题 + 选项 + 一行小字），
+    // 块间距 12，避免两块挨得太近。
+    rvcField: {
+      marginTop: 4,
+      marginBottom: 12,
+    },
+    // 本地变声第一行：目标音色 / 源音频 左右两列，标题与控件都对齐
+    rvcCols: {
+      flexDirection: 'row',
+      gap: 12,
+      marginTop: 4,
+      marginBottom: 8,
+    },
+    rvcCol: {flex: 1, minWidth: 0},
+    fieldLabelSmall: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+      marginBottom: 2,
+    },
+    wrapRow: {flexWrap: 'wrap', marginTop: 6, gap: 8},
+    verifyBtnRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 10,
+    },
+    verifyResult: {marginTop: 10},
+    verifyVerdict: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
     hintPill: {
       marginTop: 22,
       padding: 12,
@@ -890,5 +1393,13 @@ const createStyles = (theme: Theme) =>
       backgroundColor: 'rgba(239,68,68,0.12)',
     },
     errorText: {fontSize: 12, lineHeight: 18, color: '#B91C1C'},
-    genBtn: {marginTop: 12, borderRadius: 999, paddingVertical: 6},
+    genBtn: {marginTop: 12, borderRadius: 20},
+    genBtnInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 14,
+    },
+    genBtnText: {fontSize: 15, fontWeight: '700'},
   });

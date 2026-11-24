@@ -172,6 +172,25 @@ export const isAllFilesAccessGranted = async (): Promise<boolean> => {
   }
 };
 
+/**
+ * 把 content:// 文件复制到应用可写的真实路径（2026-11-15 磁盘推理用）：
+ * 无「所有文件访问」权限时，SAF 导入的模型子进程读不到（/proc/self/fd
+ * 只在本进程有效）——复制成真实文件后子进程才能 open。
+ * 原生侧后台线程流式拷贝；目录不存在会自动创建。
+ */
+export const copyContentUriToFile = async (
+  uri: string,
+  destPath: string,
+): Promise<string> => {
+  const mod = getNative();
+  if (!mod.copyContentUriToFile) {
+    throw new Error(
+      'ContentUriModule 不支持复制（旧安装包），请授予「所有文件访问」后重试',
+    );
+  }
+  return mod.copyContentUriToFile(uri, destPath);
+};
+
 /** 跳转系统「所有文件访问」授权页（结果未知，回来后需重新探测）。 */
 export const requestAllFilesAccess = async (): Promise<boolean> => {
   try {

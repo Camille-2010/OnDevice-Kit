@@ -21,6 +21,7 @@ import {modelStore} from '../../store';
 import NativeHardwareInfo from '../../specs/NativeHardwareInfo';
 import {getDeviceOptions} from '../../utils/deviceSelection';
 import {getRecommendedThreadCount} from '../../utils/deviceCapabilities';
+import {parseJsonOrNull} from '../../utils/safeJson';
 import {activateKeepAwake, deactivateKeepAwake} from '../../utils/keepAwake';
 import type {Model} from '../../utils/types';
 import {
@@ -197,7 +198,13 @@ async function loadConfig(): Promise<BenchConfig> {
     throw new Error('bench-config-missing');
   }
   const raw = await RNFS.readFile(path, 'utf8');
-  return JSON.parse(raw) as BenchConfig;
+  // 配置是手写在文件里的，格式写错时给一条可读错误，而不是抛一个
+  // SyntaxError 让整屏红掉。
+  const parsed = parseJsonOrNull<BenchConfig>(raw);
+  if (!parsed) {
+    throw new Error('bench-config-invalid');
+  }
+  return parsed;
 }
 
 async function writeReportBestEffort(

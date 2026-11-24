@@ -1,7 +1,11 @@
 import React from 'react';
-import {StyleSheet, ViewStyle} from 'react-native';
+import {StyleSheet, View, ViewStyle} from 'react-native';
+import {observer} from 'mobx-react';
 
 import {useTheme} from '../hooks';
+import {uiStore} from '../store';
+import {pillSolidBg} from '../theme/cards';
+import {miuixMaterialMode} from '../theme/frosted';
 import {GlassSurface} from './GlassSurface';
 
 /**
@@ -35,32 +39,76 @@ interface Props {
   tintOpacity?: number;
 }
 
-export const PillLabel: React.FC<Props> = ({
-  children,
-  style,
-  opacity = 'soft',
-  backdrop = 'wallpaper',
-  radius = 16,
-  rimWidth,
-  tintOpacity: tintOpacityProp,
-  tint,
-}) => {
-  const theme = useTheme();
-  // 大卡片 wallpaper 模式 alpha=0.26；这里 0.40 / 0.52 稍微高一点点。
-  const tintOpacity = tintOpacityProp ?? (opacity === 'strong' ? 0.52 : 0.4);
-  const border = theme.dark ? 'rgba(255,255,255,0.12)' : 'rgba(11,12,17,0.10)';
-  return (
-    <GlassSurface
-      style={[styles.pill, {borderColor: border}, style]}
-      radius={radius}
-      backdrop={backdrop}
-      tint={tint}
-      tintOpacity={tintOpacity}
-      rimWidth={rimWidth}>
-      {children}
-    </GlassSurface>
-  );
-};
+export const PillLabel: React.FC<Props> = observer(
+  ({
+    children,
+    style,
+    opacity = 'soft',
+    backdrop = 'wallpaper',
+    radius = 16,
+    rimWidth,
+    tintOpacity: tintOpacityProp,
+    tint,
+  }) => {
+    const theme = useTheme();
+    // 大卡片 wallpaper 模式 alpha=0.26；这里 0.40 / 0.52 稍微高一点点。
+    const tintOpacity = tintOpacityProp ?? (opacity === 'strong' ? 0.52 : 0.4);
+    const border = theme.dark
+      ? 'rgba(255,255,255,0.12)'
+      : 'rgba(11,12,17,0.10)';
+    // MIUIX：小标题/胶囊与卡片一样走磨砂色（forceFrosted），否则会是原生玻璃、
+    // 和磨砂卡片不一致（用户反馈「有的小标题不是磨砂」）。
+    const forceFrosted = uiStore.themeStyle === 'rounded';
+
+    /**
+     * 非 MIUIX 的实底模式（浅色深色通用）：小标题胶囊改不透明实底。
+     * 玻璃层是半透明的，只补 backgroundColor 没用（会被玻璃 tint 盖掉），
+     * 必须整块绕开玻璃。液态玻璃 / 标准 两种风格完全不变。
+     *
+     * ⚠️ MIUIX 关磨砂**不绕开**：它现在就是「不透明磨砂板」材质，
+     * 小胶囊必须和卡片同源同观感（用户要求「都覆盖」）。
+     */
+    const solidBg = pillSolidBg(theme, tint, tintOpacity);
+    if (solidBg !== null && !miuixMaterialMode()) {
+      return (
+        <View
+          style={[
+            styles.pill,
+            {
+              borderColor: border,
+              backgroundColor: solidBg,
+              borderRadius: radius,
+            },
+            style,
+          ]}>
+          {children}
+        </View>
+      );
+    }
+
+    return (
+      <GlassSurface
+        // 小标题胶囊固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
+        staticFrost
+        style={[styles.pill, {borderColor: border}, style]}
+        radius={radius}
+        backdrop={backdrop}
+        // 关磨砂时把淡彩/纯白实底色作为自定义色交给材质面，
+        // 保证小胶囊仍与卡片拉开层次；开磨砂沿用原来的 tint。
+        tint={solidBg ?? tint}
+        tintOpacity={tintOpacity}
+        rimWidth={rimWidth}
+        forceFrosted={forceFrosted}
+        // ⚠️ 小标题胶囊是**直接调 GlassSurface**（不经 SurfaceCard），
+        // 不传 materialLevel 就拿不到材质标记，会一直用老磨砂路径 ——
+        // 这就是用户反馈「有的小卡片小标题没有覆盖」的原因。
+        // thin = 小胶囊用最轻一档材质，与页面大卡片同源同观感。
+        materialLevel="thin">
+        {children}
+      </GlassSurface>
+    );
+  },
+);
 
 const styles = StyleSheet.create({
   pill: {

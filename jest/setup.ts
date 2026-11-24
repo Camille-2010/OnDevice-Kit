@@ -34,8 +34,17 @@ jest.mock('react-native-reanimated', () => {
   Reanimated.useAnimatedScrollHandler = jest.fn(() => ({}));
   Reanimated.useAnimatedProps = jest.fn(() => ({}));
   Reanimated.useAnimatedGestureHandler = jest.fn(() => ({}));
-  Reanimated.withTiming = jest.fn(() => ({}));
-  Reanimated.withSpring = jest.fn(() => ({}));
+  // withTiming/withSpring 必须触发完成回调：真实驱动在动画结束时
+  // 调 callback(true)，页面级转场（PageFade）和二级页交接都依赖它换内容。
+  // 旧 mock 从不调用 → 依赖交接回调的导航在测试里永远不发生。
+  Reanimated.withTiming = jest.fn((toValue, _config, callback) => {
+    callback?.(true);
+    return {};
+  });
+  Reanimated.withSpring = jest.fn((toValue, _config, callback) => {
+    callback?.(true);
+    return {};
+  });
   Reanimated.cancelAnimation = jest.fn();
 
   Reanimated.default.createAnimatedComponent = (Component: any) => Component;
@@ -131,8 +140,84 @@ jest.mock('../src/store', () => {
     serverStore: mockServerStore,
     ttsStore: mockTTSStore,
     searchProviderStore: mockSearchProviderStore,
+    // 生成语音页/变声页的端侧 RVC（真实类：无重副作用，AppState 监听由 RN mock 承接）
+    // 惰性取实例：mock 工厂执行期 store 模块链还在初始化，直接 new 会撞循环依赖
+    get rvcStore() {
+      return require('../src/store/RvcStore').rvcStore;
+    },
+    // 内存页的「闲置释放」设置：真实类，只有 makePersistable + 往调度器推分钟数
+    get memoryTuningStore() {
+      return require('../src/store/MemoryTuningStore').memoryTuningStore;
+    },
+    // 以下四个 store 之前漏在 mock 之外，导致通过 `src/store` 索引拿到的是
+    // undefined：首页读 notificationsStore.unreadCount 会直接抛
+    // "Cannot read properties of undefined"，App.test 与若干页面测试因此整片红。
+    // 它们都是纯 MobX 状态（持久化由异步 makePersistable 承担，实例化无重副作用），
+    // 惰性取真实实例即可，行为与线上一致。
+    get notificationsStore() {
+      return require('../src/store/NotificationsStore').notificationsStore;
+    },
+    get feedbackStore() {
+      return require('../src/store/FeedbackStore').feedbackStore;
+    },
+    get gptSovitsStore() {
+      return require('../src/store/GptSovitsStore').gptSovitsStore;
+    },
+    get voiceChangeStore() {
+      return require('../src/store/VoiceChangeStore').voiceChangeStore;
+    },
     purchaseStore: mockPurchaseStore,
     defaultCompletionSettings: mockDefaultCompletionSettings,
+    // 模型页「图像生成模型」下载目录：UI 会 map 渲染，给两条最小条目即可
+    SD_DOWNLOAD_CATALOG: [
+      {
+        id: 'sd15-q4_0',
+        label: 'SD1.5 · Q4_0（省内存）',
+        tag: '通用',
+        desc: '最通用的底模',
+        fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
+        sizeGB: 1.57,
+        minTier: 'low',
+        url: '',
+        fallbackUrl: '',
+      },
+      {
+        id: 'rv60-q4_0',
+        label: 'Realistic Vision V6.0（写实人物）',
+        tag: '写实',
+        desc: '真实人像 / 摄影质感',
+        fileName: 'realisticVisionV60B1_v51HyperVAE-Q4_0.gguf',
+        sizeGB: 1.57,
+        minTier: 'low',
+        url: '',
+        fallbackUrl: '',
+      },
+    ],
+    // 端侧音色（GSV ONNX）：模型页会读取状态并渲染资源管理卡片
+    gsvOnnxStore: {
+      activeRoleId: 'arona',
+      baseUrl: '',
+      sharedBert: null,
+      roleStatuses: [],
+      catalog: [],
+      downloadActive: false,
+      downloadRatio: 0,
+      downloadLabel: '',
+      downloadCandidates: [],
+      mirrorConfigured: false,
+      error: null,
+      initialize: jest.fn(async () => {}),
+      // 主页状态栏会调用（轻量文件扫描），mock 成空操作
+      refreshStatuses: jest.fn(async () => {}),
+      downloadEverythingFor: jest.fn(async () => {}),
+      importBertFromDownloads: jest.fn(async () => {}),
+      importRoleFromDownloadsById: jest.fn(async () => {}),
+      removeRoleModels: jest.fn(async () => {}),
+      removeRoleCompletely: jest.fn(async () => {}),
+      selectRole: jest.fn(async () => {}),
+      cancelDownload: jest.fn(),
+      roleLabel: jest.fn((id: string) => id),
+    },
     // 云端对话 store：默认「未启用、未配置」→ ready=false，
     // 这样既有测试继续走本地推理路径；需要测云端时可在用例里改写 ready。
     apiStore: {
@@ -145,6 +230,49 @@ jest.mock('../src/store', () => {
       setBaseUrl: jest.fn(),
       setApiKey: jest.fn(),
       setModel: jest.fn(),
+    },
+    // 模型扩展坞：默认关闭（active:false）→ 既有测试继续走本地推理路径
+    modelDockStore: {
+      active: false,
+      phoneControlEnabled: false,
+      enabled: false,
+      engines: [],
+      currentModel: '',
+      currentModelId: '',
+      lastSentModelId: '',
+      hasKey: false,
+      keyCache: {},
+      phoneControlEngine: null,
+      phoneControlBlockReason: null,
+      guiWorkspaceId: '',
+      resolveActiveRequest: jest.fn(() => ({
+        baseUrl: '',
+        modelName: '',
+        modelLabel: '',
+        apiKey: '',
+        historyBudgetChars: 8000,
+        vision: false,
+        thinking: false,
+      })),
+      getKey: jest.fn(() => ''),
+      getSelectedModel: jest.fn(() => null),
+      selectModel: jest.fn(),
+      setCurrentModel: jest.fn(),
+    },
+    // 图像增强（超分）：主页状态栏只读 downloadedCount；App 启动会调 init
+    superResStore: {
+      downloadedCount: 0,
+      models: [],
+      downloaded: [],
+      init: jest.fn(async () => {}),
+      ensureModel: jest.fn(async () => null),
+    },
+    // 云同步用户（设置页头像/昵称）：未登录态
+    userStore: {
+      avatarUri: '',
+      displayName: '',
+      uid: '',
+      signedIn: false,
     },
     cloudTTSStore: {
       enabled: false,
@@ -168,6 +296,31 @@ jest.mock('../src/store', () => {
       setEnhanceCloudUrl: jest.fn(),
       setEnhanceCloudKey: jest.fn(),
       probe: jest.fn(),
+      // 模型页「图像生成模型」下载目录 + 本机出图面板需要的字段
+      localModels: [],
+      downloadingLocal: false,
+      downloadProgress: 0,
+      recommendedSdDownload: jest.fn(() => ({
+        id: 'sd15-q4_0',
+        label: 'SD1.5 · Q4_0（省内存）',
+        tag: '通用',
+        desc: '最通用的底模',
+        fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
+        sizeGB: 1.57,
+        minTier: 'low',
+        url: '',
+        fallbackUrl: '',
+      })),
+      downloadRecommendedModel: jest.fn(),
+      downloadSdCatalogOption: jest.fn(),
+      // 模型页会问「本机出图（MNN）模型是否已下载」来切按钮文案；
+      // 漏这个方法会让 ModelsScreen 直接抛 TypeError 整页红。
+      isMnnModelDownloaded: jest.fn(async () => false),
+      downloadLocalModel: jest.fn(),
+      addLocalResult: jest.fn(),
+      deleteHistoryItem: jest.fn(),
+      deleteHistoryItems: jest.fn(),
+      clearHistory: jest.fn(),
     },
   };
 });

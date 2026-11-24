@@ -11,6 +11,7 @@ describe('AuthService.loadUserProfile', () => {
     const from = jest.fn(() => ({select}));
 
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       supabase: {
         from,
         auth: {
@@ -82,6 +83,7 @@ describe('AuthService.signOut', () => {
       multiRemove,
     }));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       supabase: {
         auth: {
           onAuthStateChange: jest.fn(),

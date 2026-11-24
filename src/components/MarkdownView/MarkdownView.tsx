@@ -17,14 +17,10 @@ const isEmptyContent = (content: string): boolean => {
 };
 
 /**
- * Renders a markdown string inside the app-level RenderHTML provider tree.
- * The engine (parser + tagsStyles + renderers) lives on `MarkdownProvider`
- * at the app root; only `source` and `contentWidth` change here, so per-
- * token streaming updates stay cheap.
- *
- * NOTE: `selectable` is accepted for API compatibility but is currently
- * fixed at the provider level. If a caller ever needs a selectable variant
- * a separate provider scope would have to host it.
+ * 链接 scheme 白名单已统一到 `MarkdownProvider` 的
+ * `renderersProps.a.onPress`（react-native-render-html v6 里 `onLinkPress`
+ * 顶层 prop 已废弃、返回值被忽略，挂在这里等于没挂）。
+ * 本组件只负责把 markdown 转成 HTML 并渲染，点击策略交给 provider。
  */
 export const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
   ({markdownText, maxMessageWidth}) => {

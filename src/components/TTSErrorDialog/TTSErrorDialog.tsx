@@ -34,7 +34,10 @@ export const TTSErrorDialog: React.FC = observer(() => {
         onDismiss={dismiss}
         title={l10n.voiceAndSpeech.playbackErrorTitle}
         actions={actions}>
-        <Text variant="bodyMedium" testID="tts-error-message">
+        <Text
+          variant="bodyMedium"
+          testID="tts-error-message"
+          style={{textAlign: 'center'}}>
           {ttsStore.speechError}
         </Text>
       </Dialog>

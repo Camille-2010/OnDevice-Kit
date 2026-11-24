@@ -1101,6 +1101,8 @@
     "autoOffloadLoadDescription": "應用程式進入背景時卸載模型。",
     "autoNavigateToChat": "自動導向聊天",
     "autoNavigateToChatDescription": "開始載入即跳轉到聊天。",
+    "backgroundKeepAlive": "背景留存",
+    "backgroundKeepAliveDescription": "開啟後會以一條靜默常駐通知讓 App 留在背景，切換應用程式或鎖定螢幕時較不容易被系統結束。關閉則完全不使用背景服務。",
     "appSettings": "應用程式設定",
     "language": "語系",
     "darkMode": "深色模式",

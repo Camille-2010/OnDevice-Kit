@@ -1,6 +1,6 @@
 import {StyleSheet} from 'react-native';
 import {Theme} from '../../utils/types';
-import {uiStore} from '../../store';
+import {pageShowsWallpaper} from '../../theme/cards';
 
 export const createStyles = ({theme}: {theme: Theme}) =>
   StyleSheet.create({
@@ -75,11 +75,11 @@ export const createStyles = ({theme}: {theme: Theme}) =>
     chatContainer: {
       flex: 1,
       position: 'relative',
-      // 液态玻璃模式下透明，让全局壁纸透上来（否则整块页面是一块实色）
-      backgroundColor:
-        uiStore.themeStyle === 'liquid-glass'
-          ? 'transparent'
-          : theme.colors.background,
+      // 液态玻璃 / 实底模式都透明，让全局壁纸透上来（否则整块页面是实色，
+      // 和首页、设置页不一致 —— 「对话页不能正常显示背景」）
+      backgroundColor: pageShowsWallpaper()
+        ? 'transparent'
+        : theme.colors.background,
       zIndex: 0,
     },
     headerWrapper: {

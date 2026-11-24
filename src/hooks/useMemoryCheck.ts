@@ -83,6 +83,39 @@ export const hasEnoughMemory = async (
 };
 
 /**
+ * 硬判定：模型是否"绝对跑不动"——文件本身已经超过手机物理内存。
+ *
+ * 口径刻意取到最保守，只认这一条铁线：模型文件大小 > 手机总内存。
+ * 只要模型文件比整机内存还大，常规内存加载（mmap + KV cache）无论如何都
+ * 装不下，只能走磁盘推理的流式方案。
+ *
+ * 为什么不复用 hasEnoughMemory / getModelMemoryRequirement 那套估算：
+ * 那套会累加 KV cache、compute buffer 和 1.1~1.2 的运行开销，再叠 0.75
+ * 上限系数，一个正常的 7B 模型也可能被算成"超过可用内存"而误判。
+ * 用户的硬要求是"绝不能把小模型说成跑不动"，所以这里只看
+ * 文件大小 vs 总内存，不做任何加项。
+ *
+ * 内存读取失败一律返回 false（放行）：宁可漏判，也不误伤。
+ */
+export const isModelTooBigForDevice = async (
+  model: Model,
+): Promise<boolean> => {
+  const size = model?.size ?? 0;
+  if (!(size > 0)) {
+    return false;
+  }
+  try {
+    const totalMemory = await DeviceInfo.getTotalMemory();
+    if (!(totalMemory > 0)) {
+      return false;
+    }
+    return size > totalMemory;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Get memory fit status with details
  */
 async function getMemoryFitDetails(

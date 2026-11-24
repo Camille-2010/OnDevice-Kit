@@ -53,6 +53,7 @@ class MockModelStore {
   removeModelByFullPath: jest.Mock;
   setNContext: jest.Mock;
   updateUseAutoRelease: jest.Mock;
+  syncKeepAliveWanted: jest.Mock;
   setNoGpuDevices: jest.Mock;
   setDevices: jest.Mock;
   setFlashAttnType: jest.Mock;
@@ -179,6 +180,8 @@ class MockModelStore {
     this.removeModelByFullPath = jest.fn();
     this.setNContext = jest.fn();
     this.updateUseAutoRelease = jest.fn();
+    // 后台留存（2026-11-16）：App 根组件水合后会调用一次，mock 必须存在
+    this.syncKeepAliveWanted = jest.fn();
     this.setNoGpuDevices = jest.fn();
     this.setDevices = jest.fn();
     this.setFlashAttnType = jest.fn();

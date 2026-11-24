@@ -22,7 +22,9 @@ export type MoreKey =
   | 'tts'
   | 'voiceChange'
   | 'gptsovits'
-  | 'cloudApi';
+  | 'modelDock'
+  | 'cloudApi'
+  | 'diskInfer';
 
 interface MoreScreenProps {
   onOpen: (key: MoreKey) => void;
@@ -36,6 +38,12 @@ const MORE_ITEMS: {
   desc: string;
   icon3d: Icon3DName;
 }[] = [
+  {
+    key: 'modelDock',
+    title: '模型扩展坞',
+    desc: '多引擎路由 · 本地密钥 · 上下文记忆',
+    icon3d: 'modeldock',
+  },
   {
     key: 'vision',
     title: '图像识别',
@@ -83,6 +91,12 @@ const MORE_ITEMS: {
     title: '云端AI服务',
     desc: '兼容Open AI等格式接口',
     icon3d: 'settings',
+  },
+  {
+    key: 'diskInfer',
+    title: '磁盘推理',
+    desc: '极限实验 · 权重留在磁盘，跑远超内存的大模型',
+    icon3d: 'diskinfer',
   },
 ];
 

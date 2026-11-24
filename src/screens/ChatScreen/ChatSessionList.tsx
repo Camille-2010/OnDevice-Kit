@@ -18,6 +18,7 @@ import {Portal, Dialog} from 'react-native-paper';
 import {GlassButton as Button} from '../../components/GlassButton';
 import {SurfaceCard} from '../../components/GlassSurface';
 import {dialogGlassTint} from '../../theme/cards';
+import {miuixMaterialMode} from '../../theme/frosted';
 
 // 液态玻璃弹窗底色：实底让位，垫一层绝对定位的磨砂玻璃
 const dlgGlass = StyleSheet.create({
@@ -49,11 +50,13 @@ const dlgGlass = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: '700',
+    textAlign: 'center',
   },
   body: {
     fontSize: 14,
     lineHeight: 20,
     marginTop: 10,
+    textAlign: 'center',
   },
   actions: {
     flexDirection: 'row',
@@ -84,10 +87,11 @@ export const ChatSessionList = observer(({onOpenChat}: Props) => {
   const loading = modelStore.isContextLoading;
   const sessions = chatSessionStore.sessions;
 
-  // 液态玻璃模式：玻璃壳自带底色，壳内文字/图标要换成深色（onSurface），
-  // 否则原来是「反白字压彩色底」的按钮会变成白字压浅玻璃，看不清。
-  // 标准模式沿用原来的彩色底 + 反白文字，观感零变化。
-  const glassOn = uiStore.themeStyle === 'liquid-glass';
+  // 玻璃壳 / MIUIX 材质壳会**剥掉** style 里的彩色底（primary/secondary），
+  // 壳内文字与图标必须换成深色（onSurface）—— 否则反白字压在浅色材质板上
+  // 几乎看不见（发白的字体在白色背景下看不清）。
+  // 标准模式保留原来的彩色实底 + 反白文字，观感零变化。
+  const glassOn = uiStore.themeStyle === 'liquid-glass' || miuixMaterialMode();
 
   // 历史记录的删除：两种入口
   //   · 每条卡片右侧的垃圾桶 —— 单个删除（弹确认）
@@ -356,7 +360,7 @@ export const ChatSessionList = observer(({onOpenChat}: Props) => {
       ) : null}
 
       {/* 单个删除确认。
-          ⚠️ 之前直接用 Paper 的 Dialog.Title / Content / Actions 叠一层玻璃垫层，
+          之前直接用 Paper 的 Dialog.Title / Content / Actions 叠一层玻璃垫层，
           标题会被排到玻璃面板的上边缘之外（用户截图反馈「文字不在对话框里」）。
           现在内容全部收进一个自带 padding 的 content 容器，玻璃垫层铺满整块面板，
           两种风格（液态玻璃 / 标准实底）都走同一套排版。 */}
@@ -468,7 +472,7 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     sessionDeleteBtn: {
       width: 34,
       height: 34,
-      // ⚠️ 圆角必须是半尺寸（17）—— 玻璃模式下原生视图会把圆角再乘一次
+      // 圆角必须是半尺寸（17）—— 玻璃模式下原生视图会把圆角再乘一次
       // 屏幕密度，写 999 会渲染成椭圆（见 ReactNativeLiquidGlassView）。
       borderRadius: 17,
       alignItems: 'center',

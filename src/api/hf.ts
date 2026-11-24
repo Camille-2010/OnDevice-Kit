@@ -303,11 +303,14 @@ export const verifyHfToken = async (
   token: string,
 ): Promise<{valid: boolean; username?: string; error?: string}> => {
   const endpoints = [
-    'https://huggingface.co/api/whoami-v2',
-    'https://hf-mirror.com/api/whoami-v2',
+    {url: 'https://huggingface.co/api/whoami-v2', authoritative: true},
+    // 镜像只用来「探活」：它能证明网络通不通，但**不能**用它判定令牌有效性。
+    // hf-mirror 未必透传 Authorization，拿一个完全正常的令牌也可能回 401/403，
+    // 若把镜像的 401 当成「令牌无效」，用户会以为自己令牌坏了（实际只是网络受限）。
+    {url: 'https://hf-mirror.com/api/whoami-v2', authoritative: false},
   ];
 
-  for (const url of endpoints) {
+  for (const {url, authoritative} of endpoints) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HF_API_TIMEOUT_MS);
     try {
@@ -332,7 +335,11 @@ export const verifyHfToken = async (
         }
       }
       if (res.status === 401 || res.status === 403) {
-        return {valid: false, error: 'invalid'};
+        if (authoritative) {
+          return {valid: false, error: 'invalid'};
+        }
+        // 非权威源（镜像）的 401/403 不作为判定依据，继续按「连不上」处理
+        continue;
       }
       return {valid: false, error: `HTTP ${res.status}`};
     } catch {

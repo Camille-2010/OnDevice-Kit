@@ -166,7 +166,7 @@ export const createStyles = ({
       paddingVertical: 10,
       minHeight: 74,
       justifyContent: 'center',
-      // ⚠️ 不要 overflow:'hidden'。Android 上它会建一个裁剪层，
+      // 不要 overflow:'hidden'。Android 上它会建一个裁剪层，
       // 卡片里右下角那个 Icon3D 水印（尺寸大于卡片）会让触摸被这层吃掉 ——
       // 实测点宫格卡片完全没反应，去掉就正常了。
       // 圆角由 borderRadius 自己裁，观感不受影响。
@@ -219,18 +219,22 @@ export const createStyles = ({
       fontSize: 15,
       fontWeight: '700',
       color: theme.colors.onSurface,
-      opacity: 0.9,
+      // 明确压在右侧水印图标之上：3D 底板是实心块，不能盖住文字
+      zIndex: 1,
+      // 不降透明度：MIUIX 关磨砂后卡片是浅色不透明磨砂板，
+      // 再叠 opacity 会让文字发白、读不清。
     },
     featureDesc: {
       fontSize: 11,
       color: theme.colors.onSurfaceVariant,
       lineHeight: 15,
       marginTop: 3,
-      opacity: 0.9,
+      fontWeight: '500',
+      zIndex: 1,
     },
-    // 只给「快捷入口」两张卡的描述文字用：小字再淡一档
+    // 只给「快捷入口」两张卡的描述文字用：小字略淡，但保住对比度
     quickDesc: {
-      opacity: 0.72,
+      opacity: 0.88,
     },
     // 「快捷入口」两张卡的水印图标：竖直居中于卡片、横向仍贴右
     // （「功能」宫格会再用 funcIconWrap 覆盖位置与透明度）
@@ -241,25 +245,24 @@ export const createStyles = ({
       bottom: 0,
       // 竖向居中 → 图标落在卡片中间（不再沉在右下角）
       justifyContent: 'center',
-      opacity: 0.2,
+      opacity: 0.26,
     },
-    // 「功能」宫格专用：比快捷入口的再大一点、横向略往左、虚化更轻
-    // （图标已去掉玻璃底、只留彩色线条，所以透明度可以再给足一点）
-    //
-    // ⚠️ 横向 right 留出内缩：卡片是玻璃面板（GlassSurface 内部有
+    // 「功能」宫格专用：图标垫在文字下层、偏右、淡化成水印。
+    // 横向 right 留出内缩：卡片是玻璃面板（GlassSurface 内部有
     // overflow:'hidden'），图标贴边会被圆角裁掉一块。
     // 纵向用 top:0/bottom:0 + justifyContent:'center' 让图标居中于卡片。
-    // opacity 从 0.52 提到 0.85：之前太淡，看着像「模糊」。
+    // 图标是 3D 实心底板：压低到水印强度即可，别再往下淡（会看不清）。
+    // 文字已有 zIndex:1 且图标垫底层，这个强度不会遮挡文字。
     funcIconWrap: {
       right: 8,
       top: 0,
       bottom: 0,
       justifyContent: 'center',
-      opacity: 0.85,
+      opacity: 0.55,
     },
-    // 图像识别 / 更多 这两个图标线条本来颜色就浅，单独再减轻虚化
+    // 历史字段：部分图标线条偏淡，单独给一档略高的不透明度。
     funcIconStrong: {
-      opacity: 1,
+      opacity: 0.64,
     },
 
     /* 6. 状态：左右两个模块（本地 / 云端），两栏严格等高 */
@@ -273,17 +276,16 @@ export const createStyles = ({
       backgroundColor: homeCard,
       borderRadius: 20,
       paddingHorizontal: 14,
-      paddingVertical: 12,
+      paddingVertical: 10,
     },
     statusTitle: {
       fontSize: 15,
       fontWeight: '700',
       color: theme.colors.onSurface,
-      opacity: 0.9,
-      marginBottom: 10,
+      marginBottom: 8,
     },
     statusItem: {
-      marginBottom: 10,
+      marginBottom: 8,
     },
     statusLabel: {
       fontSize: 12,
@@ -293,13 +295,40 @@ export const createStyles = ({
       fontSize: 15,
       fontWeight: '700',
       color: theme.colors.onSurface,
-      marginTop: 2,
+      marginTop: 1,
+    },
+    // 「类型分布」行：比 statusValue 小一号、不加粗，长文案最多两行
+    statusBreakdown: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: theme.colors.onSurfaceVariant,
+      lineHeight: 15,
     },
     // 「当前模型」写全名可能换行：固定预留两行高度，
     // 左右两栏的「可用模型」行位就能对齐，卡片也是等高
     statusModelName: {
       lineHeight: 19,
       minHeight: 38,
+    },
+    // 「状态」卡实时指标：分隔线、实时小圆点、实时数值配色
+    statusDivider: {
+      height: 1,
+      backgroundColor: theme.colors.outlineVariant ?? 'rgba(0,0,0,0.08)',
+      opacity: 0.6,
+      marginVertical: 10,
+    },
+    statusLiveRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    statusLiveDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    statusValueLive: {
+      color: theme.colors.primary,
     },
 
     /* 模型下载直达：类别选择弹层 */

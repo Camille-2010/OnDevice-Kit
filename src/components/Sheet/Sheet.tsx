@@ -99,7 +99,7 @@ export const Sheet = forwardRef(
     //
     // @gorhom/bottom-sheet 5.x 的 BottomSheetModal **不接管 Android 返回键**，
     // 不拦的话：语音面板开着按返回/侧滑返回 —— sheet 不动，底下的
-    // 页面被 pop 掉直接回主页（2026-10-20 用户反馈）。
+    // 页面被 pop 掉直接回主页。
     useEffect(() => {
       if (Platform.OS !== 'android' || !isVisible) {
         return;
@@ -155,7 +155,7 @@ export const Sheet = forwardRef(
                 radii={{tl: 28, tr: 28, br: 0, bl: 0}}
                 glassType="regular"
                 // 弹窗底版：沉灰 tint + 模糊。0.34 让真实模糊层透出来，
-                // 面板读作毛玻璃而不是死灰实底（0.45 偏灰暗，用户反馈「磨砂太暗」）；
+                // 面板读作毛玻璃而不是死灰实底（0.45 偏灰暗，「磨砂太暗」）；
                 // 文字可读性由模糊层兜底。
                 // forceFrosted：强制走磨砂路径，blur 才会真正生效（原生 AGSL
                 // 路径下 blur 被忽略），且避开小米 HyperOS 覆盖层采样透明的坑。

@@ -8,7 +8,44 @@ import {isReadUrlAllowed} from './readUrlAllowlist';
 /**
  * Reject non-http(s) schemes and embedded credentials so a malicious page
  * can't steer a later read at an exfiltration target or non-web resource.
+ *
+ * 审计补强:同时拒绝内网/环回目标(SSRF 防护)——read_url 是
+ * 用户手机发起的请求,内网地址(路由器/IoT/局域网服务)与环回端口
+ * 不应是模型的抓取目标。只拦明文内网形态;域名解析到内网 IP 的
+ * 情形(DNS rebinding)由抓取层处理成本过高,作为已知边界记录。
  */
+const BLOCKED_HOSTNAMES = new Set([
+  'localhost',
+  '127.0.0.1',
+  '0.0.0.0',
+  '[::1]',
+  '[0:0:0:0:0:0:0:1]',
+  'metadata.google.internal',
+]);
+
+const isPrivateOrLoopbackHost = (hostname: string): boolean => {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (BLOCKED_HOSTNAMES.has(h)) {
+    return true;
+  }
+  // IPv4 私有/环回/链路本地段
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 10 || a === 127 || (a === 192 && b === 168) || a === 0) {
+      return true;
+    }
+    if (a === 172 && b >= 16 && b <= 31) {
+      return true;
+    }
+    if (a === 169 && b === 254) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const isAllowedReadUrl = (raw: string): boolean => {
   let parsed: URL;
   try {
@@ -22,7 +59,10 @@ const isAllowedReadUrl = (raw: string): boolean => {
   if (parsed.username || parsed.password) {
     return false;
   }
-  return parsed.hostname.length > 0;
+  if (parsed.hostname.length === 0) {
+    return false;
+  }
+  return !isPrivateOrLoopbackHost(parsed.hostname);
 };
 
 export class ReadUrlEngine implements TalentEngine {

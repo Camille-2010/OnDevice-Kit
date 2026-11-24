@@ -18,11 +18,28 @@ export default class Message extends Model {
   @field('position') position!: number;
 
   toMessageObject(): MessageType.Any {
-    const rawMetadata = JSON.parse(this.metadata || '{}');
+    // metadata 是磁盘上的 JSON 字符串，可能因迁移残留 / 手改 DB / 写入中断
+    // 而损坏。这里必须兜底：一行坏数据不应该让整页聊天崩掉。
+    let rawMetadata: Record<string, any> = {};
+    try {
+      const parsed = JSON.parse(this.metadata || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        rawMetadata = parsed;
+      }
+    } catch (error) {
+      console.log('[db] 消息 metadata 解析失败，按空对象处理', this.id, error);
+    }
+
+    const authorData =
+      rawMetadata.authorData &&
+      typeof rawMetadata.authorData === 'object' &&
+      !Array.isArray(rawMetadata.authorData)
+        ? rawMetadata.authorData
+        : {};
 
     const author: User = {
       id: this.author,
-      ...(rawMetadata.authorData || {}),
+      ...authorData,
     };
 
     if (this.type === 'text') {

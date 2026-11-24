@@ -12,6 +12,9 @@ import {
   headerModuleRadius,
   sectionAccent,
   headerTranslucent,
+  solidCardMode,
+  solidModuleBg,
+  solidOutline,
 } from '../../theme/cards';
 
 export const createStyles = (theme: Theme, isRounded: boolean = false) =>
@@ -67,8 +70,9 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     /* 主题模式卡片的内部留白：左右归零让方格撑满整宽（和上下卡片对齐），
        顶部归零让它整体往上靠，底部留一点和下面小字拉开 */
     themeModeCardContent: {
-      paddingTop: 0,
-      paddingBottom: 12,
+      // 上下对称（原来 0/12 让三个选项整体偏上，文字看着不在卡片正中）
+      paddingTop: 8,
+      paddingBottom: 8,
       paddingHorizontal: 0,
     },
     /* 「外观与个性化」下面那张卡片：行距和上下留白都收紧，整体更扁 */
@@ -172,9 +176,15 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
       width: 52,
       height: 52,
       borderRadius: 26,
-      backgroundColor: theme.colors.secondaryContainer,
+      backgroundColor: '#E8C547',
       alignItems: 'center',
       justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    accountAvatarImg: {
+      width: 52,
+      height: 52,
+      borderRadius: 26,
     },
     accountTextWrap: {
       flex: 1,
@@ -214,6 +224,94 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     modelInitCard: {
       marginTop: 0,
     },
+    // 大卡片上方的说明小标题（带蓝竖杠）：提示这些设置只作用于对话模型
+    modelInitScopeLabel: {
+      marginTop: 4,
+      marginBottom: 8,
+    },
+    /* 「内存」页：每个功能一组，组标题既是分隔也是说明。
+       比页内其它小标题多留一点上间距——上一组的大卡片和这个胶囊贴太近
+       会分不清是「上一组的尾巴」还是「下一组的开头」。 */
+    memorySectionLabel: {
+      marginTop: isRounded ? 16 : 18,
+      marginBottom: 8,
+    },
+    /* 内存页「闲置释放」：一排真磨砂玻璃选项（一档 = 一块玻璃）。
+       字号收到 12 才能放下「30 分钟」而不是被截成「30 分…」 */
+    idleReleaseRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginTop: 10,
+    },
+    idleReleaseChip: {
+      flex: 1,
+      borderRadius: 13,
+      minHeight: 44,
+    },
+    /* 选中态描边：玻璃本身只有一层淡色调，补一圈关键色细边让选中更明确 */
+    idleReleaseChipActive: {
+      borderWidth: 1,
+      borderColor: theme.colors.secondary,
+    },
+    idleReleaseChipInner: {
+      paddingVertical: 11,
+      paddingHorizontal: 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    idleReleaseText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.colors.onSurfaceVariant,
+    },
+    /* 选中态（浅玻璃）：淡蓝底上用关键色文字 */
+    idleReleaseTextActive: {
+      color: theme.colors.secondary,
+      fontWeight: '700',
+    },
+    /* 选中态（MIUIX）：材质面把自定义色的 alpha 抬到近实底，深字压蓝底看不清，
+       这里改用 onSecondary（白字） */
+    idleReleaseTextActiveSolid: {
+      color: theme.colors.onSecondary,
+      fontWeight: '700',
+    },
+    /* 内存页底部「立即释放」按钮 */
+    memoryFreeButton: {
+      marginTop: 12,
+      alignSelf: 'flex-start',
+    },
+    memoryFreeResult: {
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 10,
+    },
+    // Flash Attention：三个等宽磨砂玻璃选项卡片（比原来的 SegmentedButtons 大一点）
+    flashAttnRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 12,
+    },
+    flashAttnCard: {
+      flex: 1,
+      borderRadius: 14,
+      minHeight: 56,
+    },
+    flashAttnCardInner: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 16,
+    },
+    flashAttnCardDisabled: {
+      opacity: 0.4,
+    },
+    flashAttnText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.onSurfaceVariant,
+    },
+    flashAttnTextActive: {
+      color: theme.colors.secondary,
+      fontWeight: '700',
+    },
     /* 同页：文字整体往右挪一点点（左边多留 6dp，右边保持原样） */
     modelInitCardContent: {
       paddingVertical: isRounded ? 10 : 14,
@@ -250,6 +348,33 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     textDescription: {
       color: theme.colors.onSurfaceVariant,
       marginTop: isRounded ? 4 : 4,
+    },
+    /* 密钥保存方式卡片：说明在左、开关在右，开关竖向居中（和本页其它 switch 左右相反） */
+    cloudSaveRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    cloudSaveSwitch: {
+      // 开关在右侧，竖向居中于整段说明
+      marginLeft: isRounded ? 12 : 14,
+    },
+    cloudSaveText: {
+      flex: 1,
+    },
+    /* 云端备份卡片里的「一键获取云端备份」文字按钮 */
+    vaultRestoreText: {
+      marginTop: 12,
+      /* 略放大 + 加粗，让「一键获取」在卡片里更显眼（仍保持文字按钮形态） */
+      fontSize: 14.5,
+      fontWeight: '800',
+      letterSpacing: 0.2,
+      textDecorationLine: 'underline',
+    },
+    /* 云端同步状态提示（成功/错误；错误态在组件里染色） */
+    vaultStatusText: {
+      marginTop: 6,
+      fontSize: 11.5,
+      color: theme.colors.onSurfaceVariant,
     },
     /* 账户页「令牌安全与合规须知」卡片里的多段说明文字 */
     complianceText: {
@@ -356,6 +481,13 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     segmentedSettingControl: {
       width: '100%',
     },
+    /* 磨砂材质二选一（半透明/实底）那一行：紧跟磨砂开关下方。
+       左右各收进一点，比整行设置略窄，视觉上从属于「磨砂」这一项。 */
+    frostedMaterialRow: {
+      marginTop: 2,
+      marginBottom: 6,
+      paddingHorizontal: 10,
+    },
     segOuterBox: {
       // 去掉外框：黑边在玻璃卡片上会显出一道黑杠，靠选中胶囊本身区分即可
       borderRadius: 12,
@@ -379,6 +511,7 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     segBtnText: {
       fontSize: 14,
       color: theme.colors.onSurfaceVariant,
+      textAlign: 'center',
       // Android 默认 includeFontPadding:true 会在文字上方多留一段 ascent
       // 空白，使字形在垂直居中的框里偏上（用户反馈“那三个文字有点靠上了”）。
       // 关掉 font padding + 固定行高，让字形在 segBtn 里真正垂直居中。
@@ -406,8 +539,13 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
       height: HEADER_MODULE_SIZE,
       borderRadius: headerModuleRadius(),
       borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.outlineVariant,
-      backgroundColor: theme.colors.surface,
+      // 实底模式跟主顶栏按钮同款：亮一档实底 + 淡描边，别和顶栏融成一片
+      borderColor: solidCardMode()
+        ? solidOutline(theme)
+        : theme.colors.outlineVariant,
+      backgroundColor: solidCardMode()
+        ? solidModuleBg(theme)
+        : theme.colors.surface,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -777,5 +915,288 @@ export const createStyles = (theme: Theme, isRounded: boolean = false) =>
     bgEffectImg: {
       width: '100%',
       height: '100%',
+    },
+
+    /** 「关于」两个二级页的分组小标题：沿用全局 SectionLabel，
+        间距与「内存」页的 memorySectionLabel 完全同款，保证各二级页一致。 */
+    aboutSectionLabel: {
+      marginTop: isRounded ? 16 : 18,
+      marginBottom: 8,
+    },
+    /* ------- 关于（版本 / 开源 / 致谢，2026-11-10） -------
+       两个二级页只有一两张卡，卡与卡之间要拉开一点、卡本身也要撑起来，
+       否则一屏就两三条内容，看着空。 */
+    aboutGroupGap: {
+      // settingsGroup 自带 marginBottom:2，这里再加一点 → 卡间距约 12，比原来松
+      marginTop: isRounded ? 8 : 10,
+    },
+    aboutCardInner: {
+      paddingVertical: isRounded ? 12 : 14,
+      paddingHorizontal: 2,
+    },
+    /** 关于页的行比设置列表的行更高一些，撑满卡片、不显空 */
+    aboutEntryRow: {
+      minHeight: isRounded ? 64 : 84,
+      paddingVertical: isRounded ? 12 : 16,
+    },
+    aboutVersionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: isRounded ? 64 : 78,
+      paddingHorizontal: 2,
+      paddingVertical: 12,
+      gap: 12,
+    },
+    aboutVersionText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    /** 开发者资料卡：沿用「我的」页 identityRow 的结构，但整体收紧一档
+        （头像 64dp、名字 18、简介 12/两行），卡片比原来矮一截、不显空。
+        只作用在这一张卡，不影响 about-app 与「致谢」卡。 */
+    aboutDeveloperCardInner: {
+      paddingVertical: isRounded ? 6 : 8,
+      paddingHorizontal: 2,
+    },
+    aboutDeveloperRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: isRounded ? 66 : 74,
+      paddingHorizontal: 6,
+      paddingVertical: isRounded ? 2 : 4,
+    },
+    aboutDeveloperAvatar: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: '#E8C547',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 3,
+      borderColor: theme.colors.background,
+      overflow: 'hidden',
+    },
+    aboutDeveloperAvatarImg: {
+      width: 58,
+      height: 58,
+      borderRadius: 29,
+    },
+    aboutDeveloperText: {
+      flex: 1,
+      minWidth: 0,
+      marginLeft: 12,
+    },
+    aboutDeveloperName: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: theme.colors.onSurface,
+    },
+    aboutDeveloperBio: {
+      marginTop: 3,
+      fontSize: 12,
+      lineHeight: 17,
+      color: theme.colors.onSurfaceVariant,
+    },
+    aboutThanksTitle: {
+      marginTop: 12,
+      marginBottom: 10,
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.colors.onSurface,
+    },
+    aboutThanksLead: {
+      marginTop: 4,
+      marginBottom: 10,
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
+    aboutThanksBody: {
+      marginBottom: 10,
+      fontSize: 13.5,
+      lineHeight: 21,
+      color: theme.colors.onSurfaceVariant,
+    },
+    /** 「版本与开源」二级页底部的设计灵感致谢小字（与致谢卡同一句） */
+    aboutCreditNote: {
+      marginTop: 10,
+      marginBottom: 2,
+      paddingHorizontal: 2,
+      fontSize: 12.5,
+      lineHeight: 19,
+      color: theme.colors.onSurfaceVariant,
+    },
+
+    /* ------- 数据管理：导出主对话（2026-11-10） ------- */
+    /** 真磨砂面板：几何自己给，底色由玻璃 tint 负责，不要再叠 cardBg */
+    glassPanel: {
+      marginVertical: isRounded ? 4 : 8,
+      borderRadius: cardRadius(),
+    },
+    glassPanelInner: {
+      paddingVertical: isRounded ? 14 : 16,
+      paddingHorizontal: isRounded ? 14 : 16,
+    },
+    exportHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 2,
+    },
+    exportHeaderTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: theme.colors.onSurface,
+    },
+    exportSectionLabel: {
+      marginTop: 16,
+      marginBottom: 8,
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
+    /** 一排玻璃胶囊选项（范围 / 条数 / 格式共用） */
+    glassOptionRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 2,
+    },
+    glassOption: {
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+    },
+    glassOptionText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
+    glassOptionTextActive: {
+      color: theme.colors.primary,
+      fontWeight: '700',
+    },
+    exportSummary: {
+      marginTop: 8,
+      fontSize: 12.5,
+      lineHeight: 18,
+      color: theme.colors.onSurfaceVariant,
+    },
+    sessionPickRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 8,
+      gap: 6,
+    },
+    sessionPickText: {
+      flex: 1,
+      marginTop: 0,
+    },
+    sessionPickPlaceholder: {
+      opacity: 0.7,
+    },
+    exportHint: {
+      marginTop: 8,
+      fontSize: 11.5,
+      lineHeight: 17,
+      color: theme.colors.onSurfaceVariant,
+      opacity: 0.85,
+    },
+    exportButton: {
+      marginTop: 16,
+      borderRadius: 14,
+    },
+    /* 选择历史对话的 Sheet */
+    pickerList: {
+      paddingBottom: 12,
+    },
+    pickerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 14,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.outlineVariant,
+    },
+    pickerRowTitle: {
+      flex: 1,
+      marginRight: 12,
+      fontSize: 14,
+      color: theme.colors.onSurface,
+    },
+
+    /* ------- 协议与清单（2026-11-10 从「关于应用」搬来，卡片外观与其一致） -------
+       两张独立卡片，各自进二级页（服务条款 / 个人信息清单）。数值照抄
+       AboutScreen.styles 的 legalCard*，保证两处看起来是同一张卡。 */
+    legalCard: {
+      marginTop: isRounded ? 4 : 8,
+    },
+    legalCardRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: theme.spacing.default,
+      paddingVertical: 14,
+      gap: 12,
+    },
+    legalCardText: {
+      flex: 1,
+    },
+    legalCardTitle: {
+      color: theme.colors.onSurface,
+      fontSize: 15,
+      fontWeight: '600',
+    },
+    legalCardHint: {
+      marginTop: 4,
+      color: theme.colors.onSurfaceVariant,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    /* 官网更新：APK 下载进度弹窗 */
+    updateOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(15,23,42,0.45)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 28,
+    },
+    updateDialog: {
+      width: '100%',
+      maxWidth: 340,
+    },
+    updateDialogInner: {
+      paddingHorizontal: 22,
+      paddingVertical: 22,
+    },
+    updateDialogTitle: {
+      color: theme.colors.onSurface,
+      fontSize: 17,
+      fontWeight: '700',
+    },
+    updateDialogPercent: {
+      color: theme.colors.primary,
+      fontSize: 30,
+      fontWeight: '700',
+      marginTop: 12,
+    },
+    updateProgressTrack: {
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: theme.colors.surfaceVariant,
+      overflow: 'hidden',
+      marginTop: 12,
+    },
+    updateProgressFill: {
+      height: '100%',
+      borderRadius: 4,
+      backgroundColor: theme.colors.primary,
+    },
+    updateDialogMeta: {
+      color: theme.colors.onSurfaceVariant,
+      fontSize: 12,
+      marginTop: 10,
+    },
+    updateCancelButton: {
+      alignSelf: 'flex-end',
+      marginTop: 10,
     },
   });

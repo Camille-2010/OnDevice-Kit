@@ -17,6 +17,7 @@ import {
 import {chatSessionRepository} from '../repositories/ChatSessionRepository';
 import {defaultCompletionParams} from '../utils/completionSettingsVersions';
 import {derivedText} from '../utils/chat';
+import {parseJsonObject} from '../utils/safeJson';
 import {palStore} from './PalStore';
 import {deriveToolSchemas} from '../services/talents';
 import {AgentUiState, initialAgentUiState} from '../services/agent';
@@ -148,6 +149,19 @@ class ChatSessionStore {
   dismissedBannerVariants: Set<BannerVariant> = new Set();
   consecutiveFullFailures: number = 0;
   palLoadHintSeen: Set<string> = new Set();
+
+  /**
+   * 对话页底部的「联网搜索」胶囊开关（ChatInput）。
+   *
+   * 开启后，本会话的每条消息都会为 agent 循环追加 web_search / read_url
+   * 两个工具（无论当前 Pal 的 pact 是否声明），云端路径则改为先搜索再回答。
+   * 只在内存里，不持久化——每次开启都会弹不可靠声明，重启后默认关闭。
+   */
+  chatWebSearchEnabled: boolean = false;
+
+  setChatWebSearchEnabled(v: boolean) {
+    this.chatWebSearchEnabled = v;
+  }
 
   constructor() {
     makeAutoObservable(this);
@@ -363,7 +377,9 @@ class ChatSessionStore {
       ]);
 
       if (storedDrafts) {
-        const parsed = JSON.parse(storedDrafts) as Record<string, unknown>;
+        // 草稿存档损坏时不能连带丢掉「上次打开的会话」恢复，所以这里
+        // 单独降级为空对象，而不是让整个 try 直接跳到 catch。
+        const parsed = parseJsonObject(storedDrafts);
         runInAction(() => {
           for (const [key, text] of Object.entries(parsed)) {
             if (typeof text === 'string' && text.trim()) {
@@ -638,6 +654,26 @@ class ChatSessionStore {
         palIdForSettings,
       );
       await this.createNewSession(NEW_SESSION_TITLE, [message], settings);
+      // 兜底：确保调用方拿到的 message 一定带回真实 id。
+      // 没有 id 时，上层（prepareCompletion → messageInfo.id）会拿到空串，
+      // 后续所有流式写入都会因找不到消息而静默丢弃 —— 表现为「模型答完了
+      // 但界面没有回答」。repository.createSession 现已回填 id，这里再兜一层。
+      if (!message.id) {
+        const session = this.sessions.find(s => s.id === this.activeSessionId);
+        const match = session?.messages.find(
+          m =>
+            m.createdAt === message.createdAt &&
+            m.type === message.type &&
+            m.author?.id === message.author?.id,
+        );
+        if (match?.id) {
+          message.id = match.id;
+        } else {
+          console.warn(
+            '[ChatSessionStore] 新建会话后消息缺少 id，流式内容将无法写入',
+          );
+        }
+      }
     }
   }
 
@@ -1227,9 +1263,9 @@ class ChatSessionStore {
   /**
    * 给当前会话绑定助手（Pal）。
    *
-   * ⚠️ 必须落库：只改内存的话，「选中助手」在下次从数据库重读会话
+   * 必须落库：只改内存的话，「选中助手」在下次从数据库重读会话
    * （切换会话 / 重启 App）后就丢了 —— 用户看到的就是「选了没反应」。
-   * 2026-10-20 实测报告：对话页 + 号和模型设置的「系统提示词」下拉
+   * 实测报告：对话页 + 号和模型设置的「系统提示词」下拉
    * 都走这个方法，两边同时失效。
    *
    * 顺手把 settingsSource 置回 'pal'：换助手意味着改用该助手的

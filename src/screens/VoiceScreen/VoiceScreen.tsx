@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 import {Card, Icon, Text} from 'react-native-paper';
 import {GlassButton as Button} from '../../components/GlassButton';
@@ -8,7 +8,7 @@ import {useTheme} from '../../hooks';
 import {Entrance} from '../../components/Entrance';
 import {SectionLabel} from '../../components/SectionLabel';
 import {cardRadius, glassButton} from '../../theme/cards';
-import {ttsStore, cloudTTSStore} from '../../store';
+import {ttsStore, cloudTTSStore, rvcStore} from '../../store';
 import {
   checkLangMismatch,
   detectTextLang,
@@ -52,21 +52,17 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
     const glassBtnOutlined = glassButton(theme);
     const glassBtnFilled = glassButton(theme, 'filled');
     // 选中项的淡蓝底：跟随关键色（secondary 是 hex，自己转 rgba）。
-    // 非玻璃模式下 Paper contained 本就是主色实底，只有玻璃模式被半透明
-    // 灰盖住 → 这里补回蓝色（深色主题浓度高一点保证可辨）
-    const selectedBlue = (() => {
-      const h = theme.colors.secondary.replace('#', '');
-      const r = parseInt(h.substring(0, 2), 16);
-      const g = parseInt(h.substring(2, 4), 16);
-      const b = parseInt(h.substring(4, 6), 16);
-      return `rgba(${r}, ${g}, ${b}, ${theme.dark ? 0.34 : 0.18})`;
-    })();
-
     const [text, setText] = useState('');
     // 上次用的是云端就还开在云端（cloudTTSStore.enabled 是持久化的）
     const [mode, setMode] = useState<Mode>(
       cloudTTSStore.enabled ? 'cloud' : 'local',
     );
+    // ── 自定义音色（端侧 RVC）──
+    const [customSpeed, setCustomSpeed] = useState(1.0);
+    const rvc = rvcStore;
+    useEffect(() => {
+      rvcStore.init().catch(() => {});
+    }, []);
 
     // ── 本地模式的状态 ──
     const voice = ttsStore.currentVoice;
@@ -87,6 +83,9 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
     const playingCloud = cloud.isSpeaking;
     const canCloud = cloud.ready && text.trim().length > 0 && !playingCloud;
 
+    // ── 自定义音色生成（端侧 RVC）：条件不满足时点击会在卡片上给出原因，
+    // 生成按钮不再禁用（此前禁用导致「点了没反应」）。──
+
     const onGenerateLocal = () => {
       if (!canLocal) {
         return;
@@ -106,6 +105,33 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
         ttsStore.stop().catch(() => {});
       } else {
         cloud.stop();
+      }
+    };
+
+    // 2026-11-22 全语音功能接入：下载上一次合成结果到公共 Download 目录
+    // （本地=本机神经 TTS 的缓存槽；云端=云 TTS 的缓存槽）
+    const [dlBusy, setDlBusy] = useState(false);
+    const [dlMsg, setDlMsg] = useState<string | null>(null);
+    const onDownloadLast = async () => {
+      if (dlBusy) {
+        return;
+      }
+      setDlBusy(true);
+      setDlMsg(null);
+      try {
+        const dest =
+          mode === 'local'
+            ? await ttsStore.downloadTtsResult()
+            : await cloud.downloadResult();
+        setDlMsg(
+          dest
+            ? `已下载到 Download 目录：${dest.split('/').pop()}`
+            : '还没有可下载的合成结果，先播放一次',
+        );
+      } catch (e: any) {
+        setDlMsg(e?.message ?? '下载失败');
+      } finally {
+        setDlBusy(false);
       }
     };
 
@@ -155,26 +181,34 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
               ).map(([key, label]) => {
                 const active = mode === key;
                 return (
-                  <Button
+                  <SurfaceCard
                     key={key}
-                    mode={active ? 'contained' : 'outlined'}
-                    compact
-                    style={[
-                      styles.modeBtn,
-                      active
-                        ? // 选中：淡蓝玻璃底 + 主色描边 + 主色字
-                          {...glassBtnFilled, backgroundColor: selectedBlue}
-                        : glassBtnOutlined,
-                    ]}
-                    textColor={active ? theme.colors.primary : undefined}
-                    labelStyle={styles.modeBtnLabel}
+                    forceFrosted
+                    blur
+                    blurAmount={18}
+                    blurRounds={3}
+                    radius={17}
+                    rimWidth={1.6}
+                    tint={active ? theme.colors.secondary : undefined}
+                    tintOpacity={active ? 0.26 : undefined}
+                    style={styles.modeBtn}
+                    contentStyle={styles.modeBtnInner}
                     onPress={() => {
                       onStop();
                       setMode(key);
                       cloud.setEnabled(key === 'cloud');
                     }}>
-                    {label}
-                  </Button>
+                    <Text
+                      style={[
+                        styles.modeBtnLabel,
+                        active && {
+                          color: theme.colors.primary,
+                          fontWeight: '700',
+                        },
+                      ]}>
+                      {label}
+                    </Text>
+                  </SurfaceCard>
                 );
               })}
             </View>
@@ -212,8 +246,8 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
                 <SectionLabel title="音色" style={styles.sectionLabel} />
                 <SurfaceCard paper elevation={0} style={styles.card}>
                   <Card.Content>
-                    <View style={styles.rowBetween}>
-                      <View style={styles.flex1}>
+                    <View style={styles.voiceHeader}>
+                      <View style={styles.voiceInfo}>
                         <Text style={styles.valueName} numberOfLines={1}>
                           {voice ? voice.name : '还没有选择音色'}
                         </Text>
@@ -225,7 +259,7 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
                                   : voice.engine.charAt(0).toUpperCase() +
                                     voice.engine.slice(1)
                               }${voice.language ? ` · ${voice.language}` : ''}`
-                            : '点右边「更换」挑一个，系统音色开箱即用'}
+                            : '点右侧「更换」挑一个，系统音色开箱即用'}
                         </Text>
                       </View>
                       <Button
@@ -444,17 +478,278 @@ export const VoiceScreen: React.FC<{header?: React.ReactNode}> = observer(
                   : '停止播放'}
               </Button>
             ) : (
-              <Button
-                mode="contained"
-                style={[styles.genBtn, glassBtnFilled]}
-                textColor={theme.colors.primary}
-                icon="play"
+              <SurfaceCard
+                forceFrosted
+                blur
+                blurAmount={18}
+                blurRounds={3}
+                radius={20}
+                rimWidth={1.6}
+                style={styles.genBtn}
+                contentStyle={styles.genBtnInner}
                 disabled={mode === 'local' ? !canLocal : !canCloud}
                 onPress={mode === 'local' ? onGenerateLocal : onGenerateCloud}>
-                生成语音
-              </Button>
+                <Icon source="play" size={20} color={theme.colors.primary} />
+                <Text
+                  style={[styles.genBtnText, {color: theme.colors.primary}]}>
+                  生成语音
+                </Text>
+              </SurfaceCard>
             )}
+
+            {/* 2026-11-22 全语音功能接入：下载上一次合成结果（副本在
+                Download 目录，永不被缓存自动清理） */}
+            {!playing ? (
+              <Button
+                mode="outlined"
+                style={[styles.genBtn, glassBtnOutlined]}
+                icon="download"
+                loading={dlBusy}
+                disabled={dlBusy}
+                onPress={onDownloadLast}>
+                {dlBusy ? '下载中…' : '下载上次语音'}
+              </Button>
+            ) : null}
+            {dlMsg ? (
+              <PillLabel style={styles.hintPill} radius={15} rimWidth={1.4}>
+                <Text style={styles.hintText}>{dlMsg}</Text>
+              </PillLabel>
+            ) : null}
           </Entrance>
+
+          {mode === 'local' ? (
+            <Entrance index={6} screenKey="tts">
+              <SectionLabel
+                title="自定义音色（实验性）"
+                style={styles.sectionLabel}
+              />
+              <SurfaceCard paper elevation={0} style={styles.card}>
+                <Card.Content>
+                  <Text style={styles.customMeta}>
+                    {`共享模型：contentvec ${
+                      rvc.shared
+                        ? rvc.shared.contentvecFp16.exists ||
+                          rvc.shared.contentvecFp32.exists
+                          ? '✓'
+                          : '✗'
+                        : '…'
+                    } · fcpe ${
+                      rvc.shared ? (rvc.shared.fcpe.exists ? '✓' : '✗') : '…'
+                    } · 音色 ${rvc.readyVoices.length} 个`}
+                  </Text>
+                  <Text style={styles.customMeta}>
+                    {
+                      '用本机神经引擎把文字读出来，再换成你导入的音色。当前基础音源：'
+                    }
+                    {voice &&
+                    (voice.engine === 'kokoro' || voice.engine === 'supertonic')
+                      ? voice.name
+                      : '需先在上方「音色」里选一个 Kokoro / Supertonic 音色'}
+                  </Text>
+                  {rvc.readyVoices.length > 0 ? (
+                    rvc.readyVoices.map(v => (
+                      <View key={v.voiceId} style={styles.customRow}>
+                        <Text style={styles.customVoiceName} numberOfLines={1}>
+                          {v.voiceId}
+                          {rvc.selectedVoiceId === v.voiceId ? '（已选）' : ''}
+                        </Text>
+                        <SurfaceCard
+                          forceFrosted
+                          blur
+                          blurAmount={12}
+                          blurRounds={2}
+                          radius={18}
+                          rimWidth={
+                            rvc.selectedVoiceId === v.voiceId ? 1.6 : 0.8
+                          }
+                          tint={
+                            rvc.selectedVoiceId === v.voiceId
+                              ? theme.colors.secondary
+                              : undefined
+                          }
+                          tintOpacity={
+                            rvc.selectedVoiceId === v.voiceId ? 0.42 : undefined
+                          }
+                          style={styles.customPill}
+                          contentStyle={styles.customPillInner}
+                          onPress={() =>
+                            rvcStore.setSelectedVoiceId(v.voiceId)
+                          }>
+                          <Text
+                            style={[
+                              styles.customPillLabel,
+                              rvc.selectedVoiceId === v.voiceId && {
+                                color: '#000000',
+                                fontWeight: '700',
+                              },
+                            ]}>
+                            {rvc.selectedVoiceId === v.voiceId
+                              ? '已选'
+                              : '选用'}
+                          </Text>
+                        </SurfaceCard>
+                      </View>
+                    ))
+                  ) : (
+                    <Text style={styles.customMeta}>还没有导入音色。</Text>
+                  )}
+                  <View style={styles.customBtnRow}>
+                    <SurfaceCard
+                      forceFrosted
+                      blur
+                      blurAmount={12}
+                      blurRounds={2}
+                      radius={18}
+                      rimWidth={0.8}
+                      style={styles.customPill}
+                      contentStyle={styles.customPillInner}
+                      disabled={rvc.importing || rvc.downloading}
+                      onPress={() => rvcStore.importFromDownloads()}>
+                      <Text style={styles.customPillLabel}>
+                        {rvc.importing ? '导入中…' : '从 Download 导入'}
+                      </Text>
+                    </SurfaceCard>
+                    <SurfaceCard
+                      forceFrosted
+                      blur
+                      blurAmount={12}
+                      blurRounds={2}
+                      radius={18}
+                      rimWidth={0.8}
+                      style={styles.customPill}
+                      contentStyle={styles.customPillInner}
+                      disabled={rvc.importing || rvc.downloading}
+                      onPress={() => rvcStore.downloadVoice()}>
+                      <Text style={styles.customPillLabel}>
+                        {rvc.downloading ? '下载中…' : '下载示例音色'}
+                      </Text>
+                    </SurfaceCard>
+                  </View>
+                  {rvc.importMsg ? (
+                    <Text style={styles.customMeta}>{rvc.importMsg}</Text>
+                  ) : null}
+                  {rvc.importError ? (
+                    <Text style={styles.errorText}>{rvc.importError}</Text>
+                  ) : null}
+                  <Text style={styles.customMeta}>
+                    {
+                      '音色包放 Download（或 Download/OnDeviceKit/）：<音色名>_net_g.onnx + <音色名>_meta.json；共享模型 contentvec_nomask.onnx / fcpe.onnx 也要就位。'
+                    }
+                  </Text>
+                  <View style={styles.customBtnRow}>
+                    {[0.8, 1.0, 1.2].map(s => {
+                      const active = customSpeed === s;
+                      return (
+                        <SurfaceCard
+                          key={s}
+                          forceFrosted
+                          blur
+                          blurAmount={12}
+                          blurRounds={2}
+                          radius={18}
+                          rimWidth={active ? 1.6 : 0.8}
+                          tint={active ? theme.colors.secondary : undefined}
+                          tintOpacity={active ? 0.42 : undefined}
+                          style={styles.customPill}
+                          contentStyle={styles.customPillInner}
+                          onPress={() => setCustomSpeed(s)}>
+                          <Text
+                            style={[
+                              styles.customPillLabel,
+                              active && {
+                                color: '#000000',
+                                fontWeight: '700',
+                              },
+                            ]}>
+                            {s === 1.0 ? '常速' : s === 0.8 ? '慢速' : '快速'}
+                          </Text>
+                        </SurfaceCard>
+                      );
+                    })}
+                  </View>
+                  {rvc.playingLocal ? (
+                    <SurfaceCard
+                      forceFrosted
+                      blur
+                      blurAmount={12}
+                      blurRounds={2}
+                      radius={18}
+                      rimWidth={1.6}
+                      tint={theme.colors.secondary}
+                      tintOpacity={0.42}
+                      style={styles.customPill}
+                      contentStyle={styles.customPillInner}
+                      disabled={rvc.convertingLocal}
+                      onPress={() => rvcStore.togglePlayLocal()}>
+                      <Text
+                        style={[
+                          styles.customPillLabel,
+                          {color: '#000000', fontWeight: '700'},
+                        ]}>
+                        {rvc.convertingLocal ? '生成中…' : '停止播放'}
+                      </Text>
+                    </SurfaceCard>
+                  ) : (
+                    <SurfaceCard
+                      forceFrosted
+                      blur
+                      blurAmount={18}
+                      blurRounds={3}
+                      radius={20}
+                      rimWidth={1.6}
+                      style={[styles.genBtn, styles.customGenBtn]}
+                      contentStyle={styles.genBtnInner}
+                      onPress={() =>
+                        rvcStore.generateWithCustomVoice(text, customSpeed)
+                      }>
+                      <Icon
+                        source="play"
+                        size={20}
+                        color={theme.colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.genBtnText,
+                          {color: theme.colors.primary},
+                        ]}>
+                        用自定义音色生成
+                      </Text>
+                    </SurfaceCard>
+                  )}
+                  {/* 2026-11-22 全语音功能接入：下载本次自定义音色生成结果 */}
+                  {rvc.localResult && !rvc.playingLocal ? (
+                    <SurfaceCard
+                      forceFrosted
+                      blur
+                      blurAmount={12}
+                      blurRounds={2}
+                      radius={18}
+                      rimWidth={1.4}
+                      style={styles.customPill}
+                      contentStyle={styles.customPillInner}
+                      disabled={rvc.downloadingLocalResult}
+                      onPress={() => rvcStore.downloadCustomResult()}>
+                      <Text
+                        style={[
+                          styles.customPillLabel,
+                          {color: '#000000', fontWeight: '700'},
+                        ]}>
+                        {rvc.downloadingLocalResult
+                          ? '下载中…'
+                          : '下载本次语音'}
+                      </Text>
+                    </SurfaceCard>
+                  ) : null}
+                  {rvc.localHint ? (
+                    <Text style={styles.customMeta}>{rvc.localHint}</Text>
+                  ) : null}
+                  {rvc.localError ? (
+                    <Text style={styles.errorText}>{rvc.localError}</Text>
+                  ) : null}
+                </Card.Content>
+              </SurfaceCard>
+            </Entrance>
+          ) : null}
 
           <View style={styles.bottomSpace} />
         </View>
@@ -491,6 +786,12 @@ const createStyles = (theme: Theme) =>
     chipWrap: {flexDirection: 'row', gap: 10},
     // 胶囊满圆角：高 ≈34，一半 17（不能写 999，SVG rx 不钳制会成椭圆弧）
     modeBtn: {borderRadius: 17},
+    modeBtnInner: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     modeBtnLabel: {fontSize: 13},
     warnBox: {
       flexDirection: 'row',
@@ -513,6 +814,14 @@ const createStyles = (theme: Theme) =>
     card: {borderRadius: cardRadius(), backgroundColor: theme.colors.surface},
     rowBetween: {flexDirection: 'row', alignItems: 'center', gap: 10},
     flex1: {flex: 1, flexShrink: 1},
+    // 音色卡片：左侧名称/来源，右侧「更换」同一行
+    voiceHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginBottom: 4,
+    },
+    voiceInfo: {flex: 1, flexShrink: 1},
     valueName: {fontSize: 15, fontWeight: '700', color: theme.colors.onSurface},
     valueMeta: {
       fontSize: 12,
@@ -521,6 +830,34 @@ const createStyles = (theme: Theme) =>
       marginTop: 2,
     },
     smallBtn: {borderRadius: 17},
+    customMeta: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 6,
+    },
+    customRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginTop: 6,
+    },
+    customVoiceName: {flex: 1, fontSize: 13, color: theme.colors.onSurface},
+    customBtnRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 10,
+    },
+    customGenBtn: {marginTop: 12},
+    customPill: {borderRadius: 17},
+    customPillInner: {
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    customPillLabel: {fontSize: 12, color: theme.colors.onSurface},
     smallBtnLabel: {fontSize: 13},
     // 之前 marginLeft: -8 把按钮推出卡片内容区，被玻璃卡的 overflow:hidden
     // 从左侧裁掉圆角（截图反馈「试听按钮被裁了一部分」）。去掉负 margin。
@@ -569,5 +906,13 @@ const createStyles = (theme: Theme) =>
       backgroundColor: 'rgba(239,68,68,0.12)',
     },
     errorText: {fontSize: 12, lineHeight: 18, color: '#B91C1C'},
-    genBtn: {marginTop: 12, borderRadius: 20, paddingVertical: 6},
+    genBtn: {marginTop: 12, borderRadius: 20},
+    genBtnInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 14,
+    },
+    genBtnText: {fontSize: 15, fontWeight: '700'},
   });

@@ -10,7 +10,14 @@ import {DeviceEventEmitter, NativeModules} from 'react-native';
  * 原生模块见 android/app/src/main/java/com/pocketpalai/SdGenModule.kt。
  */
 /** 本地出图后端：gpu（默认）= 自动（OpenCL GPU，无则回退 CPU）；cpu = 强制纯 CPU。 */
-export type SdGenBackend = 'gpu' | 'cpu';
+export type SdGenBackend = 'gpu' | 'cpu' | 'mnn';
+
+/** 蒙版笔画（坐标为「生成尺寸」像素空间，与 -W/-H 对齐）。 */
+export interface SdGenMaskStroke {
+  /** 笔刷直径（生成尺寸像素） */
+  size: number;
+  points: {x: number; y: number}[];
+}
 
 type SdGenNative = {
   isReady: (modelPath: string) => Promise<boolean>;
@@ -21,9 +28,36 @@ type SdGenNative = {
     threads: number,
     width: number,
     height: number,
-    backend?: SdGenBackend,
+    backend: SdGenBackend,
+    negative: string,
+    cfgScale: number,
+    seed: number,
+    sampler: string,
+    initImagePath: string,
+    maskPath: string,
+    strength: number,
   ) => Promise<string>;
   cancel: () => void;
+  makeMask: (
+    width: number,
+    height: number,
+    strokesJson: string,
+    outPath: string,
+  ) => Promise<string>;
+  prepareInitImage: (
+    srcPath: string,
+    outPath: string,
+    targetW: number,
+    targetH: number,
+  ) => Promise<string>;
+  isMnnReady: (modelDir: string) => Promise<boolean>;
+  generateMnn: (
+    modelDir: string,
+    prompt: string,
+    steps: number,
+    seed: number,
+    useGpu: boolean,
+  ) => Promise<string>;
 };
 
 const SdGen: SdGenNative | undefined = (NativeModules as any).SdGen;
@@ -104,6 +138,20 @@ export const sdGenGenerate = (
     modelPath?: string;
     /** 后端：gpu（默认，自动）/ cpu（强制纯 CPU） */
     backend?: SdGenBackend;
+    /** 负向提示词（空串不传） */
+    negative?: string;
+    /** CFG 引导系数（默认 7） */
+    cfgScale?: number;
+    /** 种子；<0 = 每次随机（默认 -1） */
+    seed?: number;
+    /** 采样器：'auto' = 模型默认（SD1.5=euler_a），其余如 euler/dpm++2m/lcm */
+    sampler?: string;
+    /** 图生图/局部重绘原图绝对路径（空 = 纯文生图） */
+    initImagePath?: string;
+    /** 局部重绘蒙版 PNG 绝对路径（白=重画区；空 = 整图 img2img） */
+    maskPath?: string;
+    /** 重绘强度 0~1（默认 0.75，仅 img 模式生效） */
+    strength?: number;
   },
 ): Promise<string> => {
   if (!SdGen) {
@@ -117,5 +165,81 @@ export const sdGenGenerate = (
     opts?.width ?? 512,
     opts?.height ?? 512,
     opts?.backend ?? 'gpu',
+    opts?.negative ?? '',
+    opts?.cfgScale ?? 7,
+    opts?.seed ?? -1,
+    opts?.sampler ?? 'auto',
+    opts?.initImagePath ?? '',
+    opts?.maskPath ?? '',
+    opts?.strength ?? 0.75,
+  );
+};
+
+/**
+ * 把蒙版笔画画成 PNG（局部重绘用），返回输出路径。
+ * 白 = 重画区、黑 = 保留区。坐标为「生成尺寸」像素空间。
+ */
+export const sdGenMakeMask = (
+  width: number,
+  height: number,
+  strokes: SdGenMaskStroke[],
+  outPath: string,
+): Promise<string> => {
+  if (!SdGen?.makeMask) {
+    return Promise.reject(new Error('本地生成模块不可用（未打包原生模块）'));
+  }
+  return SdGen.makeMask(width, height, JSON.stringify(strokes), outPath);
+};
+
+/**
+ * 来源图预处理（图生图/局部重绘用）：按 EXIF 摆正 → 中心裁剪到目标宽高比 →
+ * 缩放到 width×height → 写 PNG 到 outPath，返回 outPath。
+ * 不做这步的话 sd-cli 会把照片直接拉伸到 -W×-H，非等比照片会被压扁。
+ */
+export const sdGenPrepareInitImage = (
+  srcPath: string,
+  outPath: string,
+  width: number,
+  height: number,
+): Promise<string> => {
+  if (!SdGen?.prepareInitImage) {
+    return Promise.reject(new Error('本地生成模块不可用（未打包原生模块）'));
+  }
+  return SdGen.prepareInitImage(srcPath, outPath, width, height);
+};
+
+/**
+ * MNN 引擎（Local Dream 同款架构：MNN CPU/OpenCL 管线，512×512 固定尺寸）。
+ * 与 sd-cli 引擎并存；模型来自官方 taobao-mnn 包（store 负责下载到
+ * sd-mnn-models/sd15-opencl/，tokenizer.mtok 由原生层从 assets 拷入）。
+ * 注意：MNN 管线不支持负向提示词 / CFG / 采样器 / 自定义分辨率。
+ */
+
+export const sdGenMnnReady = (modelDir: string): Promise<boolean> =>
+  SdGen?.isMnnReady ? SdGen.isMnnReady(modelDir) : Promise.resolve(false);
+
+export const sdGenGenerateMnn = (
+  modelDir: string,
+  prompt: string,
+  opts?: {
+    /** 采样步数（官方管线建议 10 左右） */
+    steps?: number;
+    /** 种子；<0 = 随机 */
+    seed?: number;
+    /** true = OpenCL 后端（快），false = CPU */
+    useGpu?: boolean;
+  },
+): Promise<string> => {
+  if (!SdGen?.generateMnn) {
+    return Promise.reject(
+      new Error('MNN 引擎不可用（需重打包包含 libdiffusion_demo.so 的 APK）'),
+    );
+  }
+  return SdGen.generateMnn(
+    modelDir,
+    prompt,
+    opts?.steps ?? 10,
+    opts?.seed ?? -1,
+    opts?.useGpu ?? true,
   );
 };

@@ -10,6 +10,7 @@ import {uiStore, palStore} from '../store';
 import {ensureLegacyStoragePermission} from './androidPermission';
 import {derivedText, userId} from './chat';
 import {getAbsoluteThumbnailPath, isLocalThumbnailPath} from './imageUtils';
+import {parseJsonObject, parseJsonOrNull} from './safeJson';
 import type {Pal} from '../types/pal';
 import type {Message} from '../database';
 
@@ -26,7 +27,7 @@ const toExportedMessage = (msg: Message) => {
     author: msg.author,
     text: derivedText(inMemory),
     type: msg.type,
-    metadata: msg.metadata ? JSON.parse(msg.metadata) : {},
+    metadata: parseJsonObject(msg.metadata),
     createdAt: msg.createdAt,
   };
 };
@@ -50,9 +51,8 @@ export const exportChatSession = async (sessionId: string): Promise<void> => {
       title: session.title,
       date: session.date,
       messages: messages.map(toExportedMessage),
-      completionSettings: completionSettings
-        ? JSON.parse(completionSettings.settings)
-        : {},
+      completionSettings:
+        parseJsonOrNull(completionSettings?.settings) ?? {},
       activePalId: session.activePalId,
     };
 
@@ -102,9 +102,7 @@ export const exportAllChatSessions = async (): Promise<void> => {
           title: sessionInfo.title,
           date: sessionInfo.date,
           messages: messages.map(toExportedMessage),
-          completionSettings: completionSettings
-            ? JSON.parse(completionSettings.settings)
-            : {},
+          completionSettings: parseJsonOrNull(completionSettings?.settings) ?? {},
           activePalId: sessionInfo.activePalId,
         });
       }
@@ -335,6 +333,227 @@ export const exportChatSessionAsMarkdown = async (
     console.error('Error exporting chat session as markdown:', error);
     throw error;
   }
+};
+
+/**
+ * 聊天记录导出格式。
+ *   · markdown —— 带标题层级，适合贴到笔记 / 分享给人看
+ *   · json     —— 完整结构（含 completionSettings），适合备份 / 二次处理
+ *   · text     —— 纯文本 .txt，最通用，任何设备都能直接打开
+ */
+export type ChatExportFormat = 'markdown' | 'json' | 'text';
+
+/**
+ * Export a single chat session as a plain-text (.txt) file.
+ *
+ * 与 Markdown 版同源（同一份 session 数据、同样的时间顺序与图片占位），
+ * 区别只是不依赖 Markdown 渲染 —— 用户拿到 .txt 在任何 App 里都能直接读。
+ */
+export const exportChatSessionAsText = async (
+  sessionId: string,
+): Promise<void> => {
+  try {
+    const sessionData = await chatSessionRepository.getSessionById(sessionId);
+    if (!sessionData) {
+      throw new Error('Session not found');
+    }
+
+    const {session, messages} = sessionData;
+    const exportedAt = format(new Date(), 'yyyy-MM-dd HH:mm');
+    const title = session.title.replace(/\s+/g, ' ').trim();
+
+    const lines: string[] = [
+      title,
+      `导出时间：${exportedAt} · 共 ${messages.length} 条消息`,
+      '='.repeat(36),
+      '',
+    ];
+
+    // 与 Markdown 版一致：仓库返回的是「最新在前」，纯文本要按时间正序读，
+    // 所以遍历反转副本，不原地改仓库数组。
+    for (const msg of [...messages].reverse()) {
+      const exported = toExportedMessage(msg);
+      const role = exported.author === userId ? '用户' : '助手';
+      const time = exported.createdAt
+        ? format(new Date(exported.createdAt), 'yyyy-MM-dd HH:mm')
+        : '';
+      lines.push(`[${role}]${time ? ` ${time}` : ''}`, exported.text ?? '', '');
+
+      const imageUris: unknown = exported.metadata?.imageUris;
+      if (Array.isArray(imageUris)) {
+        imageUris.forEach(() => lines.push('[图片]', ''));
+      }
+    }
+
+    const timestamp = format(new Date(), 'yyyy-MM-dd_HH-mm-ss');
+    const sanitizedTitle = session.title
+      .replace(/[^a-z0-9]/gi, '_')
+      .toLowerCase();
+    const filename = `chat_${sanitizedTitle}_${timestamp}.txt`;
+
+    await shareJsonData(lines.join('\n'), filename, 'text/plain');
+  } catch (error) {
+    console.error('Error exporting chat session as text:', error);
+    throw error;
+  }
+};
+
+/**
+ * 按格式导出**单个**会话（设置页「数据管理」用）。
+ *
+ * 刻意只接受 sessionId、不提供「全部会话」入口：设置页要保证导出的是
+ * 用户当前那一条主对话，不能把别的会话混进同一个文件里。
+ */
+export const exportChatSessionByFormat = async (
+  sessionId: string,
+  exportFormat: ChatExportFormat,
+): Promise<void> => {
+  return exportChatSessionsByFormat([sessionId], exportFormat);
+};
+
+/* ---------------- 多会话导出（可选条数 / 指定历史会话） ----------------
+   与单会话版共用同一份 DTO 与排版规则，区别只在「把多段拼进同一个文件」：
+     · json     → 顶层数组，元素结构与单会话导出一致（可被同一套代码读回）
+     · markdown → 每段一个 `# 标题`，段间空两行
+     · text     → 每段一个标题 + 分隔线，段间空两行
+   ids 的顺序即文件里的顺序（调用方负责按「最新在前」或用户选择排序）。 */
+
+const buildSessionExportData = (sessionData: {
+  session: any;
+  messages: Message[];
+  completionSettings: any;
+}) => {
+  const {session, messages, completionSettings} = sessionData;
+  return {
+    id: session.id,
+    title: session.title,
+    date: session.date,
+    messages: messages.map(toExportedMessage),
+    completionSettings: parseJsonOrNull(completionSettings?.settings) ?? {},
+    activePalId: session.activePalId,
+  };
+};
+
+/** Markdown 单段（与 exportChatSessionAsMarkdown 同一套排版） */
+const buildSessionMarkdown = (sessionData: {
+  session: any;
+  messages: Message[];
+}): string => {
+  const {session, messages} = sessionData;
+  const exportedAt = format(new Date(), 'yyyy-MM-dd HH:mm');
+  const title = session.title.replace(/\s+/g, ' ').trim();
+  const lines: string[] = [
+    `# ${title}`,
+    '',
+    `*Exported: ${exportedAt}*`,
+    '',
+    '---',
+    '',
+  ];
+  for (const msg of [...messages].reverse()) {
+    const exported = toExportedMessage(msg);
+    const role = exported.author === userId ? 'User' : 'Assistant';
+    lines.push(`### ${role}`, '', exported.text ?? '');
+    const imageUris: unknown = exported.metadata?.imageUris;
+    if (Array.isArray(imageUris)) {
+      imageUris.forEach(() => lines.push('', '_[image]_'));
+    }
+    lines.push('', '---', '');
+  }
+  return lines.join('\n');
+};
+
+/** 纯文本单段（与 exportChatSessionAsText 同一套排版） */
+const buildSessionText = (sessionData: {
+  session: any;
+  messages: Message[];
+}): string => {
+  const {session, messages} = sessionData;
+  const exportedAt = format(new Date(), 'yyyy-MM-dd HH:mm');
+  const title = session.title.replace(/\s+/g, ' ').trim();
+  const lines: string[] = [
+    title,
+    `导出时间：${exportedAt} · 共 ${messages.length} 条消息`,
+    '='.repeat(36),
+    '',
+  ];
+  for (const msg of [...messages].reverse()) {
+    const exported = toExportedMessage(msg);
+    const role = exported.author === userId ? '用户' : '助手';
+    const time = exported.createdAt
+      ? format(new Date(exported.createdAt), 'yyyy-MM-dd HH:mm')
+      : '';
+    lines.push(`[${role}]${time ? ` ${time}` : ''}`, exported.text ?? '', '');
+    const imageUris: unknown = exported.metadata?.imageUris;
+    if (Array.isArray(imageUris)) {
+      imageUris.forEach(() => lines.push('[图片]', ''));
+    }
+  }
+  return lines.join('\n');
+};
+
+/**
+ * 按格式导出**一批**会话到同一个文件。
+ *
+ * @param sessionIds 要导出的会话 id（顺序即文件内顺序）
+ * @param exportFormat markdown / json / text
+ */
+export const exportChatSessionsByFormat = async (
+  sessionIds: string[],
+  exportFormat: ChatExportFormat,
+): Promise<void> => {
+  if (!sessionIds.length) {
+    throw new Error('没有可导出的会话');
+  }
+
+  const collected: {
+    session: any;
+    messages: Message[];
+    completionSettings: any;
+  }[] = [];
+  for (const id of sessionIds) {
+    const data = await chatSessionRepository.getSessionById(id);
+    if (data) {
+      collected.push(data as any);
+    }
+  }
+  if (!collected.length) {
+    throw new Error('没有可导出的会话');
+  }
+
+  const timestamp = format(new Date(), 'yyyy-MM-dd_HH-mm-ss');
+  const single = collected.length === 1;
+
+  if (exportFormat === 'json') {
+    const payload = collected.map(buildSessionExportData);
+    const body = JSON.stringify(single ? payload[0] : payload, null, 2);
+    const filename = single
+      ? `chat_${collected[0].session.title
+          .replace(/[^a-z0-9]/gi, '_')
+          .toLowerCase()}_${timestamp}.json`
+      : `chats_${timestamp}.json`;
+    await shareJsonData(body, filename, 'application/json');
+    return;
+  }
+
+  if (exportFormat === 'markdown') {
+    const body = collected.map(buildSessionMarkdown).join('\n\n');
+    const filename = single
+      ? `chat_${collected[0].session.title
+          .replace(/[^a-z0-9]/gi, '_')
+          .toLowerCase()}_${timestamp}.md`
+      : `chats_${timestamp}.md`;
+    await shareJsonData(body, filename, 'text/markdown');
+    return;
+  }
+
+  const body = collected.map(buildSessionText).join('\n\n');
+  const filename = single
+    ? `chat_${collected[0].session.title
+        .replace(/[^a-z0-9]/gi, '_')
+        .toLowerCase()}_${timestamp}.txt`
+    : `chats_${timestamp}.txt`;
+  await shareJsonData(body, filename, 'text/plain');
 };
 
 /**

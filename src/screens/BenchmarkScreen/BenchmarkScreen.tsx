@@ -1,4 +1,4 @@
-import {View, ScrollView} from 'react-native';
+import {View, ScrollView, Alert} from 'react-native';
 import React, {useState, useCallback, useContext} from 'react';
 
 import {v4 as uuidv4} from 'uuid';
@@ -6,7 +6,8 @@ import {observer} from 'mobx-react';
 import RNDeviceInfo from 'react-native-device-info';
 import Slider from '@react-native-community/slider';
 import {SafeAreaView} from 'react-native-safe-area-context';
-import {Text, Card, ActivityIndicator, Icon} from 'react-native-paper';
+import {Text, Card, ActivityIndicator, Icon, IconButton} from 'react-native-paper';
+import {DrawerActions, useNavigation} from '@react-navigation/native';
 import {GlassButton as Button} from '../../components/GlassButton';
 
 import {submitBenchmark} from '../../api/benchmark';
@@ -14,6 +15,8 @@ import {submitBenchmark} from '../../api/benchmark';
 import {Menu, Dialog, Checkbox} from '../../components';
 
 import {Entrance} from '../../components/Entrance';
+import {SubHeader} from '../../components/SubHeader';
+import {cardRadius} from '../../theme/cards';
 import {useTheme} from '../../hooks';
 import {L10nContext} from '../../utils';
 import {t} from '../../locales';
@@ -90,8 +93,11 @@ export const BenchmarkScreen: React.FC = observer(() => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const theme = useTheme();
-  const styles = createStyles(theme);
+  // 界面风格不进 useTheme 的缓存键：必须显式取出 themeStyle 参与样式计算，
+  // 否则切换「液态玻璃 / MIUIX / 标准」时这一页会停在旧圆角、旧底色。
+  const styles = createStyles(theme, uiStore.themeStyle);
   const l10n = useContext(L10nContext);
+  const navigation = useNavigation();
 
   const handleSliderChange = (name: string, value: number) => {
     setSelectedConfig(prev => ({
@@ -103,17 +109,29 @@ export const BenchmarkScreen: React.FC = observer(() => {
 
   const handleModelSelect = async (model: Model) => {
     setShowModelMenu(false);
-    if (model.id !== modelStore.activeModelId) {
-      try {
-        await modelStore.selectModel(model);
-        setSelectedModel(model);
-      } catch (error) {
-        if (error instanceof Error) {
-          console.error('Model initialization error:', error);
-        }
-      }
-    } else {
+    if (model.id === modelStore.activeModelId) {
       setSelectedModel(model);
+      return;
+    }
+
+    try {
+      await modelStore.selectModel(model);
+      setSelectedModel(model);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      // 用户取消内存确认、或测试进行中拒绝热切换，都是预期流程而非故障：
+      // 之前这里走 console.error，开发版会弹一个 LogBox 红色小窗（即「小报错」）。
+      if (/cancelled by user|rejected: benchmark mode is active/i.test(message)) {
+        return;
+      }
+
+      // 真正的加载失败：给用户一个明确提示，日志降级为 log 避免 LogBox 遮挡
+      console.log('[benchmark] model init failed:', message);
+      Alert.alert(
+        l10n.benchmark.messages.modelLoadFailedTitle,
+        message || l10n.benchmark.messages.modelLoadFailedUnknown,
+      );
     }
   };
 
@@ -201,9 +219,11 @@ export const BenchmarkScreen: React.FC = observer(() => {
 
       benchmarkStore.addResult(result);
     } catch (error) {
-      if (error instanceof Error) {
-        console.error('Benchmark error:', error);
-      }
+      // 失败要有用户可见反馈(此前只 console.error,按钮静默恢复可点,
+      // 用户以为跑完了——审查 P1)
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error('Benchmark error:', error);
+      Alert.alert('基准测试失败', msg || '未知错误');
     } finally {
       clearInterval(memoryCheckInterval);
       setIsRunning(false);
@@ -310,6 +330,7 @@ export const BenchmarkScreen: React.FC = observer(() => {
         <Button
           mode="outlined"
           onPress={() => setShowModelMenu(true)}
+          disabled={isRunning}
           contentStyle={styles.modelSelectorContent}
           icon={({color}) => (
             <Icon source="chevron-down" size={24} color={color} />
@@ -331,6 +352,7 @@ export const BenchmarkScreen: React.FC = observer(() => {
             key={model.id}
             onPress={() => handleModelSelect(model)}
             label={model.name}
+            disabled={isRunning}
             leadingIcon={
               model.id === modelStore.activeModelId ? 'check' : undefined
             }
@@ -538,9 +560,26 @@ export const BenchmarkScreen: React.FC = observer(() => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
+      {/* 与其它二级页同构的玻璃顶栏。关掉 Drawer 原生 header 后，
+          右侧保留一个抽屉入口，避免这一页进得来出不去。 */}
+      <SubHeader
+        title={l10n.screenTitles.benchmark}
+        right={
+          <IconButton
+            icon="menu"
+            size={22}
+            iconColor={theme.colors.onSurface}
+            onPress={() => navigation.dispatch(DrawerActions.openDrawer())}
+            accessibilityLabel="打开侧边栏"
+          />
+        }
+      />
       <ScrollView style={styles.scrollView}>
         <Entrance index={0}>
-          <SurfaceCard paper elevation={0} style={styles.card}>
+          <SurfaceCard
+            elevation={0}
+            radius={cardRadius()}
+            style={styles.card}>
             <Card.Content>
               <DeviceInfoCard onDeviceInfo={handleDeviceInfo} />
               {renderModelSelector()}
@@ -644,7 +683,9 @@ export const BenchmarkScreen: React.FC = observer(() => {
                     onPress: handleConfirmDelete,
                   },
                 ]}>
-                <Text>{l10n.benchmark.dialogs.deleteResult.message}</Text>
+                <Text style={{textAlign: 'center'}}>
+                  {l10n.benchmark.dialogs.deleteResult.message}
+                </Text>
               </Dialog>
 
               <Dialog
@@ -664,7 +705,9 @@ export const BenchmarkScreen: React.FC = observer(() => {
                     onPress: handleConfirmDeleteAll,
                   },
                 ]}>
-                <Text>{l10n.benchmark.dialogs.clearAllResults.message}</Text>
+                <Text style={{textAlign: 'center'}}>
+                  {l10n.benchmark.dialogs.clearAllResults.message}
+                </Text>
               </Dialog>
 
               {renderShareDialog()}

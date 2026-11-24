@@ -5,6 +5,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import {basicModel} from '../../../../jest/fixtures/models';
 
 import {DownloadManager, DownloadCancelledError} from '../DownloadManager';
+import {__resetDownloadLocks} from '../downloadGuard';
 import {ensureNotificationPermission} from '../../../utils/androidPermission';
 
 jest.mock('../../../utils/androidPermission', () => ({
@@ -62,6 +63,8 @@ describe('DownloadManager', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // 每个用例独立：清掉全局在途表，避免上一例的未完成 Promise 影响下一例
+    __resetDownloadLocks();
 
     // Setup mock event emitter
     mockEventEmitter = {
@@ -150,6 +153,38 @@ describe('DownloadManager', () => {
 
     expect(onError).toHaveBeenCalledWith('model-1', expect.any(Error), 40);
     expect(downloadManager.isDownloading('model-1')).toBe(false);
+  });
+
+  it('并发 / 快速连点同一个目标文件，只启动一次原生下载', async () => {
+    // resolveDownloadUrl 是异步的：旧代码把 isDownloading 检查放在它之前、
+    // downloadJobs.set 放在它之后，三次并发都会通过检查 → 三次原生下载
+    // 写同一个 destination。现在由 downloadGuard 在同步阶段占位拦住。
+    NativeModules.DownloadModule.startDownload.mockResolvedValue({
+      downloadId: 'dedup123',
+    });
+
+    await Promise.all([
+      downloadManager.startDownload(basicModel, '/path/to/model.bin'),
+      downloadManager.startDownload(basicModel, '/path/to/model.bin'),
+      downloadManager.startDownload(basicModel, '/path/to/model.bin'),
+    ]);
+
+    expect(NativeModules.DownloadModule.startDownload).toHaveBeenCalledTimes(1);
+    expect(downloadManager.isDownloading('model-1')).toBe(true);
+  });
+
+  it('两个不同 model.id 指向同一份文件时也只下一次', async () => {
+    NativeModules.DownloadModule.startDownload.mockResolvedValue({
+      downloadId: 'dedup456',
+    });
+    const alias = {...basicModel, id: 'model-alias'};
+
+    await Promise.all([
+      downloadManager.startDownload(basicModel, '/path/to/shared.gguf'),
+      downloadManager.startDownload(alias, '/path/to/shared.gguf'),
+    ]);
+
+    expect(NativeModules.DownloadModule.startDownload).toHaveBeenCalledTimes(1);
   });
 
   it('starts a download on iOS', async () => {
@@ -616,7 +651,9 @@ describe('DownloadManager', () => {
     const offHostModel = {
       ...basicModel,
       id: 'off-host-model',
-      downloadUrl: 'https://evil.example.com/test/test-model-1',
+      // 现在下载目标有可信主机白名单，这里换成一个可信但非
+      // huggingface.co 的镜像，才测得到「不转发 token」这一点。
+      downloadUrl: 'https://hf-mirror.com/test/test-model-1',
     };
 
     await iosDownloadManager.startDownload(
@@ -637,7 +674,8 @@ describe('DownloadManager', () => {
     const offHostModel = {
       ...basicModel,
       id: 'off-host-model',
-      downloadUrl: 'https://evil.example.com/test/test-model-1',
+      // 同 iOS 用例：换成可信的非 HF 镜像
+      downloadUrl: 'https://hf-mirror.com/test/test-model-1',
     };
 
     await downloadManager.startDownload(
@@ -648,5 +686,21 @@ describe('DownloadManager', () => {
 
     const config = NativeModules.DownloadModule.startDownload.mock.calls[0][1];
     expect(config.authToken).toBeUndefined();
+  });
+
+  it('rejects a download whose host is not in the trusted list', async () => {
+    const offHostModel = {
+      ...basicModel,
+      id: 'evil-host-model',
+      downloadUrl: 'https://evil.example.com/test/test-model-1',
+    };
+
+    await expect(
+      downloadManager.startDownload(
+        offHostModel,
+        '/path/to/model.bin',
+        'secret-token',
+      ),
+    ).rejects.toThrow(/untrusted download host/i);
   });
 });

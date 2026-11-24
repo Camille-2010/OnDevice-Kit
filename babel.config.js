@@ -26,6 +26,11 @@ module.exports = function (api) {
           ]
         : []),
       ['@babel/plugin-proposal-decorators', {legacy: true}],
+      // 安全审查 S-06：release 生产包剥离 console.*（保留 error/warn 供排障），
+      // 去掉 640+ 处运行时日志开销与信息泄露面。dev / test / E2E 不受影响。
+      ...(envName === 'production' && !isE2E
+        ? [['transform-remove-console', {exclude: ['error', 'warn']}]]
+        : []),
       '@babel/plugin-transform-export-namespace-from', //Zod 4 uses modern JavaScript syntax (export * as) that needs to be transformed by Babel
       // 'react-native-reanimated/plugin', // this is not needed in 4.x
       'react-native-worklets/plugin', // must stay last

@@ -11,6 +11,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -181,6 +183,8 @@ class DownloadEngine(
             if (signal.stopped) call.cancel()
             return try {
                 call.execute().use { respond(it, offset) }
+            } catch (e: BlockedRedirectException) {
+                Attempt.Finished(if (signal.stopped) End.Stopped else End.Failed(e.message ?: "Redirect blocked"))
             } catch (e: SSLPeerUnverifiedException) {
                 Attempt.Finished(if (signal.stopped) End.Stopped else End.Failed(e.message ?: "TLS peer not verified"))
             } catch (e: IOException) {
@@ -320,6 +324,9 @@ class DownloadEngine(
 
     private fun storageError(e: IOException) = "Could not write the download: ${e.message}"
 
+    /** 重定向被护栏拦下：属于永久失败，不能按瞬时错误去退避重试。 */
+    class BlockedRedirectException(message: String) : IOException(message)
+
     private class StorageFailure(val error: IOException) : Exception(error)
 
     private inline fun <T> storage(block: () -> T): T =
@@ -365,7 +372,67 @@ class DownloadEngine(
         val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .readTimeout(60, TimeUnit.SECONDS)
+                .addInterceptor(redirectGuard)
                 .build()
+        }
+
+        /**
+         * 重定向护栏：
+         *
+         * OkHttp 默认跟随 3xx，且跟随之后**不再回头看**目标主机是否可信。
+         * 初始 URL 在 JS 层已经过 https + 可信主机白名单校验，但只要上游
+         * 返回一个 302，就能把下载引到任意主机（`gh-proxy.com` 这类开放
+         * 代理更是天然放大器）——等于白名单形同虚设。
+         *
+         * 这里回溯 OkHttp 的 `priorResponse` 链，逐跳校验**重定向目标**：
+         *   1. 必须仍是 https（禁止降级明文）；
+         *   2. 主机要么与原始主机相同，要么落在下方 CDN 白名单内。
+         * 初始请求本身不在此校验范围（它已由 JS 白名单把关，也兼容用户
+         * 自填的自定义下载源）。
+         */
+        private val TRUSTED_CDN_HOSTS = listOf(
+            "huggingface.co",
+            "hf.co",
+            "hf-mirror.com",
+            "modelscope.cn",
+            "aliyuncs.com",
+            "github.com",
+            "githubusercontent.com",
+            "gh-proxy.com",
+            "ghproxy.com",
+            "ghproxy.net",
+            "jsdelivr.net",
+        )
+
+        private fun isTrustedCdnHost(host: String): Boolean {
+            val h = host.lowercase()
+            return TRUSTED_CDN_HOSTS.any { h == it || h.endsWith(".$it") }
+        }
+
+        private val redirectGuard = Interceptor { chain ->
+            val origin: HttpUrl = chain.request().url
+            val response = chain.proceed(chain.request())
+            // 收集所有"重定向目的地"：最终 URL + 链上每一跳的请求 URL
+            // （OkHttp 的 priorResponse 保存的是上一跳响应，其 request 即
+            // 上一跳请求 URL；origin 自身跳过）。
+            val destinations = LinkedHashSet<HttpUrl>()
+            destinations.add(response.request.url)
+            var prior = response.priorResponse
+            while (prior != null) {
+                val u = prior.request.url
+                if (u != origin) destinations.add(u)
+                prior = prior.priorResponse
+            }
+            for (target in destinations) {
+                if (target == origin) continue
+                if (!target.isHttps) {
+                    throw BlockedRedirectException("Redirect downgraded to plaintext: ${target.host}")
+                }
+                if (target.host != origin.host && !isTrustedCdnHost(target.host)) {
+                    throw BlockedRedirectException("Redirect to untrusted host blocked: ${target.host}")
+                }
+            }
+            response
         }
 
         @Volatile

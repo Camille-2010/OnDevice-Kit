@@ -20,7 +20,7 @@
  *   · 返回的是**真·Animated 动画对象**，parallel / sequence / stop 全部兼容
  *   · `duration: 1` 走 requestAnimationFrame 路径 → **回调仍是异步的**，
  *     和真动画同语义，不会出现「render 期间 setState」。
- *     ⚠️ 不要用 duration: 0 —— RN 会把它当同步路径，回调当场触发，更危险。
+ *     不要用 duration: 0 —— RN 会把它当同步路径，回调当场触发，更危险。
  *   · 视觉上 1ms 等于没有动画
  */
 import {Animated} from 'react-native';

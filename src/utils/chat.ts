@@ -116,7 +116,7 @@ export function convertToChatMessages(
   /**
    * 最多携带几个「带图用户消息」的图片。
    *
-   * ⚠️ 这个参数直接决定「旧对话能不能接着用」：
+   * 这个参数直接决定「旧对话能不能接着用」：
    * mtmd 每张图最多编码 image_max_tokens（默认 512）个 token，而每次
    * 发消息都会重建完整消息列表 —— 如果历史里每条带图消息都原样带上
    * image_url，恢复旧会话/模型重载后就要**把所有历史图片重新编码一遍**
@@ -128,7 +128,21 @@ export function convertToChatMessages(
    */
   maxImageTurns: number = 2,
 ): ChatMessage[] {
-  const groups: ChatMessage[][] = messages
+  // 入参约定是「新 → 旧」（store 里用 `messages.unshift` 插新消息），
+  // 下面的 `groups.reverse()` 依赖这个约定。旧实现没有任何断言，调用方
+  // 一旦误传升序数组，整段历史会被反向拼接（模型看到的是倒放的对话）。
+  // 这里按 createdAt 显式校正一次，把这个隐式约定变成显式行为。
+  const firstAt = (messages[0] as any)?.createdAt;
+  const lastAt = (messages[messages.length - 1] as any)?.createdAt;
+  const ordered =
+    messages.length > 1 &&
+    typeof firstAt === 'number' &&
+    typeof lastAt === 'number' &&
+    firstAt < lastAt
+      ? [...messages].reverse()
+      : messages;
+
+  const groups: ChatMessage[][] = ordered
     .filter(message => {
       if (message.type === 'assistant_turn') {
         // Include any AssistantTurn whose steps array is non-empty.
@@ -293,7 +307,22 @@ export async function applyChatTemplate(
       }) as string;
     }
   } catch (error) {
-    console.error('Error applying chat template:', error); // TODO: handle error
+    console.error('Error applying chat template:', error);
+    // 兜底：模板引擎（Nunjucks / llama.cpp）失败时退化成正文字拼接。
+    // 旧实现直接返回一个空格，等于把空 prompt 发给模型，用户只会看到
+    // 「答非所问」却看不出哪里出错。
+    try {
+      const lines = messages.map(msg => {
+        const text = Array.isArray(msg.content)
+          ? msg.content.find(part => part.type === 'text')?.text || ''
+          : msg.content;
+        return `${msg.role}: ${text}`;
+      });
+      formattedChat = lines.join('\n');
+      console.warn('[chat] 模板应用失败，已退化为正文字拼接（长度 %d）', lines.join('\n').length);
+    } catch {
+      /* 连拼接都失败就保持 undefined，由下面返回最小占位 */
+    }
   }
 
   return formattedChat || ' ';

@@ -398,7 +398,7 @@ export const ModelCard: React.FC<ModelCardProps> = observer(
               <TrashIcon width={16} height={16} stroke={theme.colors.error} />
             </GlassIconButton>
             {/*
-              2026-10-19：移除标题行的 `!` 详情按钮（原 testID=expand-details-button）。
+              移除标题行的 `!` 详情按钮（原 testID=expand-details-button）。
               它和卡片底部的 model-info-button 是同一个 openModelInfo，
               两个入口重复。保留底部那个即可。
             */}
@@ -685,7 +685,7 @@ export const ModelCard: React.FC<ModelCardProps> = observer(
                 const chipKind: ReturnType<typeof getModelKind> =
                   modelCaps.vision === 'yes' ? 'vision' : kind;
                 // 玻璃色调 + 文字色成套：视觉=绿、文本=蓝、投影=琥珀、语音=青。
-                // 背景由玻璃胶囊 tint 提供（2026-10-22 用户要求），
+                // 背景由玻璃胶囊 tint 提供，
                 // 文字保留同色系深/浅色保证在彩玻璃上可读。
                 const chipTone =
                   chipKind === 'vision'
@@ -816,7 +816,7 @@ export const ModelCard: React.FC<ModelCardProps> = observer(
   },
 );
 
-/** 元信息 chips 里的日期：2026-10-17 */
+/** 元信息 chips 里的日期：*/
 function formatDateChip(ts: number): string {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) {

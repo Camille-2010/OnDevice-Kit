@@ -164,12 +164,13 @@ describe('KokoroEngine', () => {
         promise: Promise.resolve({statusCode: 500, bytesWritten: 0}),
         jobId,
       });
-      (RNFS.downloadFile as jest.Mock)
-        .mockImplementationOnce(okDownload) // model.onnx succeeds
-        // tokenizer 会依次试 ModelScope / HF 镜像 / HF 官方，三次都失败才抛错
-        .mockImplementationOnce(fail(2))
-        .mockImplementationOnce(fail(3))
-        .mockImplementationOnce(fail(4));
+      // 按 URL 判定成败，而不是按调用序号：tokenizer.json 现在还有
+      // /raw/main/ 小文本兜底候选，候选数会随选源策略变化。用序号 mock 时
+      // 多出来的候选会落到上一个用例遗留的成功实现上，测试误判为「没抛错」。
+      (RNFS.downloadFile as jest.Mock).mockImplementation(
+        ({fromUrl}: {fromUrl: string}) =>
+          fromUrl.includes('tokenizer.json') ? fail(2)() : okDownload(),
+      );
 
       await expect(new KokoroEngine().downloadModel()).rejects.toThrow(
         /HTTP 500/,

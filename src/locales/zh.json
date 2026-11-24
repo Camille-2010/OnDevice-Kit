@@ -92,6 +92,8 @@
     "autoOffloadLoadDescription": "当 App 在后台时自动卸载模型",
     "autoNavigateToChat": "自动导航到聊天",
     "autoNavigateToChatDescription": "开始加载时自动跳转至聊天页面。",
+    "backgroundKeepAlive": "后台留存",
+    "backgroundKeepAliveDescription": "开启后用一条静默常驻通知把 App 留在后台，切换应用或锁屏时不容易被系统杀掉。关闭则完全不使用后台服务。",
     "appSettings": "App设置",
     "language": "语言",
     "darkMode": "深色模式",
@@ -223,7 +225,20 @@
       "statusOwned": "已购买",
       "statusUnlocking": "正在解锁",
       "link": "登录以在其他设备上使用"
-    }
+    },
+    "memoryScopeChat": "对话模型",
+    "memoryScopeSpeech": "语音合成",
+    "memoryChatReloadNotice": "改动后需要重新加载对话模型才生效。",
+    "idleReleaseNever": "不释放",
+    "idleReleaseMinutes": "{{count}} 分钟",
+    "ttsIdleTitle": "语音引擎闲置释放",
+    "ttsIdleDescription": "朗读结束后超过设定时间就把语音模型从内存里放掉。语音合成引擎常驻约 300–700MB；下次朗读需重新加载（低端机约 2–5 秒）。",
+    "memoryFreeSection": "立即释放",
+    "memoryFreeDescription": "不等闲置计时，马上把没在用的本地模型从内存里放掉：语音合成、变声、语音克隆、图像增强的模型都算在内，正在运行的任务会被跳过。对话模型不在这里释放，由「模型加载」页控制。",
+    "memoryFreeButton": "释放常驻模型",
+    "memoryFreeNothing": "当前没有可释放的常驻模型。",
+    "memoryFreeDone": "已释放 {{count}} 个常驻模型。",
+    "memoryFreeFailed": "释放失败：{{reason}}"
   },
   "memory": {
     "shortWarning": "内存警告",
@@ -239,6 +254,9 @@
       "multimodalWarningMessage": "此设备可能没有足够的资源运行多模态模型，加载可能导致不稳定；仍要继续吗？",
       "combinedWarningTitle": "性能警告",
       "combinedWarningMessage": "此模型可能超过可用内存，且此设备可能没有足够的资源运行多模态模型，加载可能导致不稳定；仍要继续吗？",
+      "modelTooBigTitle": "模型太大，无法加载",
+      "modelTooBigMessage": "这个 {{size}} 的模型超过手机内存，主对话跑不动。可到「磁盘推理」继续使用。",
+      "goDiskInfer": "去磁盘推理",
       "cancel": "取消",
       "continue": "继续"
     }
@@ -532,14 +550,37 @@
     "supportProject": "支持项目",
     "supportProjectDescription": "OnDevice Kit 基于开源项目 PocketPal AI 构建。下面的 Star 指向**上游开源仓库**（原版 PocketPal AI 的源码），并不是 OnDevice Kit 自己的仓库：",
     "githubButton": "在 GitHub 上给上游项目点个 Star",
+    "openSource": "开源与源码",
+    "openSourceNote": "说明：本项目仅开放了一部分——技术路线与源代码；其余内容未公开。",
+    "ourRepoLabel": "OnDevice Kit（本应用）· 公开",
+    "ourRepoButton": "打开我们的公开仓库",
+    "upstreamRepoLabel": "PocketPal AI（上游原始项目）",
+    "upstreamRepoButton": "打开上游原始源码",
     "orBy": "或通过",
     "versionCopiedTitle": "版本已复制",
     "versionCopiedDescription": "版本信息已复制到剪贴板",
     "privacyPolicy": "隐私政策",
     "termsOfService": "服务条款",
+    "legalSectionLabel": "协议与清单",
+    "termsCardHint": "含免责声明与个人信息处理规则",
+    "personalInfoTitle": "个人信息收集清单",
+    "personalInfoHint": "查看本应用实际收集的信息类型与用途",
+    "contactLabel": "联系我们",
+    "contactHint": "使用中遇到问题、想提建议，或想了解最新版本与使用教程，都可以通过下面的方式找到我们。官网入口短按打开、长按可复制网址。",
+    "qqGroupButton": "加入 QQ 交流群",
+    "officialSiteButton": "访问官方网站",
+    "siteCopiedTitle": "网址已复制",
+    "siteCopiedDescription": "官方网站地址已复制到剪贴板",
     "tour": "导览",
     "tourDescription": "重新观看欢迎页面，了解 OnDevice Kit 提供的功能。",
-    "showIntroButton": "再看一次介绍"
+    "showIntroButton": "再看一次介绍",
+    "cloudStatusTitle": "云端 CloudBase",
+    "cloudTapToTest": "点按检测连通性",
+    "cloudTesting": "检测中…",
+    "cloudNotConfigured": "未配置",
+    "cloudOkAnonymous": "已连通 · 未登录",
+    "cloudOkLoggedIn": "已连通 · 已登录",
+    "cloudFailed": "连接失败"
   },
   "feedback": {
     "title": "发送反馈",
@@ -811,7 +852,11 @@
       "gatedModelIndicator": "需要令牌",
       "tokenRequired": "此模型需要 Hugging Face 访问令牌",
       "searchErrorHint": "您的 Hugging Face API 令牌无效或已过期；如果要继续搜索，请在设置中删除令牌或禁用令牌验证。",
-      "disableAndRetry": "禁用令牌并重试"
+      "disableAndRetry": "禁用令牌并重试",
+      "paste": "粘贴",
+      "pasteEmpty": "剪贴板里没有文本",
+      "savedVerified": "已保存并验证（账户：{{username}}）",
+      "savedUnverified": "已保存，但暂时无法验证：{{reason}}"
     },
     "modelSettingsSheet": {
       "modelSettings": "模型设置",
@@ -988,8 +1033,22 @@
         "benchmark": "基准测试",
         "settings": "设置",
         "appInfo": "关于",
+        "devTools": "问题反馈",
         "testCompletion": "测试完成"
       },
+      "menuDescriptions": {
+        "chat": "聊天问答，多轮上下文",
+        "models": "导入与管理本地模型",
+        "benchmark": "跑分测试，评估设备推理速度",
+        "settings": "界面、推理与偏好",
+        "appInfo": "版本、协议与联系我们",
+        "devTools": "抓取日志，反馈问题"
+      },
+      "brandSubtitle": "本地 AI 工具箱",
+      "sectionFeatures": "功能",
+      "sectionRecent": "最近对话",
+      "emptySessionsTitle": "还没有对话记录",
+      "emptySessionsHint": "开始一段对话后，会显示在这里",
       "deleteChatTitle": "删除聊天",
       "deleteChatMessage": "确定要删除这个聊天记录吗？",
       "select": "选择",
@@ -1017,6 +1076,25 @@
       },
       "pin": "置顶",
       "unpin": "取消置顶"
+    },
+    "feedback": {
+      "title": "问题反馈",
+      "introTitle": "遇到问题了？",
+      "intro": "如果使用中出错，可以生成一份诊断报告发给我们。报告只包含应用版本、平台和错误摘要，不会包含你的聊天内容、文件、账号、网络地址或任何密钥。",
+      "privacyTitle": "收集范围",
+      "privacyCollected": "会收集：应用版本、运行平台、错误/警告摘要。",
+      "privacyExcluded": "绝不收集：聊天内容、模型输入输出、文件、账号信息、设备标识、网络地址、密钥或令牌。",
+      "previewTitle": "诊断报告",
+      "emptyPreview": "还没有生成报告，点「生成报告」试试。",
+      "generate": "生成报告",
+      "copy": "复制报告",
+      "clear": "清空日志",
+      "copied": "报告已复制到剪贴板",
+      "cleared": "日志已清空",
+      "count": "共 {{total}} 条（错误 {{errors}} / 警告 {{warnings}}）",
+      "channelTitle": "发送给我们",
+      "channelHint": "加入反馈群后，把报告粘贴发送即可。",
+      "joinGroup": "加入 QQ 群"
     },
     "usageStats": {
       "tooltip": {
@@ -1353,7 +1431,9 @@
       "testWarning": "注意：较大的模型可能需要 2-5 分钟进行测试，且一旦开始就无法中断。",
       "keepScreenOpen": "请保持此界面打开。",
       "initializingModel": "正在初始化模型...",
-      "modelMaxValue": "(最大值: {{maxValue}})"
+      "modelMaxValue": "(最大值: {{maxValue}})",
+      "modelLoadFailedTitle": "模型加载失败",
+      "modelLoadFailedUnknown": "模型未能加载，请换一个模型或重试。"
     },
     "dialogs": {
       "advancedSettings": {

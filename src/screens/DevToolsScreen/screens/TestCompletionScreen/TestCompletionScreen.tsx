@@ -7,6 +7,7 @@ import {JinjaFormattedChatResult} from 'llama.rn';
 import {CompletionParams} from '../../../../utils/completionTypes';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {SafeAreaView} from 'react-native-safe-area-context';
+import {useNavigation} from '@react-navigation/native';
 import {
   Text,
   Card,
@@ -18,6 +19,7 @@ import {
   TextInput,
 } from 'react-native-paper';
 import {GlassButton as Button} from '../../../../components/GlassButton';
+import {SubHeader} from '../../../../components/SubHeader';
 
 import {Menu} from '../../../../components';
 
@@ -140,6 +142,9 @@ type TestId =
   | 'grammarTriggers';
 
 export const TestCompletionScreen: React.FC = observer(() => {
+  // 页面内 SubHeader 的返回按钮要 navigation.goBack()，但此前从未声明
+  // navigation（TS2304）。补上 hook 即可（该页不进 bundle，仅离线调试用）。
+  const navigation = useNavigation();
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [selectedModel, setSelectedModel] = useState<Model | null>(null);
   const [isRunning, setIsRunning] = useState(false);
@@ -1205,8 +1210,12 @@ export const TestCompletionScreen: React.FC = observer(() => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
+      <SubHeader
+        title="补全测试"
+        onBack={() => navigation.goBack()}
+      />
       <ScrollView style={styles.scrollView}>
-        <SurfaceCard paper elevation={0} style={styles.card}>
+        <SurfaceCard elevation={0} style={styles.card}>
           <Card.Content>
             <Text variant="titleLarge" style={styles.title}>
               Completion Test Suite

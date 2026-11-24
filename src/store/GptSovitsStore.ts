@@ -2,6 +2,7 @@ import {makeAutoObservable, runInAction} from 'mobx';
 import {makePersistable} from 'mobx-persist-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
+import * as RNFS from '@dr.pogodin/react-native-fs';
 
 import {
   bytesToBase64,
@@ -10,23 +11,25 @@ import {
   stopPcmPlayback,
 } from '../services/tts/cloudPlayer';
 import {parseWav} from '../services/gptsovits/wav';
+import {base64ToBytes} from '../services/audio/wavPlayback';
 import {
-  assessDevicePerf,
-  tierFromRtf,
-  PerfAssessment,
-  RtfMeasurement,
-} from '../services/gptsovits/devicePerf';
+  downloadVoiceResultToPublic,
+  peekVoiceResultTemp,
+  saveVoiceResultTemp,
+} from '../services/audio/voiceResultCache';
+import {notifyVoiceError} from '../utils/voiceErrorNotify';
+import type {RtfMeasurement} from '../services/gptsovits/devicePerf';
 
 /**
- * GPT-SoVITS 引擎。
+ * GPT-SoVITS 云端引擎（api_v2 遥控）。
  *
- * 【两种形态】
- *  · 远程引擎（现在就真的能用）：GPT-SoVITS 跑在电脑 / 服务器上，
- *    手机通过官方 api_v2（默认 9880）做检测 / 切权重 / 合成，
- *    通过内置 WebView 打开 9872 的 Gradio 推理网页。
- *  · 本机安装（界面骨架已就位）：把 Python + Torch 运行时装进手机
- *    这条链路需要原生层支持，对应「安装流程 / 时间轴」那段 UI，
- *    当前标注「待接入」，按钮不造假、一律禁用。
+ * 本 store 只负责**云端**这一条链路：GPT-SoVITS 跑在电脑 / 服务器上，
+ * 手机通过官方 api_v2（默认 9880）做检测 / 切权重 / 合成，并可通过内置
+ * WebView 打开 9872 的 Gradio 推理网页。音色、语言、角色数量都不受手机
+ * 算力限制，但需要服务端在线。
+ *
+ * 【本机离线】跑在另一条链路：GsvOnnxStore（「端侧 ONNX（本机推理）」页），
+ * 与本 store 互不依赖；旧的「本地引擎」模式（复用内置 TTS）已随页面整合移除。
  *
  * 【api_v2 用到的接口】（全部真实请求）
  *  GET  /                  → 存活检测（任意 2xx 即在线）
@@ -36,9 +39,6 @@ import {
  */
 
 export type GsvStatus = 'idle' | 'checking' | 'online' | 'offline';
-
-/** 推理跑在哪：本地神经网络引擎，还是云端 GPT-SoVITS 服务端 */
-export type GsvMode = 'local' | 'cloud';
 
 /** 一个「角色包」= 参考音频 + 参考文本，服务端按它出对应音色 */
 export interface GsvRole {
@@ -76,8 +76,6 @@ export class GptSovitsStore {
   /** 本机保存的角色包 */
   roles: GsvRole[] = [];
   activeRoleId: string | null = null;
-  /** 推理跑在哪（Mini ONNX 页的本地/云端切换） */
-  mode: GsvMode = 'cloud';
 
   // ── 运行态 ──
   apiStatus: GsvStatus = 'idle';
@@ -88,10 +86,7 @@ export class GptSovitsStore {
   isSynthesizing = false;
   /** 终端日志（真实操作记录，环形保留 120 条） */
   logs: string[] = [];
-  /** 设备性能静态预判（真实信号采集） */
-  perf: PerfAssessment | null = null;
-  /** RTF 实测：本地/云端各保留最后一次 */
-  localRtf: RtfMeasurement | null = null;
+  /** 云端 RTF 实测：请求发出到拿到音频的耗时 ÷ 音频时长 */
   cloudRtf: RtfMeasurement | null = null;
 
   constructor() {
@@ -110,7 +105,6 @@ export class GptSovitsStore {
         'sovitsWeightPath',
         'roles',
         'activeRoleId',
-        'mode',
       ],
       storage: AsyncStorage,
     });
@@ -144,81 +138,16 @@ export class GptSovitsStore {
   setSovitsWeightPath(v: string) {
     this.sovitsWeightPath = v.trim();
   }
-  setMode(m: GsvMode) {
-    this.mode = m;
-    runInAction(() => {
-      this.error = null;
-    });
-    this.log(`切换到${m === 'local' ? '本地引擎' : '云端 GPT-SoVITS'}`);
-  }
 
-  // ── 设备性能 ──
-
-  /** 采集真实性能信号做静态预判 */
-  async refreshPerf(): Promise<void> {
-    try {
-      const perf = await assessDevicePerf();
-      runInAction(() => {
-        this.perf = perf;
-      });
-      this.log(`性能预判：${perf.verdict}`);
-    } catch (e: any) {
-      this.log(`性能预判失败：${e?.message ?? e}`);
-    }
-  }
-
-  /**
-   * 本地模式能不能流畅用的**最终结论**。
-   *
-   * 优先级：实测 RTF > 静态预判 —— 实测是这台机器上真跑出来的，最可信。
-   */
-  get localVerdict(): {tier: string; text: string; basedOn: string} {
-    if (this.localRtf) {
-      const tier = tierFromRtf(this.localRtf.rtf);
-      return {
-        tier,
-        text:
-          tier === 'fast'
-            ? `实测 RTF ${this.localRtf.rtf.toFixed(2)}（快于实时）→ 本地跑得动`
-            : tier === 'usable'
-              ? `实测 RTF ${this.localRtf.rtf.toFixed(
-                  2,
-                )}（接近实时）→ 能跑，但合成时要等一下`
-              : `实测 RTF ${this.localRtf.rtf.toFixed(
-                  2,
-                )}（慢于实时）→ 建议改用云端`,
-        basedOn: '实测',
-      };
-    }
-    if (this.perf) {
-      return {
-        tier: this.perf.tier,
-        text: this.perf.verdict,
-        basedOn: '设备预判（还没实测）',
-      };
-    }
-    return {
-      tier: 'unknown',
-      text: '先点「检测本机性能」，再跑一次合成给出结论',
-      basedOn: '未评估',
-    };
-  }
-
-  /** 记录一次 RTF 实测（本地/云端分开存） */
+  /** 记录一次云端 RTF 实测 */
   recordRtf(m: RtfMeasurement) {
     runInAction(() => {
-      if (m.source === 'local-onnx') {
-        this.localRtf = m;
-      } else {
-        this.cloudRtf = m;
-      }
+      this.cloudRtf = m;
     });
     this.log(
-      `${m.source === 'local-onnx' ? '本地' : '云端'}实测 RTF ${m.rtf.toFixed(
-        2,
-      )}（耗时 ${(m.elapsedMs / 1000).toFixed(1)}s / 音频 ${(
-        m.audioMs / 1000
-      ).toFixed(1)}s）`,
+      `云端实测 RTF ${m.rtf.toFixed(2)}（耗时 ${(m.elapsedMs / 1000).toFixed(
+        1,
+      )}s / 音频 ${(m.audioMs / 1000).toFixed(1)}s）`,
     );
   }
 
@@ -423,12 +352,14 @@ export class GptSovitsStore {
       runInAction(() => {
         this.error = '请先填写服务地址并检测连接';
       });
+      notifyVoiceError('语音合成失败', '请先填写服务地址并检测连接');
       return false;
     }
     if (!input) {
       runInAction(() => {
         this.error = '请输入要合成的文本';
       });
+      notifyVoiceError('语音合成失败', '请输入要合成的文本');
       return false;
     }
     if (!this.refAudioPath.trim()) {
@@ -436,6 +367,10 @@ export class GptSovitsStore {
         this.error =
           '缺少参考音频：填一个服务端可见的音频路径，或先选一个角色包';
       });
+      notifyVoiceError(
+        '语音合成失败',
+        '缺少参考音频：填一个服务端可见的音频路径，或先选一个角色包',
+      );
       return false;
     }
 
@@ -450,6 +385,32 @@ export class GptSovitsStore {
     });
     this.log(`合成「${input.slice(0, 16)}${input.length > 16 ? '…' : ''}」`);
     const ttsStartedAt = Date.now();
+
+    // 2026-11-18 用户要求：相同文本+参数 → 直接播放上一次的合成结果
+    // （不重复调用云端接口）
+    const cacheKey = `gsv-cloud|${input}|${this.refAudioPath.trim()}|${this.promptText.trim()}|${this.textLang}|${this.speed}`;
+    const cachedPath = peekVoiceResultTemp('gsv-cloud', cacheKey);
+    if (cachedPath) {
+      try {
+        const b64 = await RNFS.readFile(cachedPath, 'base64');
+        const bin = base64ToBytes(b64);
+        const wav = parseWav(bin);
+        const pcm = bin.subarray(
+          wav.dataOffset,
+          wav.dataOffset + wav.dataLength,
+        );
+        await playPcmBase64(bytesToBase64(pcm), wav.sampleRate, wav.channels);
+        this.log('相同文本，直接播放上一次的合成结果');
+        // ⚠️ 提前 return 跳过了下方 try/finally，isSynthesizing 必须在这里复位，
+        // 否则「合成中…」会永远卡住
+        runInAction(() => {
+          this.isSynthesizing = false;
+        });
+        return true;
+      } catch {
+        // 缓存读取失败 → 当作未命中，走正常云端合成
+      }
+    }
 
     try {
       const res = await axios.post(
@@ -504,6 +465,10 @@ export class GptSovitsStore {
         at: Date.now(),
       });
 
+      // 2026-11-18 用户要求：临时 WAV 落盘（同文本复用 + 下载按钮的数据源；
+      // 下一次合成不同文本时上一份自动删除）。缓存写失败绝不拦播放主流程。
+      await saveVoiceResultTemp('gsv-cloud', cacheKey, bytes).catch(() => {});
+
       await playPcmBase64(bytesToBase64(pcm), wav.sampleRate, wav.channels);
       this.log('播放开始');
       return true;
@@ -515,12 +480,41 @@ export class GptSovitsStore {
       runInAction(() => {
         this.error = msg;
       });
+      notifyVoiceError('语音合成失败', msg);
       this.log(`合成失败：${msg}`);
       return false;
     } finally {
       runInAction(() => {
         this.isSynthesizing = false;
       });
+    }
+  }
+
+  // ── 语音下载（复制预模糊缓存 WAV 到公共 Download 目录，文件管理可见） ──
+
+  /** 下载上一次合成的语音（同 feature 复用临时文件；不同文本自动清旧）。 */
+  async downloadTtsResult(): Promise<string | null> {
+    try {
+      const dest = await downloadVoiceResultToPublic(
+        'gsv-cloud',
+        'OnDeviceKit-GSV',
+      );
+      if (dest) {
+        this.log(`语音已下载：${dest}`);
+      } else {
+        runInAction(() => {
+          this.error = '还没有可下载的合成结果';
+        });
+        notifyVoiceError('语音下载失败', '还没有可下载的合成结果，先合成一次');
+      }
+      return dest;
+    } catch (e: any) {
+      const msg = e?.message ?? '下载失败';
+      runInAction(() => {
+        this.error = msg;
+      });
+      notifyVoiceError('语音下载失败', msg);
+      return null;
     }
   }
 

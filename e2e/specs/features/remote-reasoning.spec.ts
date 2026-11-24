@@ -18,7 +18,8 @@
  *
  * Environment:
  *   E2E_LLAMACPP_SERVER_URL - server base URL
- *                             (default http://192.168.0.92:8080)
+ *                             (default http://127.0.0.1:8080;
+ *                             set via env to a LAN address for device runs)
  *   E2E_LLAMACPP_MODEL_HINT - partial model name to find in pickers
  *                             (default "Qwen3-1.7B")
  *
@@ -49,7 +50,7 @@ declare const driver: WebdriverIO.Browser;
 declare const browser: WebdriverIO.Browser;
 
 const SERVER_URL =
-  process.env.E2E_LLAMACPP_SERVER_URL || 'http://192.168.0.92:8080';
+  process.env.E2E_LLAMACPP_SERVER_URL || 'http://127.0.0.1:8080';
 const MODEL_HINT = process.env.E2E_LLAMACPP_MODEL_HINT || 'Qwen3-1.7B';
 
 /**

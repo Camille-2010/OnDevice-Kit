@@ -14,6 +14,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import MaskedView from '@react-native-masked-view/masked-view';
 import {createStyles} from './styles';
 import {motionTiming} from '../../utils/disableMotion';
+import {TRANSITION} from '../../theme/motion';
 
 // Enable LayoutAnimation for Android
 if (
@@ -49,15 +50,16 @@ export const ResponseBubble: React.FC<ResponseBubbleProps> = ({children}) => {
   // Toggle between partial and expanded states
   const toggleState = () => {
     // Configure layout animation
+    // update 原来是 Types.spring + springDamping 0.85
+    //（欠阻尼，收尾会弹）。统一换成无过冲曲线 + M3 官方 400ms 进入档。
     LayoutAnimation.configureNext({
-      duration: 300,
+      duration: TRANSITION.subPage,
       create: {
         type: LayoutAnimation.Types.easeInEaseOut,
         property: LayoutAnimation.Properties.opacity,
       },
       update: {
-        type: LayoutAnimation.Types.spring,
-        springDamping: 0.85,
+        type: LayoutAnimation.Types.easeInEaseOut,
       },
     });
 
@@ -97,12 +99,15 @@ export const ResponseBubble: React.FC<ResponseBubbleProps> = ({children}) => {
 
   // Auto-scroll to the bottom when content changes
   useEffect(() => {
-    if (isScrollable && scrollViewRef.current) {
-      // Use a longer timeout to ensure content is fully rendered
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({animated: true});
-      }, 100);
+    if (!(isScrollable && scrollViewRef.current)) {
+      return;
     }
+    // Use a longer timeout to ensure content is fully rendered
+    const timer = setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({animated: true});
+    }, 100);
+    // 卸载 / 依赖变化时清掉，避免在已卸载的 ref 上调用 scrollToEnd
+    return () => clearTimeout(timer);
   }, [children, isScrollable]);
 
   return (

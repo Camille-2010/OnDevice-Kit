@@ -1,7 +1,7 @@
 /**
  * On-device GPT-SoVITS v2 inference pipeline (ONNX).
  *
- * Role packs are precomputed on PC (F:/gsv-minimal/export_pack.py): the
+ * Role packs are precomputed on PC (export_pack.py in the GSV toolchain): the
  * reference audio's ssl codes, spectrogram and reference-text BERT features
  * are frozen into the pack, so the device only runs four models:
  *   bert.onnx -> gpt_encoder.onnx -> gpt_step.onnx (autoregressive loop)
@@ -15,6 +15,7 @@
 import {f16ToF32Array, f32ToF16Array} from './half';
 import {encodeForBert, parseVocab, type BertVocab} from './wordpiece';
 import {g2pChinese, phonesToIds} from './g2pChinese';
+import {correctPolyphones, type G2pwTables} from './g2pw';
 import {asInt64LE, asUint16LE, bytesOf} from './packBinary';
 
 // ── ORT adapter ──
@@ -69,6 +70,8 @@ export interface GsvModelPaths {
   gptEncoder: string;
   gptStep: string;
   sovits: string;
+  /** 可选：G2PW int8 消歧模型（多音字神经修正层） */
+  g2pw?: string;
 }
 
 export interface GsvSynthOptions {
@@ -88,7 +91,9 @@ export interface GsvSynthResult {
 }
 
 const EOS_TOKEN = 1024;
-const TOPK = 50;
+// 导出图返回 top-50 logits；官方 WebUI 采样用 top_k=15——
+// 只在头部 15 个里采样，显著降低随机波动（跑调/语速不稳的来源）
+const TOPK = 15;
 const BERT_DIM = 1024;
 
 export class GsvPipeline {
@@ -99,11 +104,17 @@ export class GsvPipeline {
     sovits: OrtSessionLike;
   } | null = null;
 
+  private g2pwSession: OrtSessionLike | null = null;
+
   constructor(
     private readonly adapter: OrtAdapter,
     private readonly paths: GsvModelPaths,
     private readonly pack: GsvPack,
     private readonly vocab: BertVocab,
+    /** G2PW 词典/候选表（未提供则跳过神经消歧，退回 pinyin-pro） */
+    private readonly g2pwTables?: G2pwTables,
+    /** G2PW 注音→拼音转换表 */
+    private readonly g2pwBopomofoDict?: Map<string, string>,
   ) {}
 
   get isLoaded(): boolean {
@@ -121,18 +132,24 @@ export class GsvPipeline {
       this.adapter.createSession(this.paths.sovits),
     ]);
     this.sessions = {bert, gptEncoder, gptStep, sovits};
+    // G2PW 消歧模型（可选，提供路径+词典表时才创建）
+    if (this.paths.g2pw && this.g2pwTables && this.g2pwBopomofoDict) {
+      this.g2pwSession = await this.adapter.createSession(this.paths.g2pw);
+    }
   }
 
   async release(): Promise<void> {
     const s = this.sessions;
     this.sessions = null;
+    const g2pw = this.g2pwSession;
+    this.g2pwSession = null;
     if (!s) {
       return;
     }
     await Promise.all(
-      [s.bert, s.gptEncoder, s.gptStep, s.sovits].map(
-        m => m.release?.() ?? Promise.resolve(),
-      ),
+      [s.bert, s.gptEncoder, s.gptStep, s.sovits, g2pw]
+        .filter(Boolean)
+        .map(m => m!.release?.() ?? Promise.resolve()),
     );
   }
 
@@ -147,11 +164,25 @@ export class GsvPipeline {
     }
     const t0 = Date.now();
     const speed = opts.speed ?? 1;
-    const temperature = opts.temperature ?? 1.0;
-    const maxSteps = opts.maxSteps ?? 1500;
+    // 官方 top_k=15 + 温度 1.0 的保守度更高；导出图固定 top-50，
+    // 用温度 0.75 收紧分布，显著减少跑调/吞字/赶拍
+    const temperature = opts.temperature ?? 0.75;
+    // KV cache 预分配 1000：生成步数必须收在边界内，否则 ScatterElements 越界
+    const maxSteps = opts.maxSteps ?? 900;
 
-    // 1. text -> phones
-    const {phones, word2ph, normText} = g2pChinese(text);
+    // 1. text -> phones（有 G2PW 时先神经消歧，覆盖多音字读音再变调）
+    const overrides =
+      this.g2pwSession && this.g2pwTables && this.g2pwBopomofoDict
+        ? await correctPolyphones(
+            this.adapter,
+            this.g2pwSession,
+            this.g2pwTables,
+            this.vocab.map,
+            this.g2pwBopomofoDict,
+            text,
+          ).catch(() => undefined)
+        : undefined;
+    const {phones, word2ph, normText} = g2pChinese(text, overrides);
     if (phones.length === 0) {
       throw new Error('GsvOnnx: 没有可合成的中文内容');
     }
@@ -218,6 +249,25 @@ export class GsvPipeline {
       opts.onProgress?.(generated.length);
       if (currentSample === EOS_TOKEN) {
         break;
+      }
+      // 复读止损：合成文本与参考相近时 AR 会陷入循环复读，
+      // 检测 16/30 token 窗口重复，命中即截断（音频在截断处自然收尾）
+      const L = generated.length;
+      if (L >= 60) {
+        const a = generated.slice(L - 30).join(',');
+        const b = generated.slice(L - 60, L - 30).join(',');
+        if (a === b) {
+          generated.length = L - 30;
+          break;
+        }
+      }
+      if (L >= 32) {
+        const a = generated.slice(L - 16).join(',');
+        const b = generated.slice(L - 32, L - 16).join(',');
+        if (a === b) {
+          generated.length = L - 16;
+          break;
+        }
       }
     }
 
@@ -383,7 +433,11 @@ export class GsvPipeline {
     topkIndices: OrtTensorLike,
     temperature: number,
   ): number {
-    const vals = f16ToF32Array(topkValues.data as Uint16Array);
+    // 模型输出经 fix_fp16_outputs.py 手术后回传 fp32；旧 fp16 导出走位转换
+    const vals =
+      topkValues.data instanceof Float32Array
+        ? topkValues.data
+        : f16ToF32Array(topkValues.data as Uint16Array);
     const idx = topkIndices.data as BigInt64Array;
     const k = Math.min(TOPK, vals.length);
     let max = -Infinity;
@@ -421,25 +475,31 @@ export interface GsvPackFiles {
 }
 
 export function parseGsvPack(files: GsvPackFiles): GsvPack {
-  const meta = JSON.parse(files.meta) as {
+  // meta.json 是模型包自带的文件，损坏/版本不匹配时给一条可读错误，
+  // 避免在推理链里抛裸 SyntaxError 让人无从判断。
+  let meta: {
     refNormText: string;
     refPhonesIds: number[];
     refBertShape: number[];
     referSpecShape: number[];
     promptSemanticLen: number;
   };
+  try {
+    meta = JSON.parse(files.meta);
+  } catch (error) {
+    throw new Error(
+      `音色包 meta.json 解析失败，请重新导入该音色包（${String(error)}）`,
+    );
+  }
+  // 导出为 [1,1,T] int64（v2 单量化器）：整段拉平即 [1,T]，顺序与 Python
+  // 的 codes[0, 0] 完全一致。注意不能用 meta.promptSemanticLen 做截断——
+  // 它历史上误存了 shape[1]（=1），按它裁剪会把提示语义砍到只剩 1 个 token。
   const promptSemantic = asInt64LE(bytesOf(files.promptSemantic));
-  // exported as [1,1,T]; squeeze the middle dim -> [1,T]
-  const promptLen = meta.promptSemanticLen;
-  const flat =
-    promptSemantic.length === promptLen
-      ? promptSemantic
-      : promptSemantic.subarray(promptSemantic.length - promptLen);
   return {
     refNormText: meta.refNormText,
     refPhoneIds: meta.refPhonesIds,
     refBertBits: asUint16LE(bytesOf(files.refBert)),
-    promptSemantic: flat,
+    promptSemantic: promptSemantic,
     referSpecBits: asUint16LE(bytesOf(files.referSpec)),
     referSpecShape: meta.referSpecShape,
   };

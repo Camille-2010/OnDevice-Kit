@@ -156,11 +156,10 @@ class PalStore {
       // Load pals from database
       await this.loadPalsFromDatabase();
 
-      // Initialize Lookie pal after database is loaded
-      await this.initializeLookiePal();
-
-      // Initialize Pip pal (idempotent — see initializePipPal).
-      await this.initializePipPal();
+      // 不再自动 seed 默认助手（Lookie / Pip）：「每次默认有两个
+      // 没用的助手」。老用户已存在的记录保留（可手动删），新装不再创建。
+      // await this.initializeLookiePal();
+      // await this.initializePipPal();
 
       // Register talent engines (idempotent)
       registerDefaultTalents();

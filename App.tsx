@@ -8,6 +8,7 @@ import {
   Dimensions,
   BackHandler,
   Animated,
+  Easing as RNEasing,
   PanResponder,
   Platform,
   StyleSheet,
@@ -16,8 +17,10 @@ import {
   TouchableOpacity,
   UIManager,
   View,
-  ImageBackground,
   LogBox,
+  Image,
+  StyleProp,
+  ViewStyle,
 } from 'react-native';
 
 // 底部胶囊「整栏」按压缩放：模块级共享值，任一 tab 按下时整条胶囊一起放大。
@@ -29,7 +32,6 @@ import {
   DarkTheme,
   DefaultTheme,
   NavigationContainer,
-  useIsFocused,
   useNavigation,
 } from '@react-navigation/native';
 import {Provider as PaperProvider} from 'react-native-paper';
@@ -45,10 +47,41 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {BackButton} from './src/components/BackButton';
 import {SceneEnterShell} from './src/components/SceneEnterShell';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
+import Reanimated, {
+  cancelAnimation,
+  Easing,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
-import {purchaseStore, ttsStore, uiStore} from './src/store';
+import {
+  purchaseStore,
+  ttsStore,
+  uiStore,
+  superResStore,
+  modelStore,
+} from './src/store';
 import {useTheme} from './src/hooks';
+// SplashMark（黄色气泡占位图）已弃用：开屏改用真 launcher 图标，见 HydrationHold。
 import {useDeepLinking} from './src/hooks/useDeepLinking';
+import {
+  clearJPushNotifications,
+  consumeOpenedNotification,
+  drainArrivedNotifications,
+  initializeJPush,
+} from './src/services/push/jpush';
+import {notificationsStore} from './src/store/NotificationsStore';
+import {syncProfileSilently} from './src/services/cloudbase/profileSync';
+import {recordCurrentVersion} from './src/services/versionHistory';
+import {holdGlassBackdrop, releaseGlassBackdrop} from './src/utils/glassFreeze';
+import {ICON3D} from './src/assets/icons3d';
+import type {ImageSourcePropType} from 'react-native';
+import {refreshWallpaperBlurCache} from './src/services/wallpaperBlur';
+import {getBootScheme, writeBootScheme} from './src/services/bootTheme';
+import {installDiagnosticCapture} from './src/utils/diagnosticLog';
+import {requestNotificationPermissionOnce} from './src/utils/androidPermission';
 import {Theme} from './src/utils/types';
 import {
   ADD_BUTTON_GAP,
@@ -61,6 +94,10 @@ import {
   HEADER_TITLE_WEIGHT,
   headerBg,
   frostedSurface,
+  pillSolidBg,
+  solidCardMode,
+  solidModuleBg,
+  solidOutline,
   headerBottomRadius,
   headerModuleRadius,
   PILL_BAR_BOTTOM,
@@ -70,10 +107,13 @@ import {
 } from './src/theme/cards';
 // 动画参数（时长/缓动/弹簧/位移比例）—— 数值取自 BAVoice，只影响动画
 import {
-  EASE,
+  BEZIER,
   OFFSET,
+  PAGER,
+  SCENE_TRACK,
   SPRING_DAMPED_DRAG,
   SPRING_LIQUID_INDICATOR,
+  SPRING_TAB_INDICATOR_BOUNCE,
   SPRING_PAGER_SNAP,
   SPRING_TAB_ICON,
   SPRING_PRESS,
@@ -86,10 +126,19 @@ import {l10n, initLocale} from './src/locales';
 import {L10nContext} from './src/utils';
 import {ROUTES} from './src/utils/navigationConstants';
 import {getCurrentPageBackground} from './src/theme/pageBackgrounds';
-import {headerTranslucent, wallpaperScrim} from './src/theme/cards';
-import {SurfaceCard} from './src/components/GlassSurface';
+import {headerTranslucent} from './src/theme/cards';
+import {FrostedWallpaper} from './src/components/FrostedWallpaper';
+import {GlassSurface, SurfaceCard} from './src/components/GlassSurface';
+import {miuixMaterialMode} from './src/theme/frosted';
+import {
+  PAGE_FADE,
+  PageFadeProgressContext,
+  usePageFade,
+  usePinnedTopBarStyle,
+} from './src/components/PageFade';
 import {GlassSheen} from './src/components/GlassSheen';
 import {DisclaimerGate} from './src/components/DisclaimerGate';
+import {LEGAL_TITLE, LEGAL_VERSION} from './src/content/legal';
 import {
   fabMenuOpen,
   setFabMenuOpen,
@@ -97,6 +146,7 @@ import {
 import {
   ScreenActiveProvider,
   ScreenActiveProviderDeferred,
+  SuppressInitialProvider,
 } from './src/utils/ScreenActive';
 
 import {
@@ -109,7 +159,9 @@ import {
   TTSErrorDialog,
   DownloadOverlay,
   HubRunSheetHost,
+  QQGroupModal,
 } from './src/components';
+import {QQIcon} from './src/assets/icons';
 import {MarkdownProvider} from './src/components/MarkdownView';
 import {
   AutomationBridge,
@@ -124,6 +176,13 @@ import {
   DownloadManagementScreen,
   BenchmarkScreen,
   AboutScreen,
+  AccountProfileScreen,
+  NotificationsScreen,
+  NotificationDetailScreen,
+  UserGuideScreen,
+  UserGuideDetailScreen,
+  TermsScreen,
+  PersonalInfoScreen,
   VisionScreen,
   VisionModelsScreen,
   ImageGenScreen,
@@ -138,6 +197,10 @@ import {
 } from './src/screens';
 import PalsScreen from './src/screens/PalsScreen';
 import MoreScreen, {MoreKey} from './src/screens/MoreScreen';
+import ModelDockScreen from './src/screens/ModelDockScreen';
+import DiskInferScreen from './src/screens/DiskInferScreen';
+import DockChatScreen from './src/screens/DockChatScreen';
+import {ModelDockKeysScreen, ModelDockEnginesScreen} from './src/screens';
 import ProfileScreen from './src/screens/ProfileScreen';
 import {tabIconSmall} from './src/assets/tabicons/tabIconsSmall';
 import {tabIconDark} from './src/assets/tabicons/tabIconsDark';
@@ -148,7 +211,7 @@ import {
 } from './src/utils/disableMotion';
 
 // Check if app is in debug mode
-const isDebugMode = __DEV__;
+// （抽屉里的调试入口已改为面向用户的「问题反馈」，不再需要 __DEV__ 门控）
 
 /**
  * 双槽位「滑动翻页」总开关。
@@ -242,8 +305,34 @@ const getGlassComponent = (): any => {
 // ⚠️ 这两个常量已随「Android 13 以下不跑原生模糊」的策略一起废弃：
 // 低版本统一走磨砂（半透明 tint + 高光描边），不再需要调模糊半径和遍数。
 
+/**
+ * 悬浮胶囊栏的外壳。
+ *
+ * 2026-11-06：MIUIX 的**两种磨砂状态**都要和页面卡片同源同观感 ——
+ *   关磨砂 → 不透明磨砂板；开磨砂 → 半透明磨砂玻璃。
+ * 之前底栏走原生 AGSL LiquidGlass / 普通 View，材质改动完全没覆盖到它
+ * （用户反馈「你没有更改底部的胶囊栏」）。
+ *
+ * ⚠️ 液态玻璃 / 标准仍渲染原来的普通 View，逐字零变化；只有 MIUIX
+ * 才换 GlassSurface，避免把其它两支的观感和手势带偏。
+ */
+const PillBarShell: React.FC<{
+  style: StyleProp<ViewStyle>;
+  children?: React.ReactNode;
+}> = observer(({style, children}) =>
+  miuixMaterialMode() ? (
+    <GlassSurface style={style} radius={pillRadius()} materialLevel="thin">
+      {children}
+    </GlassSurface>
+  ) : (
+    <View style={style}>{children}</View>
+  ),
+);
+
 // 底部 Tab 样式（liquidGlass = 液态玻璃底栏）
-const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
+// ⚠️ 形参保留但当前无使用点（玻璃分支的判断都在组件层做），
+// 加下划线前缀满足 no-unused-vars；调用方仍传第二参，勿删签名。
+const createTabStyles = (theme: Theme, _liquidGlass: boolean) => {
   return StyleSheet.create({
     tabContainer: {
       flex: 1,
@@ -277,16 +366,55 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
     headerMenu: {
       marginRight: 10,
     },
-    // 「模块」图标按钮：浅色圆角方块
-    headerAction: {
+    /**
+     * 顶栏的「侧边栏 / 通知 / 设置」三个按钮：交给 SurfaceCard 渲染成液态玻璃。
+     *
+     * 尺寸/圆角与原来的实底模块按钮完全一致（46×46、圆角 13），
+     * 只是不再画实底 + 描边 —— 那层底色交给玻璃（非玻璃风格下
+     * SurfaceCard 会回退成实底卡片，视觉不塌）。
+     */
+    headerActionGlass: {
       width: HEADER_MODULE_SIZE,
       height: HEADER_MODULE_SIZE,
-      borderRadius: headerModuleRadius(),
+    },
+    /**
+     * 实底模式（MIUIX 关磨砂，浅色深色通用）下的顶栏圆角按钮：
+     * 比顶栏亮一档的实底 + 一圈极淡描边。
+     *
+     * 之前这里没有 backgroundColor，全靠 SurfaceCard 的兜底补纯白，
+     * 于是变成一块没有轮廓的「白色小方格」贴在灰顶栏上（用户反馈）。
+     * 显式给底色后兜底不再触发，描边负责把边界画清楚。
+     */
+    headerActionSolid: solidCardMode()
+      ? {
+          backgroundColor: solidModuleBg(theme),
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: solidOutline(theme),
+        }
+      : {},
+    /** 玻璃按钮的内容层：撑满后居中，否则图标会贴左上 */
+    headerActionContent: {
+      flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: theme.colors.surface,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.colors.outlineVariant,
+    },
+    /**
+     * 铃铛按钮的未读小红点：贴在按钮左上角内侧。
+     * SurfaceCard 带 overflow hidden，按钮是 46×46 / 圆角 13，
+     * 偏移取 5（而非 3）才能让 9×9 的红点完整落在圆角内不被削角；
+     * 白描边保证浅/深两种底色下都看得见。
+     */
+    headerUnreadDot: {
+      position: 'absolute',
+      top: 5,
+      left: 5,
+      width: 9,
+      height: 9,
+      borderRadius: 4.5,
+      backgroundColor: '#FF3B30',
+      borderWidth: 1.5,
+      borderColor: '#FFFFFF',
+      zIndex: 3,
     },
     headerRight: {
       paddingHorizontal: 10,
@@ -302,31 +430,22 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
       ...StyleSheet.absoluteFillObject,
     },
     // 悬浮胶囊栏：定位交给外层的 float / dock 两层壳，本体只负责外观
+    // 与页面卡片同档玻璃：色调 #F1F2F7 / #1C2027，alpha 0.24，无描边
+    // 实底模式(MIUIX 关磨砂，浅色深色通用)：改不透明实底，见 pillSolidBg。
     pillBar: {
       flexDirection: 'row',
       height: PILL_BAR_HEIGHT,
-      backgroundColor: liquidGlass
-        ? theme.dark
-          ? 'rgba(30, 41, 59, 0.78)'
-          : 'rgba(255, 255, 255, 0.76)'
-        : theme.colors.surface,
+      backgroundColor:
+        pillSolidBg(theme) ??
+        (theme.dark ? 'rgba(28, 32, 39, 0.24)' : 'rgba(241, 242, 247, 0.24)'),
       borderRadius: pillRadius(),
-      borderWidth: liquidGlass ? StyleSheet.hairlineWidth : 0,
-      borderColor: liquidGlass
-        ? theme.dark
-          ? 'rgba(226, 232, 240, 0.16)'
-          : 'rgba(255, 255, 255, 0.42)'
-        : 'transparent',
+      // 实底模式：纯白/深色胶囊压在近白页面上也要有轮廓，别和背景糊在一起
+      borderWidth: pillSolidBg(theme) ? StyleSheet.hairlineWidth : 0,
+      borderColor: pillSolidBg(theme) ? solidOutline(theme) : 'transparent',
       paddingVertical: 3,
       paddingHorizontal: 6,
-      // ⚠️ 半透明底（液态玻璃）不能开 Android elevation：
-      // 透明视图的阴影会被画进视图内部，表现为「图标/文字上蒙了一层灰影」。
-      // 只有实底（非液态玻璃）才保留投影。
-      elevation: liquidGlass ? 0 : 8,
-      shadowColor: '#000',
-      shadowOpacity: liquidGlass ? 0 : 0.1,
-      shadowRadius: 14,
-      shadowOffset: {width: 0, height: 5},
+      elevation: 0,
+      shadowOpacity: 0,
       overflow: 'hidden',
     },
     // 悬浮胶囊栏：绝对定位浮在内容之上，四周内容照常滚动显示
@@ -352,6 +471,8 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
       left: 22,
       right: 22,
       height: StyleSheet.hairlineWidth,
+      // 真透明底栏不再画白色高光条（否则透明底上会浮一条白线）
+      opacity: 0,
     },
     // 底部反光：同样改成柔光，不再用实线
     pillBarHighlightBottom: {
@@ -360,6 +481,7 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
       left: 34,
       right: 34,
       height: StyleSheet.hairlineWidth,
+      opacity: 0,
     },
     // 流动光效的光带样式在 GlassSheen 组件旁的 sheenStyles 里
     // 真·液态玻璃底栏：不设 backgroundColor，让原生模糊透出来，只用 overlayColor 轻微染色
@@ -367,11 +489,9 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
       flexDirection: 'row',
       height: PILL_BAR_HEIGHT,
       borderRadius: pillRadius(),
-      borderWidth: StyleSheet.hairlineWidth,
-      // 描边也调淡一点：白边太亮会让人觉得「玻璃发白、不够透」
-      borderColor: theme.dark
-        ? 'rgba(226, 232, 240, 0.2)'
-        : 'rgba(255, 255, 255, 0.34)',
+      borderWidth: 0,
+      // 卡片已去掉外圈白边，底栏同步不要描边
+      borderColor: 'transparent',
       paddingVertical: 3,
       paddingHorizontal: 6,
       overflow: 'hidden',
@@ -452,9 +572,9 @@ const createTabStyles = (theme: Theme, liquidGlass: boolean) => {
   });
 };
 
-// 底部 4 个 Tab 的图标（用户提供的玻璃质感图，base64 内嵌小图）
+// 底部 4 个 Tab 的图标（用户 2026-11-03 提供的黑色实心新图标，base64 内嵌小图）
 type TabIcon = string;
-// 底部 Tab 图标：浅色用原图；深色用压暗版（去掉浅色玻璃在深色底上的白光晕）
+// 底部 Tab 图标：浅色用中灰字形；深色用同形反白版
 const tabIconsFor = (dark: boolean): Record<TabKey, TabIcon> => {
   const src = dark ? tabIconDark : tabIconSmall;
   return {
@@ -496,14 +616,18 @@ const PillItem: React.FC<{
   ).current;
   // 按下缩放：与全站统一 —— 按住放大、松手回弹。
   const pressScale = React.useRef(new Animated.Value(1)).current;
-  const color = isActive
-    ? theme.colors.secondary
-    : theme.colors.onSurfaceVariant;
+  // 选中态：文字变深蓝；图标跟着染色（浅色底染成「深蓝偏黑」，深色底染成浅蓝），
+  // 未选中时不染色，用图标本身的中灰/白色，保持那套黑色图标原样。
+  const activeBlue = theme.dark ? '#6E8BFF' : '#1B3A8B';
+  const color = isActive ? activeBlue : theme.colors.onSurfaceVariant;
+  // 图标染色只在选中时挂：tintColor 会拿 alpha 当遮罩，实心字形直接被替换成这个颜色。
+  // 数值沿用用户确认过的那一版：浅色「深蓝偏黑」、深色中蓝。
+  const activeIconTint = theme.dark ? '#3550A0' : '#0E1740';
 
   React.useEffect(() => {
     // 对齐 BAVoice：TAB_STATE.selectedScale = 1.08（原来是 1.1）。
-    // 用 springFromCompose(0.7, StiffnessMedium) 代替 speed/bounciness，
-    // 换算成物理三件套后回弹量才真的对应 dampingRatio 0.7。
+    // SPRING_TAB_ICON 现为临界阻尼 1.0（DampingRatioNoBouncy）——
+    // 之前 0.7 会让 Tab 图标每次选中都弹过头再收回。
     motionSpring(activeScale, {
       toValue: isActive ? TAB_STATE.selectedScale : 1,
       ...SPRING_TAB_ICON,
@@ -557,9 +681,16 @@ const PillItem: React.FC<{
       accessibilityState={isActive ? {selected: true} : {}}>
       <Animated.View
         style={{alignItems: 'center', transform: [{scale: pressScale}]}}>
+        {/* 这一套是用户另外给的「黑色实心」图标，字形已经烤进位图里（浅色中灰、
+            深色反白），所以未选中时**不做任何 tint**，原图直出即可；
+            只有选中态才用 tintColor 把字形换成深蓝偏黑（深色模式换浅蓝）。 */}
         <Animated.Image
           source={{uri: icon}}
-          style={[styles.pillIcon, {transform: [{scale: activeScale}]}]}
+          style={[
+            styles.pillIcon,
+            isActive ? {tintColor: activeIconTint} : null,
+            {transform: [{scale: activeScale}]},
+          ]}
         />
         <Text style={[styles.pillLabel, {color}]}>{label}</Text>
       </Animated.View>
@@ -615,6 +746,8 @@ const CustomTabBar: React.FC<{
   screenWidth,
 }) => {
   const theme = useTheme();
+  // 当前主题是否液态玻璃：决定选中指示器走「真玻璃」还是纯色，动画一律不动
+  const liquidGlass = uiStore.themeStyle === 'liquid-glass';
   const tabBoxes = React.useRef<
     Partial<Record<TabKey, {x: number; w: number}>>
   >({});
@@ -675,13 +808,13 @@ const CustomTabBar: React.FC<{
         indReady.current = true;
         return;
       }
-      // 对齐 BAVoice：液态指示器用 LiquidIndicator
-      //（dampingRatio 0.62 / StiffnessLow）——低阻尼，滑到位时会**过冲**
-      // 一点点再收回，是「液体被甩过去」的观感，而不是匀速滑到底。
-      // 原来 200ms Easing.inOut(Easing.ease) 收尾干脆但显得「硬」。
+      // 底部胶囊栏选中指示器：保留过冲回弹（用户 2026-11-06 要求加回）。
+      // SPRING_TAB_INDICATOR_BOUNCE 是 dampingRatio 0.62 的欠阻尼弹簧，
+      // 滑到目标 Tab 时会「冲过头再收回」，就是胶囊指示器的液态回弹。
+      // 翻页 / 退出动画照旧不回弹，只有这一处指示器滑动保留 bounce。
       motionSpring(baseX, {
         toValue: box.x - IND_WIDEN / 2,
-        ...SPRING_LIQUID_INDICATOR,
+        ...SPRING_TAB_INDICATOR_BOUNCE,
         useNativeDriver: false,
       }).start();
     },
@@ -760,19 +893,67 @@ const CustomTabBar: React.FC<{
         style={[
           styles.pillIndicator,
           {
-            backgroundColor: indicatorColor,
+            // 外层只负责尺寸 / 定位 / 滑动；视觉玻璃面交给内层 SurfaceCard
             width: itemPercent,
             paddingHorizontal: IND_WIDEN / 2,
             // content-box：padding 向左右各撑 4dp，不计入 width，
             // 所以 border-box = 一个 tab 宽 + 8，且随 bar 宽窄自适应
             boxSizing: 'content-box',
+            overflow: 'hidden' as const,
             transform: [
               {translateX: indicatorX},
               ...(indicatorScaleX ? [{scaleX: indicatorScaleX}] : []),
             ],
           },
-        ]}
-      />
+        ]}>
+        {liquidGlass ? (
+          // 真·液态玻璃：Android13+ 走原生 AGSL 折射+模糊，低版本走磨砂 + BlurView 兜底；
+          // 背后是壁纸通透，再叠一道顶部高光与一圈玻璃亮边，选中态明显且有镜面反光。
+          <SurfaceCard
+            backdrop="wallpaper"
+            blur
+            blurAmount={26}
+            blurRounds={5}
+            style={[StyleSheet.absoluteFill, {borderRadius: 999}]}>
+            <LinearGradient
+              colors={
+                theme.dark
+                  ? [
+                      'rgba(255,255,255,0.22)',
+                      'rgba(255,255,255,0.06)',
+                      'rgba(255,255,255,0)',
+                    ]
+                  : [
+                      'rgba(255,255,255,0.65)',
+                      'rgba(255,255,255,0.12)',
+                      'rgba(255,255,255,0)',
+                    ]
+              }
+              style={StyleSheet.absoluteFill}
+            />
+            {/* 玻璃边缘亮边（镜面反射感），独立于全局已关闭的卡片 rim */}
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: theme.dark
+                    ? 'rgba(255,255,255,0.18)'
+                    : 'rgba(255,255,255,0.45)',
+                },
+              ]}
+            />
+          </SurfaceCard>
+        ) : (
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              {backgroundColor: indicatorColor, borderRadius: 999},
+            ]}
+          />
+        )}
+      </Animated.View>
       {tabs.map(tab => (
         <PillItem
           key={tab.key}
@@ -888,6 +1069,59 @@ const touchLightStyles = StyleSheet.create({
 });
 
 /**
+ * 底栏触碰光效的宿主：持有光斑列表 state，经 ref 暴露 spawn。
+ *
+ * 为什么独立成组件：光效每次按压都要增删 state —— 放在 MainTabs 里时
+ * 会让整个 Tab 树（四个页面）跟着重渲染一遍；收进来之后按压只重渲染
+ * 这一个子组件。渲染位置与原来的 {touchLights} 完全相同，观感不变。
+ */
+const BarTouchLights = React.forwardRef<
+  {spawn: (e: any, fallbackLocalX: number) => void},
+  {
+    dark: boolean;
+    /** 胶囊栏在窗口中的左端 x（由 MainTabs 的 measureInWindow 维护） */
+    barOriginX: {current: number};
+  }
+>(({dark, barOriginX}, ref) => {
+  const rippleSeq = React.useRef(0);
+  const [ripples, setRipples] = React.useState<{id: number; x: number}[]>([]);
+
+  const spawn = React.useCallback(
+    (e: any, fallbackLocalX: number) => {
+      const ne = e?.nativeEvent;
+      // 新老架构下 nativeEvent 的形状不完全一致，这里把可能的字段都试一遍
+      const pageX =
+        ne?.pageX ?? ne?.touches?.[0]?.pageX ?? ne?.changedTouches?.[0]?.pageX;
+      // 拿得到绝对坐标就按手指位置，拿不到就退回到该项的中心
+      const x =
+        typeof pageX === 'number' ? pageX - barOriginX.current : fallbackLocalX;
+      rippleSeq.current += 1;
+      const id = rippleSeq.current;
+      // 最多同时留 3 个，连点时不会越堆越多
+      setRipples(prev => [...prev.slice(-2), {id, x}]);
+    },
+    [barOriginX],
+  );
+
+  React.useImperativeHandle(ref, () => ({spawn}), [spawn]);
+
+  return (
+    <>
+      {ripples.map(r => (
+        <TouchLight
+          key={r.id}
+          x={r.x}
+          dark={dark}
+          onDone={() =>
+            setRipples(prev => prev.filter(item => item.id !== r.id))
+          }
+        />
+      ))}
+    </>
+  );
+});
+
+/**
  * 液态玻璃上的「流动光效」。
  *
  * 做法：一条斜向的白色渐变光带，在胶囊内从左到右缓慢扫过，
@@ -903,15 +1137,12 @@ type TabKey = 'home' | 'models' | 'more' | 'profile';
 const TAB_KEYS: TabKey[] = ['home', 'models', 'more', 'profile'];
 
 /**
- * 转场时的「地板透明度」：淡出只淡到这个值，绝不淡到 0。
- *
- * 淡到 0 的那一帧整屏内容消失，露出页面底色（浅色主题 #FAF9FF），
- * 肉眼看就是「先闪一下白屏，然后才有动画」。留 0.45 的内容在，
- * 观感变成「快速压暗一下再弹回来」，既没有白闪也还有转场感。
+ * 转场说明（2026-11-17 更正）：早期曾有过「转场地板透明度」PAGE_FADE_FLOOR，
+ * 后因半透明整页触发 HWUI 离屏合成卡顿而移除。现行淡化/浮起由
+ * PageFade.tsx 统一收口（floor 0.18 / 磨砂 0.55，全程 UI 线程 + 硬件纹理
+ * 缓解离屏合成），这里不再重复描述，也不再声明与实现不符的「全程不透明」。
+ * 曾经的 TRANSITION_FALLBACK_MS 常量全项目无引用，已删除。
  */
-const PAGE_FADE_FLOOR = 0.45;
-/** 转场 busy 的兜底复位时间：比两段动画总时长（80 + 220 = 300ms）多一点 */
-const TRANSITION_FALLBACK_MS = 700;
 
 /**
  * 二级页顶部栏 —— 形式与主页完全一致：
@@ -930,52 +1161,58 @@ const SubPageHeader: React.FC<{
   const insets = useSafeAreaInsets();
   const liquidGlass = uiStore.themeStyle === 'liquid-glass';
   const subStyles = createTabStyles(theme, liquidGlass);
+  // 转场钉顶：翻页壳浮起/下沉时顶栏钉在屏幕顶部，只有内容位移。
+  const topBarPin = usePinnedTopBarStyle();
 
   // 与主屏幕顶部栏（headerFor）**完全同构**：同一个 SurfaceCard、同一套
   // 几何（高度/内边距/下圆角/下间距）、同一段光效 —— 保证液态玻璃风格下
   // 二级页顶栏和主页顶栏看起来是同一块玻璃，不会一个高一个低、一个透一个实。
   return (
-    <SurfaceCard
-      style={[
-        subStyles.header,
-        {
-          height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
-          paddingTop: insets.top,
-          paddingBottom: HEADER_EXTRA,
-        },
-      ]}>
-      {uiStore.sheenEffect ? (
-        <>
-          <View pointerEvents="none" style={subStyles.pillBarHighlight}>
-            <LinearGradient
-              colors={
-                theme.dark
-                  ? [
-                      'rgba(248,250,252,0)',
-                      'rgba(248,250,252,0.2)',
-                      'rgba(248,250,252,0)',
-                    ]
-                  : [
-                      'rgba(255,255,255,0)',
-                      'rgba(255,255,255,0.45)',
-                      'rgba(255,255,255,0)',
-                    ]
-              }
-              start={{x: 0, y: 0}}
-              end={{x: 1, y: 0}}
-              style={StyleSheet.absoluteFill}
-            />
-          </View>
-          <GlassSheen dark={theme.dark} />
-        </>
-      ) : null}
-      {onBack ? (
-        <BackButton onPress={onBack} iconSize={HEADER_ICON_SIZE} />
-      ) : null}
-      <Text style={subStyles.headerTitle}>{title}</Text>
-      <View style={subStyles.headerSpacer} />
-      {right}
-    </SurfaceCard>
+    <Reanimated.View style={topBarPin}>
+      <SurfaceCard
+        // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
+        staticFrost
+        style={[
+          subStyles.header,
+          {
+            height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
+            paddingTop: insets.top,
+            paddingBottom: HEADER_EXTRA,
+          },
+        ]}>
+        {uiStore.sheenEffect ? (
+          <>
+            <View pointerEvents="none" style={subStyles.pillBarHighlight}>
+              <LinearGradient
+                colors={
+                  theme.dark
+                    ? [
+                        'rgba(248,250,252,0.15)',
+                        'rgba(248,250,252,0.04)',
+                        'rgba(248,250,252,0)',
+                      ]
+                    : [
+                        'rgba(255,255,255,0.30)',
+                        'rgba(255,255,255,0.07)',
+                        'rgba(255,255,255,0)',
+                      ]
+                }
+                start={{x: 0, y: 0}}
+                end={{x: 0, y: 1}}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+            <GlassSheen dark={theme.dark} />
+          </>
+        ) : null}
+        {onBack ? (
+          <BackButton onPress={onBack} iconSize={HEADER_ICON_SIZE} />
+        ) : null}
+        <Text style={subStyles.headerTitle}>{title}</Text>
+        <View style={subStyles.headerSpacer} />
+        {right}
+      </SurfaceCard>
+    </Reanimated.View>
   );
 });
 
@@ -1003,29 +1240,89 @@ const ModelsScreenWithSubHeader: React.FC = () => {
 // 自定义底部 4 Tab 导航（首页/模型/更多/我的），悬浮胶囊样式，零额外依赖
 const MainTabs: React.FC = observer(() => {
   const [activeTab, setActiveTab] = React.useState<TabKey>('home');
+  // 胶囊栏「让位给添加模型按钮」的过渡动画：0 = 不偏移（其它页），1 = 模型页收缩。
+  // 切到模型页 / 离开时平滑插值 left/right，整条栏、内部 tab、指示器一起顺滑过渡，
+  // 不再像之前那样瞬间跳变。布局属性不能用原生驱动，useNativeDriver:false。
+  const barShiftAnim = React.useRef(
+    new Animated.Value(activeTab === 'models' ? 1 : 0),
+  ).current;
+  React.useEffect(() => {
+    Animated.timing(barShiftAnim, {
+      toValue: activeTab === 'models' ? 1 : 0,
+      duration: 320,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: false,
+    }).start();
+  }, [activeTab, barShiftAnim]);
   const [moreSub, setMoreSub] = React.useState<MoreKey>('list');
   const [homeSub, setHomeSub] = React.useState<'main' | 'chat'>('main');
+  // QQ 群二维码弹窗（顶栏 QQ 图标点击弹出）
+  const [qqModalVisible, setQQModalVisible] = React.useState(false);
   const navigation = useNavigation<any>();
   const theme = useTheme();
+  // 与根层 / Drawer screenLayout 完全同一张壁纸（见 pageBackgrounds.ts）。
+  // 成对转场时上层页面要自带不透明底，否则两层透明内容会互相透出来。
+  const currentPageBg = getCurrentPageBackground();
   // 液态玻璃：由「界面风格 → 液态玻璃」统一控制
   const liquidGlass = uiStore.themeStyle === 'liquid-glass';
   const tabStyles = createTabStyles(theme, liquidGlass);
-  const isFocused = useIsFocused();
+  /**
+   * Drawer 焦点只写在 ref，不进 state。
+   *
+   * 旧代码用 useIsFocused()：设置页 / 通知页等 Drawer 路由打开、返回时，
+   * MainTabs 会因为焦点变化重渲染一次。此时 runWithFade 的转场缓存保护
+   * 根本没开启（transitionBusy=false、hardwareTex=false），首页 14+ 张卡
+   * + 轮播 + 宫格整棵树被重建 —— 这是「尤其从设置页返回首页卡两三秒」
+   * 的直接原因。焦点对渲染结果没有任何影响，只用于 BackHandler 判断，
+   * 所以改成 ref + 事件订阅，焦点切换不再触发任何 React 渲染。
+   */
+  const focusedRef = React.useRef(navigation.isFocused());
+  React.useEffect(() => {
+    const onFocus = () => {
+      focusedRef.current = true;
+    };
+    const onBlur = () => {
+      focusedRef.current = false;
+    };
+    focusedRef.current = navigation.isFocused();
+    const unsubFocus = navigation.addListener('focus', onFocus);
+    const unsubBlur = navigation.addListener('blur', onBlur);
+    return () => {
+      unsubFocus();
+      unsubBlur();
+    };
+  }, [navigation]);
   // 状态栏已设为 translucent（见文件顶部 <StatusBar>），App 会画到状态栏底下，
   // 所以这里的 insets.top 就是系统状态栏的真实高度，用它给顶部栏让位，
   // 文字和图标的位置保持不变。
   const insets = useSafeAreaInsets();
-  // 内容层的两个动画量，**刻意全程保持 JS 驱动**（useNativeDriver: false）。
+  // 内容层转场的两个动画量：透明度 + 横向位移。reanimated sharedValue，
+  // 全部插值跑在 UI 线程。
   //
-  // 原因：跟手拖动必须逐帧 setValue。而一个 Animated.Value 一旦被
-  // setValue 写过，再拿它去跑 useNativeDriver:true 的动画会直接抛错
-  // （"AnimatedValue has been moved to native"），动画不执行、值就
-  // **永久停在偏移位置** —— 表现正是「所有页面 UI 都错位」。
-  // （之前 panDX 被 setValue 之后又用原生驱动播归位动画，就是这个坑。）
-  //
-  // 位移只挂在这一层薄壳上，不触发内容重建，JS 驱动的开销可以忽略。
-  // 真正的卡顿从来不是动画本身，而是新页面 mount 那一瞬的阻塞。
-  const contentOpacity = React.useRef(new Animated.Value(1)).current;
+  // 为什么从 RN Animated（JS 驱动）换成 reanimated：
+  //   · 旧实现被迫 useNativeDriver:false —— 自定义贝塞尔（Emphasized
+  //     Decelerate）原生动画模块不支持，只能 JS 逐帧算；而二级页切换
+  //     总是伴随新页面 mount 的长帧，JS 一忙转场就掉帧，就是
+  //     「打开二级页/返回时卡一下」的根源。
+  //   · reanimated 支持任意贝塞尔，曲线/时长/起点/地板透明度与旧实现
+  //     逐项相同 —— 观感零变化，不同的只有执行线程。
+  //   · 历史坑说明：以前跟手拖动的值被逐帧 setValue 后再跑原生驱动会抛
+  //     "AnimatedValue has been moved to native"（panDX 的旧坑），
+  //     reanimated 有自己独立的 UI 运行时，不经过那条路径，不受此限制。
+  //   · panX / exitOpacity 保持 RN Animated 不动（见各自注释）。
+  /**
+   * 成对转场的两条轨道（反推 BAVoice NavHost，见 motion.ts 的 SCENE_TRACK）。
+   *
+   *  subDX = 新页层（incoming）：前进 100%→0，返回 -25%→0
+   *  outDX = 旧页层（outgoing）：前进 0→-25%，返回 0→100%
+   *
+   * 旧实现只有一条 subDX 驱动整个内容壳，update() 又同步换掉了内容，
+   * 于是旧页**一帧都不在场** —— 视觉上只有「新页从 ±25% 滑一下」，
+   * 缺了滑出的那一半，就是用户说的「不完整 / 退出不衔接」。
+   * 现在把旧页冻结成一层快照，两条轨道同起同收，父子页始终同时在场。
+   */
+  const subDX = useSharedValue(0);
+  const outDX = useSharedValue(0);
   // 指示器的手势偏移：只喂给 CustomTabBar 内部的插值，不直接上屏，
   // 所以它可以继续走原生驱动（不进布局树、不引发重渲染）。
   const panX = React.useRef(new Animated.Value(0)).current;
@@ -1034,10 +1331,134 @@ const MainTabs: React.FC = observer(() => {
   // transitionBusy 的兜底定时器：防止它因为卡顿/被打断而永久停在 true，
   // 那会让所有二级页打不开、返回键失效。
   const busyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 二级页转场专用位移。和 panDX 分开：
-  // panDX 被手势 setValue 逐帧写过，永远只能是 JS 驱动；二级页转场
-  // 不需要跟手，用独立的 subDX 就能全程原生驱动，不再和 mount 抢线程。
-  const subDX = React.useRef(new Animated.Value(0)).current;
+
+  /**
+   * 页面级「淡入浮起 / 淡出消失」。
+   *
+   * Tab 切换与二级页切换共用这一层：整页只有一个 sharedValue，进度跑在
+   * UI 线程，卡片一起上浮、一起从淡化到完全显示 —— 不再有几十个 Entrance
+   * 错峰节点造成的「一卡一卡」。见 src/components/PageFade.tsx。
+   */
+  const pageFade = usePageFade();
+  const fadeTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 玻璃背板冻结的恢复定时器（转场冻结，2026-11-17 恢复，见 runWithFade）
+  const glassResumeTimer = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  React.useEffect(
+    () => () => {
+      if (fadeTimer.current) {
+        clearTimeout(fadeTimer.current);
+      }
+    },
+    [],
+  );
+
+  /**
+   * 两阶段切换：**先让当前页逐渐消失 → 换内容 → 新页淡化浮起到完全显示**。
+   *
+   * 2026-11-06 精修「更自然」：不等淡出 100% 播完才交接，而是在
+   * `PAGE_FADE.handoffRatio`（86%）处就换内容并起播淡入。理由：
+   *   · JS 定时器有几 ms~几十 ms 抖动，加上换内容后还要等一帧 rAF 让
+   *     React 提交，旧实现必然留一段「整页停在最淡状态」的死区；
+   *   · 退出曲线此时已加速收尾，剩余进度约 0.1，内容几乎看不见，换页无痕；
+   *   · `playIn` 不再把进度硬归零，直接从当前值播到 1 → 两段动画在
+   *     **数值上首尾相连**，没有停顿也没有跳变，观感是一次连贯转场。
+   *
+   * 只等一帧 rAF（不是两帧）：Entrance 静态化后新页挂载已无几十个动画
+   * 节点，一帧足够避开布局长帧，两帧会重新引入「空了一下」。
+   *
+   * 防连点闸门 transitionBusy 由调用方置位，这里用 finally 统一解除：
+   * 任何异常/打断都不会让闸门永久停在 true（那样二级页会全打不开）。
+   */
+  const runWithFade = (update: () => void) => {
+    // 玻璃背板冻结已于 2026-11-18 恢复（见下方 hold/release 与
+    // glassFreeze.ts 顶部说明）：这是「转场动画不卡」的关键——转场期间
+    // 停止全屏软件栅格化，动画帧不再被 20~40ms 的 UI 停顿打断。
+    pageFade.playOut();
+    if (fadeTimer.current) {
+      clearTimeout(fadeTimer.current);
+    }
+    // 转场冻结（2026-11-17 恢复，仅淡入淡出）：内容静止期背板零刷新，
+    // 淡入淡出跑缓存层。⚠️ 每个转场独立定时器释放自己的引用——合并/
+    // 清除上一个定时器会让引用泄漏，冻结永久卡住（实测回归）。
+    const freezeId = holdGlassBackdrop();
+    glassResumeTimer.current = setTimeout(
+      () => {
+        glassResumeTimer.current = null;
+        releaseGlassBackdrop(freezeId);
+      },
+      // 2026-11-18：释放时机收紧到淡入结束（不再 +150 余量）——
+      // 余量窗会拖进用户开始滚动的那几帧，背板静止=「不跟着动」。
+      // 淡入刚结束时内容仍静止，此时恢复实时，截图与冻结帧一致，无跳变。
+      MOTION_ENABLED ? PAGE_FADE.exit + PAGE_FADE.enter : 0,
+    );
+    fadeTimer.current = setTimeout(
+      () => {
+        fadeTimer.current = null;
+        try {
+          update();
+          // 交接帧不再清空 sceneCacheRef。
+          //
+          // 旧实现在这里把缓存整个清掉，强制下一帧按新 state 重建首页
+          // （14+ 玻璃卡 + 轮播 + 宫格），虽然放在最淡的一帧，低端机上
+          // 仍是一段秒级长任务，表现为「返回首页定住几秒」。
+          // 现在缓存长期复用：cacheKey 已包含 homeSub / moreSub / tab key，
+          // 目标页内容变了自然会用新 key 重新生成；回首页这种目标内容
+          // 没变的场景直接复用同一棵 element，零重建。回调已改为 ref
+          // 转发（见 navActionsRef），不会拿到旧闭包；主题/语言/未读数等
+          // 视觉状态变化由下方的 visualKey effect 统一清缓存。
+          requestAnimationFrame(() => pageFade.playIn());
+        } finally {
+          transitionBusy.current = false;
+        }
+      },
+      MOTION_ENABLED ? Math.round(PAGE_FADE.exit * PAGE_FADE.handoffRatio) : 0,
+    );
+  };
+  /**
+   * 切 Tab 翻页结束后延迟解除「入场抑制」的定时器。
+   *
+   * 翻页期间 suppressEnter=true（内容静止，BAV 实测表现）。
+   * 翻完那一帧新槽位变为 active，Entrance 的 effect 会在同一轮 commit
+   * 里跑 —— 它必须读到 suppress=true 才会把 progress 停在 1（不跳、不
+   * 补播）。所以解除动作必须晚一帧，见 switchTab 里的说明。
+   */
+  const suppressReleaseTimer = React.useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  /**
+   * 新页层的位移样式（UI 线程插值）。
+   * （2026-11-04 起壳上不再挂 opacity：整屏半透明壳每帧离屏合成的代价
+   * 见 transitionContent 处注释；纯位移转场更顺滑、也更 iOS。）
+   *
+   * ⚠️ 这里**只有 subDX 一条轨道**。旧版本还把切 Tab 的 tabDX 加在同
+   * 一条 transform 里（`subDX + tabDX`），两条缓动同时写同一个位移，
+   * 观感是「页面一边推进一边被拽回」。切 Tab 现在走双槽 pager
+   * （slotX[]，见 PAGER），位移由槽位自己承担，内容壳不再参与。
+   */
+  const contentShellStyle = useAnimatedStyle(() => ({
+    transform: [{translateX: subDX.value}],
+  }));
+  /** 旧页快照层的位移样式，与 contentShellStyle 同时起收 */
+  const outgoingStyle = useAnimatedStyle(() => ({
+    transform: [{translateX: outDX.value}],
+  }));
+
+  /** 转场期间冻结的旧页 element（null = 没有成对转场在跑） */
+  const [outgoingScene, setOutgoingScene] =
+    React.useState<React.ReactNode>(null);
+  /** 本次转场方向 —— 决定两层谁盖在上面 */
+  const [sceneDir, setSceneDir] = React.useState<-1 | 1>(1);
+  /**
+   * 返回方向：抑制新挂载父页的首次入场。
+   * 父页是按 state 二选一渲染的，返回时它会被重新挂载，Entrance 首次
+   * 激活必播一遍上浮 —— 这是「返回弹一下」的另一个根因（上一轮只挡住了
+   * replayScreenEnter，挡不住首次挂载）。见 ScreenActive.tsx。
+   */
+  const [suppressEnter, setSuppressEnter] = React.useState(false);
+  /** 当前前台页的 element，转场开始前冻结成 outgoingScene */
+  const liveSceneRef = React.useRef<React.ReactNode>(null);
 
   // ── 左右翻页（pager）──────────────────────────────────────────
   // 同一时刻渲染两页，两个**固定槽位**（slot0 / slot1）各自铺满整屏、
@@ -1074,59 +1495,46 @@ const MainTabs: React.FC = observer(() => {
   const dragProgress = React.useRef(0);
   const pageWidth = screenWidth;
 
-  // 页面切换 = 方向感「翻页」：
-  //   前进（进子页）从右侧滑入，返回（‹ 返回）从左侧滑入。
-  //   先「压暗 + 反向微位移」，切换内容后再「弹亮 + 归位」。
+  // ⚠️ 以下是早期「方向感翻页」方案留下的历史约束（成对转场已删除）。
+  // 现在页面切换只走 runWithFade 的「淡出 → 换内容 → 淡化浮起」，
+  // 不做任何整页横向位移。保留这三条是因为槽位/panX 仍在用：
   //
-  // 三条铁律（都是踩过坑换来的，别改回去）：
-  //
-  // 1) 动画一律 useNativeDriver: false。位移层必须 setValue（跟手），
-  //    一旦和原生驱动混用会抛 "has been moved to native"，动画不执行、
-  //    值永久停在偏移位置 = 整页 UI 错位。
-  // 2) opacity 绝不归零。归零那一帧整屏透明、露出页面底色（浅色主题
-  //    #FAF9FF），就是「闪一下白屏」。入场交给 Entrance 的 0.55 地板透明度。
-  // 3) 不用 React.startTransition。它会把一次渲染拆成多片提交，每片都要
-  //    重新布局 —— 主观感受是「卡好几下」，比不切更糟。
+  // 1) 槽位位移一律 useNativeDriver: false。跟手拖动要 setValue，
+  //    与原生驱动混用会抛 "has been moved to native"。
+  // 2) 淡出期间透出的是根层壁纸（screenLayout 已铺），不是白底 ——
+  //    旧版「opacity 归零 = 闪白屏」是因为当时底下没有统一壁纸。
+  //    现在页面级淡入淡出只有一块半透明层，且跑在 UI 线程。
+  // 3) 换页 commit 保持**同步**。2026-11-15 曾包进 React.startTransition，
+  //    实测回归：React 19 会把 transition 提交推迟到动画之后 —— 用户看到
+  //    「动画都走完了内容才突然切换」（首页↔模型↔更多 实测）。已回滚；
+  //    除非能保证提交时机不晚于淡入首帧，否则不要再包 startTransition。
+  /**
+   * 二级页切换（打开 / 退出「功能卡片」）。
+   *
+   * 2026-11-06 晚：改为**两阶段淡入淡出**（见 runWithFade）：
+   * 旧页逐渐消失 → 在淡出收尾处交接换内容 → 新页淡化 + 浮起到完全显示。
+   * 时长/曲线/交接点统一由 `PAGE_FADE` 收口（见 PageFade.tsx），别再
+   * 在注释里写死数字。依旧**不做整页横推 / 翻页 / 缩放**。
+   *
+   * 历史：这里一度是「成对转场」（新页 +100% 推入、旧页退让 -25%），
+   * 与 SceneEnterShell 的整页滑动叠加成两层，就是用户说的
+   * 「退出不衔接 / 反弹冲突」。这一段已彻底移除，subDX / outDX /
+   * outgoingScene 现在恒为 0 / null，仅保留结构不再参与渲染。
+   *
+   * 刻意**保留**：底部胶囊栏显隐过渡（barHidden）、transitionBusy 闸门
+   * （防连点）、首页常驻 slot0 的槽位复用（消除返回首页的卡顿/闪烁）。
+   */
   const transitionContent = (
     update: () => void,
     direction: -1 | 1 = 1,
     enterKey: string = 'home',
   ) => {
-    // 动画全关：直接换内容，不播任何淡入淡出 / 位移
-    if (!MOTION_ENABLED) {
-      update();
-      return;
-    }
-    // ⚠️ transitionBusy 必须「一定」会被复位。
-    // 旧实现在两层动画回调的末尾才置回 false，中间还夹了一个
-    // requestAnimationFrame —— 卡顿导致那一帧迟迟不来、或者动画被
-    // 新一次手势打断，busy 就永久停在 true，之后所有二级页都打不开、
-    // 返回键也失效（用户实测「打开了退不出来」）。
-    // 现在改成「无条件兜底」：无论如何都在安全时间内复位。
     if (transitionBusy.current) {
       return;
     }
     transitionBusy.current = true;
-    if (busyTimer.current) {
-      clearTimeout(busyTimer.current);
-    }
-    busyTimer.current = setTimeout(() => {
-      transitionBusy.current = false;
-      busyTimer.current = null;
-    }, TRANSITION_FALLBACK_MS);
 
-    // 进子页时页面上只剩当前这一页，把备用槽位收起来（否则两页同时在场）
-    setFlipping(false);
-
-    // ⚠️ 光 setFlipping(false) 不够，必须把 slotX 也归位。
-    //
-    // 二级页只有**一个**页面在场。如果此刻正好有翻页在途中
-    //（用户一边拖一边点卡片，或者上次翻页的弹簧还在收尾），
-    // slotX[frontSlot] 会停在 -屏宽*进度 上 —— 于是二级页带着这个偏移
-    // 显示，左边露白、内容整体错位。
-    //
-    // 这里的归位是「收拢到单页」的语义：前台归 0、备用槽推到屏外，
-    // 不改变 frontSlot，所以显示的仍然是当前页。
+    // 取消一切在途的翻页位移，保证槽位是干净的单一页面。
     closeFlipGate();
     dragDir.current = 0;
     dragProgress.current = 0;
@@ -1136,66 +1544,39 @@ const MainTabs: React.FC = observer(() => {
     slotX[frontSlot === 0 ? 1 : 0].setValue(pageWidth);
     panX.stopAnimation();
     panX.setValue(0);
+    subDX.value = 0;
+    outDX.value = 0;
+    setFlipping(false);
+    // 成对转场已移除 → 不再有旧页快照层。
+    setOutgoingScene(null);
 
-    // ⚠️ 只用一段动画，别拆成「退场 + 入场」两段。
-    //
-    // 两段的写法要求第二段用 fromValue 指定起点，而**原生驱动的
-    // Animated.Value 不支持 fromValue**（会被静默忽略），也没有 setValue
-    // 可用（一写就退化成 JS 驱动）。实测结果就是：第二段起点错、第一段的
-    // 残留值还挂着，subDX 卡在错误位移上，页面看着「没切换」——
-    // 也就是点卡片打不开二级页。
-    //
-    // 合成一段之后，起点由当前值自然承接、终点明确，全程原生驱动。
-    // 入场动画交给 Entrance 自己做（它已经按 screenKey 精确重播）。
-    // ⚠️ 顺序很重要：先 update() 改 React state，**等这一批 state 提交完**
-    // 再动 MobX。以前把 uiStore.replayScreenEnter() 紧跟在 update() 后面
-    // 同步执行，MobX 的 observer 通知会插进 React 的批处理中间，
-    // 把 setActiveTab / setMoreSub 这批更新搅乱 —— 表现就是
-    // 「对话、生成图片能打开（它们不走这条路），其他卡片全打不开」。
-    update();
-    // 方向性转场：对齐 BAVoice 的 slideHorizontal。
-    //
-    // 原实现虽然收了 direction 参数，但**完全没用**——进退场都只把 subDX
-    // 从当前值抹到 0，等于「所有二级页都从同一个方向出现」。BAVoice 的
-    // 规则是：前进时新页从右侧推入、旧页左移 1/4；返回时反过来。
-    //
-    // 这里把方向落到 subDX 的起始值上：
-    //   direction = +1（前进）→ subDX 从 +屏宽*0.25 出发，滑到 0
-    //   direction = -1（返回）→ subDX 从 -屏宽*0.25 出发，滑到 0
-    // 与此同时 opacity 从 0.45 抬到 1（不用 0，避免露出页面底色造成白闪）。
-    subDX.stopAnimation();
-    subDX.setValue(direction * pageWidth * Math.abs(OFFSET.hExit));
-    contentOpacity.stopAnimation();
-    contentOpacity.setValue(PAGE_FADE_FLOOR);
+    /**
+     * 切换期间抑制内容入场：新页在这一帧挂载，若放任 Entrance 播，
+     * 几十个区块会集体上浮 —— 视觉上就是「页面换了还在动」。
+     * 抑制值在本次提交之后再解除（见下方定时器），保证 Entrance 的
+     * effect 读到的是 true（直接停在完成态，不会「先跳一下再浮上来」）。
+     */
+    setSuppressEnter(true);
 
-    Animated.parallel([
-      motionTiming(contentOpacity, {
-        toValue: 1,
-        duration: TRANSITION.subPage,
-        easing: EASE.emphasizedDecelerate,
-        // ⚠️ 必须是 false：上面刚对 contentOpacity 做过 setValue。
-        // 一个 Animated.Value 一旦被 setValue 写过，再拿它跑
-        // useNativeDriver:true 会抛 "AnimatedValue has been moved to native"，
-        // 动画不执行、值永久停在 0.45 透明度 —— 表现为整页发灰。
-        useNativeDriver: false,
-      }),
-      motionTiming(subDX, {
-        toValue: 0,
-        duration: TRANSITION.subPage,
-        easing: EASE.emphasizedDecelerate,
-        // 同理：subDX 被 setValue 指定起点，只能走 JS 驱动。
-        useNativeDriver: false,
-      }),
-    ]).start(() => {
-      // state 已提交，这时再通知入场动画重播（只影响目标页）
-      uiStore.replayScreenEnter(enterKey);
-      // 正常收尾：清掉兜底定时器
-      if (busyTimer.current) {
-        clearTimeout(busyTimer.current);
-        busyTimer.current = null;
-      }
-      transitionBusy.current = false;
-    });
+    // 两阶段：淡出 → 收尾处交接换内容 → 淡入浮起。
+    // 换内容被延后，所以「退出时逐渐消失」和「打开时淡化浮起」都看得见；
+    // 但不等淡出 100% 播完（见 runWithFade 的 handoffRatio），两段无死区。
+    runWithFade(update);
+
+    // 解除抑制：晚于提交再解除（Entrance 已静态化，这里保留给
+    // SuppressInitialProvider / 后续可能恢复的区块动画，行为无副作用）。
+    if (suppressReleaseTimer.current) {
+      clearTimeout(suppressReleaseTimer.current);
+    }
+    suppressReleaseTimer.current = setTimeout(() => {
+      suppressReleaseTimer.current = null;
+      setSuppressEnter(false);
+    }, 60);
+
+    if (busyTimer.current) {
+      clearTimeout(busyTimer.current);
+      busyTimer.current = null;
+    }
   };
 
   const switchHomeSub = (k: 'main' | 'chat') => {
@@ -1203,9 +1584,9 @@ const MainTabs: React.FC = observer(() => {
   };
 
   const switchMoreSub = (k: MoreKey) => {
-    // 「云端AI服务」的配置项就在设置页里，不再单独建一个子页
+    // 「云端AI服务」= 云端管理页（设置内的 AI 服务子页）
     if (k === 'cloudApi') {
-      navigation.navigate(ROUTES.SETTINGS);
+      navigation.navigate(ROUTES.SETTINGS, {subPage: 'api'});
       return;
     }
     transitionContent(() => setMoreSub(k), k === 'list' ? -1 : 1, 'more');
@@ -1213,22 +1594,33 @@ const MainTabs: React.FC = observer(() => {
 
   const [moreSubFromHome, setMoreSubFromHome] = React.useState(false);
   const openMoreSub = (k: MoreKey, fromHome = false) => {
+    // 从首页「更多」网格进来也要落到云端管理页
+    if (k === 'cloudApi') {
+      navigation.navigate(ROUTES.SETTINGS, {subPage: 'api'});
+      return;
+    }
     transitionContent(
       () => {
-        setActiveTab('more');
+        // 底栏选中态只跟着 activeTab 走。从首页宫格进来的功能页，用户是从
+        // 首页点进去的、返回也回首页（moreSubFromHome），因此这里保持
+        // activeTab='home'，底栏就不会先跳到「更多」再随二级页淡出。
+        // 只有从「更多」tab 或侧边抽屉进来（fromHome=false）才落到 'more'。
+        if (!fromHome) {
+          setActiveTab('more');
+        }
         setHomeSub('main');
         setMoreSub(k);
         setMoreSubFromHome(fromHome);
-        // ⚠️ slots 也必须同步。渲染层读的是 slots[i] 而不是 activeTab，
-        // 不同步的话 activeTab 变了、槽位还是旧的 —— 表现就是
-        // 「点了卡片、state 也执行了，但页面不切换」。
-        // 这里只有一页在场（另一个槽位留着当返回缓存），
-        // 位移归位：前台槽 0、备用槽 +屏宽。
-        setSlots(['more', null]);
-        setFrontSlot(0);
+        // 首页常驻 slot0，more 进 slot1（另一个槽位留作返回缓存，
+        // 不再用 null 卸载首页 —— 否则返回首页会整页重挂、卡顿/闪烁）。
+        // 只有 slot1 内容变化时才重写槽位，避免重复重挂 more。
+        if (slots[1] !== 'more') {
+          setSlots(['home', 'more']);
+        }
+        setFrontSlot(1);
         setFlipping(false);
-        slotX[0].setValue(0);
-        slotX[1].setValue(pageWidth);
+        slotX[1].setValue(0);
+        slotX[0].setValue(pageWidth);
       },
       1,
       // 用二级页名当 key，只有这一页的 Entrance 会重播
@@ -1244,14 +1636,18 @@ const MainTabs: React.FC = observer(() => {
         if (goHome) {
           setActiveTab('home');
           setMoreSubFromHome(false);
+          // 回首页：首页一直在 slot0 挂载着，只把 frontSlot 翻回 0，
+          // 不重写 slots（否则首页会被卸载再重挂 → 卡顿/闪烁）。
+          setFrontSlot(0);
+          slotX[0].setValue(0);
+          slotX[1].setValue(pageWidth);
+        } else {
+          // 留在 more：more 本来就是前台（slot1），保持即可。
+          setFrontSlot(1);
+          slotX[1].setValue(0);
+          slotX[0].setValue(pageWidth);
         }
-        // 同步槽位（渲染层读的是 slots[i] 不是 activeTab）
-        const target: TabKey = goHome ? 'home' : 'more';
-        setSlots([target, null]);
-        setFrontSlot(0);
         setFlipping(false);
-        slotX[0].setValue(0);
-        slotX[1].setValue(pageWidth);
       },
       -1,
       goHome ? 'home' : 'more',
@@ -1391,13 +1787,20 @@ const MainTabs: React.FC = observer(() => {
   }, [closeFlipGate]);
 
   /** 统一的全屏左右翻页动画：dir=+1 前进（左滑），-1 后退（右滑）。
-   *  两页各自从各自的起点滑到终点，全程严丝合缝铺满屏幕。 */
+   *  两页各自从各自的起点滑到终点，全程严丝合缝铺满屏幕。
+   *
+   *  @param opts.duration / opts.easing —— 传入时用**定时曲线**而不是弹簧。
+   *    程序化的切 Tab 走这条路径：BAV 实测的翻页曲线近线性、末端轻微
+   *    减速（p(25%)=0.21 / p(50%)=0.38 / p(75%)=0.68），弹簧的「先慢
+   *    后快再拖尾」跟它对不上，而且弹簧尾巴长会显得「到位后还在飘」。
+   *    不传 opts 时保留原来的弹簧（拖拽松手补完用）。 */
   const animateFlip = React.useCallback(
     (
       dir: -1 | 1,
       fromProgress: number,
       toProgress: number,
       onDone: () => void,
+      opts?: {duration: number; easing: readonly number[]},
     ) => {
       const w = pageWidth;
       const cur = slotX[frontSlot];
@@ -1414,7 +1817,7 @@ const MainTabs: React.FC = observer(() => {
       flipRunning.current = true;
       // 同步挡新手势（applyDrag 里判断）。closeFlipGate 会一起清掉。
       settling.current = true;
-      // 兜底：spring 收敛时间上限约 900ms（含过冲尾巴）。
+      // 兜底：spring 收敛时间上限约 900ms（临界阻尼后尾巴更短，仍留余量）。
       // 超时无条件放闸，宁可让极端情况下的并发重演，也不能把功能卡死。
       // ⚠️ 这里必须**两个标记一起清**。只清 flipRunning 的话，一旦回调丢失，
       // settling 会永远停在 true —— applyDrag 每次都提前 return，
@@ -1424,29 +1827,38 @@ const MainTabs: React.FC = observer(() => {
         settling.current = false;
         flipGateTimer.current = null;
       }, 900);
+      // ⚠️ 两条动画必须用**完全相同**的曲线参数。
+      //
+      // 不变量：back - cur === w（两页始终紧贴，屏幕被铺满）。
+      //   cur  = 0 + (-dir*w)*p(t)
+      //   back = dir*w + (-dir*w)*p(t)
+      //   back - cur = dir*w  →  恒等于 w，**与 p(t) 的形状无关**。
+      // 所以两条只要用同一组参数，任何时刻的进度 p 都相同，
+      // 接缝永远严丝合缝。
+      //
+      // opts 传入时（程序化切 Tab）走 BAV 实测的定时曲线；
+      // 不传（拖拽松手补完）沿用 PagerSnap 弹簧。
+      const anim = (v: Animated.Value, toValue: number) =>
+        opts
+          ? Animated.timing(v, {
+              toValue,
+              duration: opts.duration,
+              easing: RNEasing.bezier(
+                opts.easing[0],
+                opts.easing[1],
+                opts.easing[2],
+                opts.easing[3],
+              ),
+              useNativeDriver: false,
+            })
+          : motionSpring(v, {
+              toValue,
+              ...SPRING_PAGER_SNAP,
+              useNativeDriver: false,
+            });
       Animated.parallel([
-        // ⚠️ 两条动画必须用**完全相同**的弹簧参数。
-        //
-        // 不变量：back - cur === w（两页始终紧贴，屏幕被铺满）。
-        //   cur  = 0 + (-dir*w)*p(t)
-        //   back = dir*w + (-dir*w)*p(t)
-        //   back - cur = dir*w  →  恒等于 w，**与 p(t) 的形状无关**。
-        // 所以换成带过冲的 spring 也不会撕裂；只要两条用同一组参数，
-        // 任何时刻的进度 p 都相同，接缝永远严丝合缝。
-        //
-        // 对齐 BAVoice：翻页吸附用 PagerSnap（dampingRatio 0.82 /
-        // StiffnessMediumLow）。相比原来的 320ms tween，末端会有约 1%
-        // 的轻微过冲 —— 正是「液态」手感的来源，也是原版的观感。
-        motionSpring(cur, {
-          toValue: -dir * w * toProgress,
-          ...SPRING_PAGER_SNAP,
-          useNativeDriver: false,
-        }),
-        motionSpring(back, {
-          toValue: dir * w * (1 - toProgress),
-          ...SPRING_PAGER_SNAP,
-          useNativeDriver: false,
-        }),
+        anim(cur, -dir * w * toProgress),
+        anim(back, dir * w * (1 - toProgress)),
       ]).start(({finished}) => {
         // ⚠️ 无论 finished 真假都要放闸。
         // finished=false 通常是被 stopAnimation 打断（比如翻页途中切后台），
@@ -1462,92 +1874,122 @@ const MainTabs: React.FC = observer(() => {
     [frontSlot, closeFlipGate],
   );
 
+  /**
+   * 切 Tab 的页面级转场 —— **BAVoice 式 1:1 邻页滑动**。
+   *
+   * ## 旧实现为什么「更差」
+   *
+   * 旧实现是 `playTabNudge`：新页只从 ±30dp（8% 屏宽）微微一推到位，
+   * **旧页一帧都不在场**。视觉上就是「内容闪一下换了页」，既没有 BAV
+   * 那种整页横推的连贯感，也没有「新旧页并排」的空间关系。
+   *
+   * ## BAV 的真实结构（真机录屏逐帧实测，见 motion.ts 的 PAGER）
+   *
+   *   · 新旧两页**同时在场**，各自走满 100% 屏宽，严格锁步（1:1）；
+   *   · 新页压在旧页上推入，旧页被顶着一起走；
+   *   · 页面**内容全程静止**（不淡入、不上浮）；
+   *   · 底部胶囊栏不参与位移；
+   *   · 方向由 Tab 序号决定：序号+1 新页从右进，序号-1 新页从左进。
+   *
+   * 这套结构项目里本来就有（双槽位 slotX[]），只是被 `FLIP_ENABLED=false`
+   * 关掉、改用了那条 8% 的微推。现在把**程序化**的翻页路径重新接上，
+   * 手势路径仍然关闭 —— 手势那套的状态机太脆（后台切换 / 打断 / 收尾
+   * 期并发写入），而用户要的从来是「点一下 Tab 像 BAV 那样滑过去」。
+   */
+  /**
+   * 切 Tab。
+   *
+   * ⚠️ 2026-11-06：**翻页动画已全部移除**（用户要求「删除所有翻页和
+   * 退出的动画效果」）。
+   *
+   * 此前这条路径先后试过三种方案，全部被否：
+   *   1. `replayScreenEnter()` —— 几十个 Entrance 区块集体上浮，
+   *      即用户说的「所有页面都有回弹」；
+   *   2. `playTabNudge()` —— 新页只从 ±30dp 微推 8%，旧页一帧不在场，
+   *      观感像「闪一下换了页」；
+   *   3. BAV 式 1:1 邻页滑动（双槽 pager）—— 整页横推、双页同场，
+   *      用户反馈「改得比没改还更糟糕」。
+   *
+   * 2026-11-06 晚：改回**有转场**，但只做「淡化 + 浮起 / 渐隐」，
+   * 不做任何整页横推（翻页仍是删掉的）。走统一的 runWithFade：
+   * 旧页逐渐消失 → 换内容 → 新页淡化浮起到完全显示。
+   *
+   * 刻意**保留**的东西（不属于页面转场，一律不动）：
+   *   · 底部胶囊栏的选中指示器滑动（baseX 弹簧）—— 保留；
+   *   · 切到「模型」页时整条栏让位（barShiftAnim）—— 保留；
+   *   · Tab 图标的选中缩放 / 按压回弹（spring）—— 保留；
+   *   · 胶囊栏常驻、二级页显隐过渡 —— 保留。
+   */
   const switchTab = (key: TabKey) => {
-    // ── 翻页总开关 ──────────────────────────────────────────────
-    //
-    // FLIP_ENABLED = false 时：
-    //   · 不接管任何滑动翻页手势（内容区、底栏胶囊都不接管）
-    //   · 切 Tab 走「直接换页」：一次状态提交换掉内容，不跑双槽位位移
-    //   · 入场动画仍然保留（replayScreenEnter → Entrance 淡入上移）
-    //
-    // 这么做是因为双槽位翻页的边界情况太多（后台切换、手势打断、
-    // 动画收尾期并发写入……），任何一个没处理干净就是「页面错乱」。
-    // 几何不变量 back - cur === 屏宽 本身是对的，但状态机太脆。
-    // 整套代码保留着，改回 true 就能恢复（含底栏拖动）。
-    if (!FLIP_ENABLED || !MOTION_ENABLED) {
-      if (key === activeTab) {
-        if (key === 'home' && homeSub === 'chat') {
-          switchHomeSub('main');
-        }
-        return;
-      }
-      // 归位：前台槽 0、备用槽推到屏外。备用槽此时不渲染内容，
-      // 但仍归位一次，避免残留值影响以后恢复翻页。
-      slotX[0].stopAnimation();
-      slotX[1].stopAnimation();
-      slotX[0].setValue(0);
-      slotX[1].setValue(pageWidth);
-      setSlots([key, null]);
-      setFrontSlot(0);
-      setFlipping(false);
-      dragDir.current = 0;
-      dragProgress.current = 0;
-      applyTab(key);
-      // 换页后让目标页的内容入场动画重播（这是关掉翻页后唯一的动效）
-      uiStore.replayScreenEnter(key);
-      return;
-    }
-    // ⚠️ 有翻页动画正在收尾时，忽略新的 Tab 切换。
-    // 上一次的 spring 还在写 slotX，这里直接重排槽位会和它抢同一个
-    // Animated.Value，表现为「页面错乱」。等它落定（最多 900ms）即可，
-    // 用户感受不到延迟 —— 动画期间本来就不该响应二次输入。
-    if (flipRunning.current) {
-      return;
-    }
     if (key === activeTab) {
       if (key === 'home' && homeSub === 'chat') {
         switchHomeSub('main');
       }
       return;
     }
-    const fromIdx = TAB_KEYS.indexOf(activeTab);
-    const toIdx = TAB_KEYS.indexOf(key);
-    const dir: -1 | 1 = toIdx >= fromIdx ? 1 : -1;
-
-    // 跨多页（例如从侧边栏直接跳）就直切，连翻好几页反而晃眼。
-    // 直切时先把旧槽位推到屏幕外，否则新旧两页会在同一帧并排出现。
-    if (Math.abs(toIdx - fromIdx) !== 1) {
-      // 两个槽位都要停：备用槽可能还挂着上一次翻页的残留动画。
-      slotX[0].stopAnimation();
-      slotX[1].stopAnimation();
-      slotX[frontSlot].setValue(-dir * pageWidth);
-      setSlots([key, null]);
-      setFrontSlot(0);
-      setFlipping(false);
-      dragDir.current = 0;
-      dragProgress.current = 0;
-      // 前台槽（现在是 slot0）归 0，备用槽 slot1 归 +屏宽 ——
-      // 都归 0 的话两页会完全重叠，直切也会白屏。
-      slotX[0].setValue(0);
-      slotX[1].setValue(pageWidth);
-      applyTab(key);
-      uiStore.replayScreenEnter(key);
+    // 有翻页/退出动画在途时忽略新的切换（保险）。
+    if (flipRunning.current || transitionBusy.current) {
       return;
     }
+    transitionBusy.current = true;
 
-    // 目标页先挂上来，再从 0 翻到 1 —— 和手势拖动走的是同一套动画。
-    // 注意这里**不**调 replayScreenEnter：翻页期间两个槽位 active=false，
-    // Entrance 本来就不会播，补一次只会让翻完多一轮动画。
-    startFlip(dir, key);
-    requestAnimationFrame(() => {
-      animateFlip(dir, 0, 1, () => finishFlip(key));
+    // 取消一切在途的位移，保证槽位是干净的单一页面。
+    // ⚠️ 这里只清位移，**不改 slots / frontSlot** —— 换内容必须等淡出结束，
+    // 否则旧页还没消失屏幕上就已经是新页，「逐渐消失」就看不到了。
+    closeFlipGate();
+    dragDir.current = 0;
+    dragProgress.current = 0;
+    slotX[0].stopAnimation();
+    slotX[1].stopAnimation();
+    panX.stopAnimation();
+    panX.setValue(0);
+    subDX.value = 0;
+    outDX.value = 0;
+    setOutgoingScene(null);
+
+    // 底栏反馈要**即时**：指示器弹簧、Tab 图标缩放、模型页让位全部由
+    // activeTab 驱动（CustomTabBar activeKey / barShiftAnim）。只提前这一项，
+    // 不改 homeSub/moreSub/slots —— 那些会改变页面内容，必须等淡出结束。
+    setActiveTab(key);
+
+    runWithFade(() => {
+      /**
+       * 首页常驻 slot0、不卸载（对齐「固定槽位 + 前后互换」的设计）：
+       * 其余 Tab 共用 slot1。切到某 Tab 把它放进 slot1 并翻到前台；
+       * 回首页只把 frontSlot 翻回 0 —— 首页早就在 slot0 挂载着，零重挂。
+       * 这样「从其它页面返回首页」不会整页卸载/重挂，消除了返回卡顿与闪烁。
+       */
+      if (key === 'home') {
+        setFrontSlot(0);
+      } else {
+        if (slots[1] !== key) {
+          setSlots(['home', key]);
+        }
+        setFrontSlot(1);
+      }
+      // 前台槽归 0、备用槽推到屏外（都归 0 会两页重叠露白）。
+      const front = key === 'home' ? 0 : 1;
+      slotX[front].setValue(0);
+      slotX[front === 0 ? 1 : 0].setValue(pageWidth);
+      setFlipping(false);
+      applyTab(key);
     });
+
+    // 抑制标记保留给 SuppressInitialProvider（Entrance 已静态化，无副作用）。
+    setSuppressEnter(true);
+    if (suppressReleaseTimer.current) {
+      clearTimeout(suppressReleaseTimer.current);
+    }
+    suppressReleaseTimer.current = setTimeout(() => {
+      suppressReleaseTimer.current = null;
+      setSuppressEnter(false);
+    }, 60);
   };
 
   // 物理返回键：对话子页/更多子页先回各自一级页，避免误退出 App
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!isFocused) {
+      if (!focusedRef.current) {
         return false;
       }
       // 模型页的「添加模型」FAB 菜单开着时，先收菜单，不切 Tab。
@@ -1561,7 +2003,13 @@ const MainTabs: React.FC = observer(() => {
         switchHomeSub('main');
         return true;
       }
-      if (activeTab === 'more' && moreSub !== 'list') {
+      // 二级功能页返回：从首页宫格进来时 activeTab 保持 'home'（底栏不跳
+      // 「更多」，见 openMoreSub），从「更多」tab 进来时 activeTab==='more'
+      // ——两种来源 moreSub 都非 'list'，都必须拦截，否则会一路落到下面的
+      // exitApp() 直接退出应用（用户实测：从首页进的功能页按返回就退出）。
+      // backFromMoreSub 内部用 moreSubFromHome 分流：首页进来的回首页，
+      // 更多 tab 进来的回更多列表，故这里不再按 activeTab 限定来源。
+      if (moreSub !== 'list') {
         backFromMoreSub();
         return true;
       }
@@ -1583,6 +2031,13 @@ const MainTabs: React.FC = observer(() => {
         useNativeDriver: true,
       }).start(({finished}) => {
         if (finished) {
+          // ⚠️ 先还原再退出：部分 ROM（实测 MIUI/HyperOS）把 LAUNCHER 的
+          // 返回键处理成「退到后台」而不是 finish Activity，进程又被前台
+          // 保活服务留着 —— 下次点图标只是切回前台，JS 不重挂，退出动画
+          // 留在 opacity=0 的终态，屏上就只剩根层壁纸、一个按键都看不到。
+          // 此时画面已经淡到全透明（用户看不见），还原不会产生闪烁。
+          exitOpacity.setValue(1);
+          transitionBusy.current = false;
           BackHandler.exitApp();
         } else {
           transitionBusy.current = false;
@@ -1595,7 +2050,7 @@ const MainTabs: React.FC = observer(() => {
     // 每次渲染重建的普通函数，加进依赖会让 BackHandler 订阅每帧重挂；
     // activeTab/moreSub 等真实状态变化时 effect 本就会重订阅、拿到新闭包。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, exitOpacity, homeSub, isFocused, moreSub]);
+  }, [activeTab, exitOpacity, homeSub, moreSub]);
 
   // 消费「待打开的更多子页」请求。
   // 下载管理等页面（与 MainTabs 同级的 Drawer 页面）想跳进「更多」tab 里的
@@ -1608,11 +2063,60 @@ const MainTabs: React.FC = observer(() => {
     if (!key) {
       return;
     }
+    const needsBase = uiStore.pendingMoreSubNeedsBase;
     // 先清后开：即使 openMoreSub 内部抛错也不会死循环重触发
     uiStore.clearPendingMoreSub();
+    // 请求方若身处 Drawer 独立页（如模型页），先切回承载 MainTabs 的容器，
+    // 否则 openMoreSub 改的内部 state 会被当前 Drawer 页盖住、看不到子页。
+    if (needsBase) {
+      navigation.navigate(ROUTES.CHAT);
+    }
     openMoreSub(key as MoreKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uiStore.pendingMoreSub]);
+
+  /**
+   * 转场缓存长期复用所需的「稳定回调」。
+   *
+   * scene element 现在会跨返回操作复用（不再在交接帧重建首页）。如果回调
+   * 直接闭包当次 render 的 state，缓存里的旧函数会带着旧的 activeTab /
+   * moreSubFromHome / slots，用户之后点卡片时就会跳错页。这里统一用 ref
+   * 转发到「最新一次 render」的函数：函数引用永久不变，行为永远是最新的。
+   */
+  const navActionsRef = React.useRef({
+    switchHomeSub,
+    switchMoreSub,
+    backFromMoreSub,
+    openMoreSub,
+    switchTab,
+  });
+  navActionsRef.current = {
+    switchHomeSub,
+    switchMoreSub,
+    backFromMoreSub,
+    openMoreSub,
+    switchTab,
+  };
+  const stableSwitchHomeSub = React.useCallback(
+    (k: 'main' | 'chat') => navActionsRef.current.switchHomeSub(k),
+    [],
+  );
+  const stableSwitchMoreSub = React.useCallback(
+    (k: MoreKey) => navActionsRef.current.switchMoreSub(k),
+    [],
+  );
+  const stableBackFromMoreSub = React.useCallback(
+    () => navActionsRef.current.backFromMoreSub(),
+    [],
+  );
+  const stableOpenMore = React.useCallback(
+    (k: MoreKey) => navActionsRef.current.openMoreSub(k, true),
+    [],
+  );
+  const stableSwitchTab = React.useCallback(
+    (k: TabKey) => navActionsRef.current.switchTab(k),
+    [],
+  );
 
   // 更多页的二级页统一壳。
   // 「生成图片」「生成语音」「语音克隆」「音色转换」现在把顶部栏交给页面自己
@@ -1620,7 +2124,7 @@ const MainTabs: React.FC = observer(() => {
   // 只有「图像识别」还用这里的固定头部。
   const moreSubShell = (title: string, children: React.ReactNode) => (
     <View style={tabStyles.tabContent}>
-      <SubPageHeader title={title} onBack={backFromMoreSub} />
+      <SubPageHeader title={title} onBack={stableBackFromMoreSub} />
       {children}
     </View>
   );
@@ -1631,7 +2135,7 @@ const MainTabs: React.FC = observer(() => {
   );
 
   const subHeader = (title: string) => (
-    <SubPageHeader title={title} onBack={backFromMoreSub} />
+    <SubPageHeader title={title} onBack={stableBackFromMoreSub} />
   );
 
   const renderMore = () => {
@@ -1664,18 +2168,32 @@ const MainTabs: React.FC = observer(() => {
           subPageShell(<GptSovitsScreen header={subHeader('GPT-SoVITS')} />),
         );
       case 'imagegen':
-        // 生成图片自己有顶部栏（同样在 ScrollView 内），不需要外壳再包一层
-        return shell(subPageShell(<ImageGenScreen />));
+        // 生成图片自己有顶部栏（同样在 ScrollView 内），不需要外壳再包一层。
+        // 这条路径只是切 moreSub 状态、无路由跳转，必须注入 backFromMoreSub，
+        // 否则顶栏返回键的 navigation.goBack() 回不到「更多」列表。
+        return shell(
+          subPageShell(<ImageGenScreen onBack={stableBackFromMoreSub} />),
+        );
       case 'imageEnhance':
         return shell(moreSubShell('图像增强', <ImageEnhanceScreen />));
+      case 'modelDock':
+        // 模型扩展坞：多引擎路由 / BYOK 密钥 / 上下文记忆 + 对话入口
+        return shell(
+          subPageShell(<ModelDockScreen header={subHeader('模型扩展坞')} />),
+        );
+      case 'diskInfer':
+        // 磁盘推理（实验）：权重留在磁盘流式读，专供极限场景/把玩
+        return shell(
+          subPageShell(<DiskInferScreen header={subHeader('磁盘推理')} />),
+        );
       case 'cloudApi':
-        // 云端服务配置就在设置页里，不重复造壳，由switchMoreSub 直接跳设置
+        // 云端管理 = 设置里的「AI 服务」子页，由 switchMoreSub 直接带参跳转
         return null;
       default:
         return (
           <MoreScreen
             header={headerFor('more')}
-            onOpen={key => switchMoreSub(key)}
+            onOpen={stableSwitchMoreSub}
           />
         );
     }
@@ -1685,21 +2203,22 @@ const MainTabs: React.FC = observer(() => {
     if (homeSub === 'chat') {
       return (
         <View style={tabStyles.tabContent}>
-          <ChatScreen onBackToHome={() => switchHomeSub('main')} />
+          <ChatScreen onBackToHome={() => stableSwitchHomeSub('main')} />
         </View>
       );
     }
     return (
       <HomeScreen
         header={headerFor('home')}
-        onStartChat={() => switchHomeSub('chat')}
-        onOpenTts={() => openMoreSub('tts', true)}
-        onOpenVoiceChange={() => openMoreSub('voiceChange', true)}
-        onOpenVoiceClone={() => openMoreSub('voiceClone', true)}
-        onOpenVision={() => openMoreSub('vision', true)}
-        onOpenGptSovits={() => openMoreSub('gptsovits', true)}
-        onOpenImageEnhance={() => openMoreSub('imageEnhance', true)}
-        onOpenMore={() => switchTab('more')}
+        onStartChat={() => stableSwitchHomeSub('chat')}
+        onOpenTts={() => stableOpenMore('tts')}
+        onOpenVoiceChange={() => stableOpenMore('voiceChange')}
+        onOpenVoiceClone={() => stableOpenMore('voiceClone')}
+        onOpenVision={() => stableOpenMore('vision')}
+        onOpenGptSovits={() => stableOpenMore('gptsovits')}
+        onOpenModelDock={() => stableOpenMore('modelDock')}
+        onOpenImageEnhance={() => stableOpenMore('imageEnhance')}
+        onOpenMore={() => stableSwitchTab('more')}
       />
     );
   };
@@ -1739,12 +2258,106 @@ const MainTabs: React.FC = observer(() => {
   ];
 
   const tabByKey = (k: TabKey) => tabs.find(t => t.key === k) ?? tabs[0];
+  /**
+   * scene element 长期缓存（2026-11-24：返回首页卡顿根治）。
+   *
+   * 旧实现只在转场窗口（transitionBusy / hardwareTex / 纹理释放帧）内复用，
+   * 交接帧还主动清空缓存、强制重建一次首页；Drawer 路由（设置页等）的
+   * 焦点切换又完全绕过这个窗口。于是返回首页时首页 14+ 玻璃卡 + 轮播
+   * + 宫格整棵树会被重建一到两次，低端机上就是「定住两三秒」。
+   *
+   * 现在改为长期复用：
+   *   · cacheKey 已含 homeSub / moreSub / tab key，目标页内容变了自然换 key
+   *     并重新生成，不会被旧页面顶掉；
+   *   · 回首页这类目标内容没变的场景直接复用同一 element，零整树重建；
+   *   · 回调用 navActionsRef 转发到最新函数，不会拿到旧闭包（见上文）；
+   *   · 主题 / 语言 / 壁纸 / 未读数等真正影响画面的状态进 sceneVisualKey，
+   *     变化时才清缓存，保证观感和以前逐帧重建时完全一致；
+   *   · 各页仍是 observer，自己订阅 store，数据变化照常更新。
+   */
+  const sceneCacheRef = React.useRef<Record<string, React.ReactNode>>({});
+  const sceneVisualKey = JSON.stringify({
+    dark: theme.dark,
+    colorScheme: uiStore.colorScheme,
+    style: uiStore.themeStyle,
+    frosted: uiStore.frosted,
+    translucent: uiStore.frostedTranslucent,
+    sheen: uiStore.sheenEffect,
+    language: uiStore.language,
+    bg: uiStore.randomHomeBg ? uiStore.sessionBgSeed : uiStore.homeBgIndex,
+    topInset: insets.top,
+    unread: notificationsStore.unreadCount,
+  });
+  const sceneVisualKeyRef = React.useRef(sceneVisualKey);
+  const [, forceSceneCacheRefresh] = React.useState(0);
+  useEffect(() => {
+    if (sceneVisualKeyRef.current !== sceneVisualKey) {
+      sceneVisualKeyRef.current = sceneVisualKey;
+      sceneCacheRef.current = {};
+      // ref 变化不会触发渲染：必须 bump 一次 state，
+      // 否则当前这帧仍显示旧 element，缓存清了却没人重新生成。
+      forceSceneCacheRefresh(v => v + 1);
+    }
+  }, [sceneVisualKey]);
+
   // 槽位里的页面（可能为空槽）
   const slotPage = (i: 0 | 1) => {
     const k = slots[i];
-    return k ? tabByKey(k).render() : null;
+    if (!k) {
+      return null;
+    }
+    const cacheKey =
+      k === 'home' ? `home:${homeSub}` : k === 'more' ? `more:${moreSub}` : k;
+    const cached = sceneCacheRef.current[cacheKey];
+    if (cached !== undefined) {
+      return cached;
+    }
+    const el = tabByKey(k).render();
+    sceneCacheRef.current[cacheKey] = el;
+    return el;
   };
   const isSubPage = homeSub === 'chat' || moreSub !== 'list';
+
+  /**
+   * 底部胶囊栏的显隐过渡（0 = 在场，1 = 隐藏）。
+   *
+   * ⚠️ 2026-11-05：「打开 / 退出一个功能卡片」时最明显的冲突就出在这里。
+   *
+   * 之前胶囊栏是 `{!isSubPage && (...)}` **条件渲染**：
+   *   · 打开卡片 → `moreSub` 变成二级页 → 胶囊栏**瞬间卸载**；同一时刻
+   *     页面正在 400ms 滑入 —— 底部「啪」地消失，视觉上像被抽走一块。
+   *   · 退出卡片 → 又瞬间重新挂载，而且重挂会把选中指示器的位置、
+   *     按压缩放全部重置回初始值 —— 又是一次跳变。
+   *
+   * 现在胶囊栏**常驻渲染**，用「下移 + 淡出」做层级过渡：
+   * 退场 200ms（M3 Exit）、入场 400ms（M3 Enter），与页面转场同档，
+   * 隐藏期间 `pointerEvents=none` 不接收触摸，挂载状态不丢。
+   */
+  const barHidden = React.useRef(new Animated.Value(isSubPage ? 1 : 0)).current;
+  useEffect(() => {
+    // 三元表达式会让 TS 把结果推断成 union，无法 spread 进
+    // RNEasing.bezier(x1,y1,x2,y2) 的定长参数，先取出再按分量传。
+    const c = isSubPage
+      ? BEZIER.emphasizedAccelerate
+      : BEZIER.emphasizedDecelerate;
+    Animated.timing(barHidden, {
+      toValue: isSubPage ? 1 : 0,
+      duration: MOTION_ENABLED
+        ? isSubPage
+          ? TRANSITION.exit
+          : TRANSITION.subPage
+        : 1,
+      easing: RNEasing.bezier(c[0], c[1], c[2], c[3]),
+      // ⚠️ 必须 false：这条动画和 barShiftAnim 挂在**同一个** Animated.View 上，
+      // 而 barShiftAnim 驱动的是 left/right（布局属性，只能 JS 驱动）。
+      // 只要该节点上有一个值走原生驱动，RN 就会把这个节点的整套 style 推给
+      // NativeAnimatedModule，于是 left/right 报
+      // 「Style property 'left'/'right' is not supported by native animated module」
+      // 并在开发包里弹 Console Error 框（用户看到的那条「小错误」）。
+      // 整条栏一起走 JS 驱动，行为一致、也不再报错。
+      useNativeDriver: false,
+    }).start();
+  }, [isSubPage, barHidden]);
 
   // ── 左右滑动手势切换 Tab（跟手）──────────────────────────────
   // 手指拖着两页一起平移（当前页退场、目标页进场），指示器按比例跟着走；
@@ -1759,6 +2372,15 @@ const MainTabs: React.FC = observer(() => {
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') {
+        // ── 回前台兜底：整层内容可能停在「不可见」状态 ─────────────────
+        // 退出用的 exitOpacity 包着整个 Tab 壳（页面 + 底栏胶囊）。若退出
+        // 动画播完时 Activity 只是被系统退到后台（MIUI/HyperOS 常见，进程
+        // 又被前台保活服务留着），再点图标回来 JS 不会重挂，这一层就永久
+        // 停在 opacity=0 —— 用户看到的只有根层壁纸，没有任何按键。
+        // 正常回前台时它本来就是 1；stopAnimation 之后再置 1 没有副作用。
+        exitOpacity.stopAnimation();
+        exitOpacity.setValue(1);
+        transitionBusy.current = false;
         return;
       }
       // ⚠️ 这里同时看两个标志位。
@@ -1795,7 +2417,8 @@ const MainTabs: React.FC = observer(() => {
     return () => sub.remove();
     // frontSlot 必须进依赖：否则回调里拿到的是首帧那个 0，
     // 又退化成「硬编码前台槽」。pageWidth 同理（横竖屏切换后要重新归位）。
-  }, [panX, closeFlipGate, frontSlot, slotX, pageWidth]);
+    // exitOpacity 也进依赖：回前台的可见性兜底要用同一个实例。
+  }, [panX, closeFlipGate, frontSlot, slotX, pageWidth, exitOpacity]);
 
   /**
    * 收尾：不管是正常松手还是被系统中断，都走这里落定。
@@ -1817,11 +2440,9 @@ const MainTabs: React.FC = observer(() => {
     if (dir === 0) {
       // 只是边界阻尼，弹回去。
       //
-      // ⚠️ 这里必须用 SPRING_DAMPED_DRAG（dampingRatio 1.0，临界阻尼），
-      // 不能用 SPRING_PAGER_SNAP（0.82，带回弹）。
-      // 边界是「已经拉到头的硬墙」，回弹会让人以为还能再拉一点；
-      // 临界阻尼是「一下收住」，这才是 BAVoice 的边界手感。
-      // 原来用 PAGER_SNAP，和注释写的「不来回弹」正好相反。
+      // ⚠️ 边界是「已经拉到头的硬墙」，回弹会让人以为还能再拉一点。
+      // 现在所有弹簧都是临界阻尼，这里取 DAMPED_DRAG 的 Medium 刚度
+      // 只是让「一下收住」更干脆（Low 档偏软）。
       Animated.parallel([
         motionSpring(slotX[frontSlot], {
           toValue: 0,
@@ -2042,47 +2663,38 @@ const MainTabs: React.FC = observer(() => {
   );
   // 原生液态玻璃组件（Android 13+ 才有；更低版本为 null → 走磨砂的 pillBar 分支）
   const LiquidGlass = liquidGlass ? getGlassComponent() : null;
+  /**
+   * 底栏玻璃参数：色调与页面卡片一致（#F1F2F7 / #1C2027），无描边。
+   * 2026-11-04 「暗色下白蒙蒙要更清透」：暗色 alpha 单独降到 0.17
+   * （浅色保持 0.24 不变）——暗玻璃靠 tint 变暗而不是加实来显形。
+   */
+  const USE_NATIVE_BAR_GLASS = true;
+  const BAR_TINT = theme.dark ? '#1C2027' : '#F1F2F7';
+  const BAR_TINT_ALPHA = theme.dark ? 0.17 : 0.24;
 
   // ── 触碰光效：手指按到胶囊栏，从触点散开一圈光 ──────────────
   // 事件挂在最外层壳上（touch 事件会从里面的按钮冒泡上来，
   // 所以既拿得到触点，又不会抢走按钮的点击）。
+  //
+  // ⚠️ 光效的 state 收在 BarTouchLights 子组件里、经 ref 触发：
+  // 以前直接放在这里时，每次按底栏 setRipples 都会让 MainTabs 整体重渲染，
+  // 四个页面的元素全部重建 + diff 一遍 —— 低端机上就是「切换卡」。
+  // 现在按压只重渲染光效本身，页面树完全不动（观感无任何变化）。
   const barRef = React.useRef<View>(null);
   const barOriginX = React.useRef(0);
-  const rippleSeq = React.useRef(0);
-  const [ripples, setRipples] = React.useState<{id: number; x: number}[]>([]);
-
-  const spawnRipple = (e: any, fallbackLocalX: number) => {
-    const ne = e?.nativeEvent;
-    // 新老架构下 nativeEvent 的形状不完全一致，这里把可能的字段都试一遍
-    const pageX =
-      ne?.pageX ?? ne?.touches?.[0]?.pageX ?? ne?.changedTouches?.[0]?.pageX;
-    // 拿得到绝对坐标就按手指位置，拿不到就退回到该项的中心
-    const x =
-      typeof pageX === 'number' ? pageX - barOriginX.current : fallbackLocalX;
-    rippleSeq.current += 1;
-    const id = rippleSeq.current;
-    // 最多同时留 3 个，连点时不会越堆越多
-    setRipples(prev => [...prev.slice(-2), {id, x}]);
-  };
-
-  const removeRipple = React.useCallback((id: number) => {
-    setRipples(prev => prev.filter(r => r.id !== id));
+  const barTouchLightsRef = React.useRef<{
+    spawn: (e: any, fallbackLocalX: number) => void;
+  } | null>(null);
+  const onTouchLight = React.useCallback((e: any, fallbackLocalX: number) => {
+    barTouchLightsRef.current?.spawn(e, fallbackLocalX);
   }, []);
 
-  const touchLights = ripples.map(r => (
-    <TouchLight
-      key={r.id}
-      x={r.x}
-      dark={theme.dark}
-      onDone={() => removeRipple(r.id)}
-    />
-  ));
-
-  // 选中胶囊的浅蓝背景色：液态玻璃时半透明蓝，普通模式用主题容器色
+  // 选中胶囊的背景色：液态玻璃时与胶囊栏同档中性磨砂玻璃（去掉原来的蓝色），
+  // 普通模式用主题容器色。仅改颜色，指示器滑动/缩放动画与 PillItem 一律不动。
   const indicatorColor = liquidGlass
     ? theme.dark
-      ? 'rgba(147, 197, 253, 0.24)'
-      : 'rgba(96, 165, 250, 0.18)'
+      ? 'rgba(28, 32, 39, 0.36)'
+      : 'rgba(241, 242, 247, 0.36)'
     : theme.colors.secondaryContainer;
 
   // 底部 Tab 栏整体交给 CustomTabBar（滑动指示器 + 按压反馈都在里面）
@@ -2093,7 +2705,7 @@ const MainTabs: React.FC = observer(() => {
       onSelect={switchTab}
       styles={tabStyles}
       indicatorColor={indicatorColor}
-      onTouchLight={spawnRipple}
+      onTouchLight={onTouchLight}
       panX={panX}
       screenWidth={screenWidth}
     />
@@ -2107,77 +2719,165 @@ const MainTabs: React.FC = observer(() => {
   // 一模一样（都是当前页的标题），拖到一半就露馅了。
   // 顶栏也走玻璃：SurfaceCard 在非玻璃风格下还原成原来的实底 View，
   // 液态玻璃风格下换成真·玻璃（下两角按 MIUIX 的 20 磨圆，上两角留直角）。
+  // 转场钉顶：翻页壳浮起/下沉时顶栏钉在屏幕顶部，只有内容位移
+  //（转场中顶部不再露出壁纸缝）。见 usePinnedTopBarStyle。
+  const topBarPin = usePinnedTopBarStyle();
+
   const headerFor = (key: TabKey) => (
-    <SurfaceCard
-      style={[
-        tabStyles.header,
-        {
-          height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
-          paddingTop: insets.top,
-          paddingBottom: HEADER_EXTRA,
-          // 磨砂开启时，首页顶栏与卡片同透明（0.62 alpha），关闭时恢复实底
-          backgroundColor:
-            key === 'home' && uiStore.frosted
+    <Reanimated.View style={topBarPin}>
+      <SurfaceCard
+        // 顶栏贴屏幕左右边缘，实底模式的自动发丝描边会在这里画出一圈多余的线
+        noSolidOutline
+        // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
+        staticFrost
+        style={[
+          tabStyles.header,
+          {
+            height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
+            paddingTop: insets.top,
+            paddingBottom: HEADER_EXTRA,
+            // 磨砂开启时，四个 Tab 顶栏统一与磨砂卡片同透明（frostedSurface，
+            // 2026-11-15：原来只有首页特殊处理，模型/更多/我的顶栏在 MIUIX
+            // 磨砂下是不透明白）；关闭时恢复实底
+            backgroundColor: uiStore.frosted
               ? frostedSurface(theme)
               : headerBg(theme),
-        },
-      ]}>
-      {/* 光效：顶栏同样叠加流动高光带，和底栏保持一致。
+          },
+        ]}>
+        {/* 光效：顶栏同样叠加流动高光带，和底栏保持一致。
           由「设置 → 光效」开关控制（与玻璃无关，两种模式都能开）。 */}
-      {uiStore.sheenEffect ? (
-        <>
-          <View pointerEvents="none" style={tabStyles.pillBarHighlight}>
-            <LinearGradient
-              colors={
-                theme.dark
-                  ? [
-                      'rgba(248,250,252,0)',
-                      'rgba(248,250,252,0.2)',
-                      'rgba(248,250,252,0)',
-                    ]
-                  : [
-                      'rgba(255,255,255,0)',
-                      'rgba(255,255,255,0.45)',
-                      'rgba(255,255,255,0)',
-                    ]
-              }
-              start={{x: 0, y: 0}}
-              end={{x: 1, y: 0}}
-              style={StyleSheet.absoluteFill}
+        {uiStore.sheenEffect ? (
+          <>
+            <View pointerEvents="none" style={tabStyles.pillBarHighlight}>
+              <LinearGradient
+                colors={
+                  theme.dark
+                    ? [
+                        'rgba(248,250,252,0.15)',
+                        'rgba(248,250,252,0.04)',
+                        'rgba(248,250,252,0)',
+                      ]
+                    : [
+                        'rgba(255,255,255,0.30)',
+                        'rgba(255,255,255,0.07)',
+                        'rgba(255,255,255,0)',
+                      ]
+                }
+                start={{x: 0, y: 0}}
+                end={{x: 0, y: 1}}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+            <GlassSheen dark={theme.dark} />
+          </>
+        ) : null}
+        {key === 'profile' && (
+          <SurfaceCard
+            onPress={() => (navigation as any).openDrawer?.()}
+            radius={headerModuleRadius()}
+            rimWidth={1.4}
+            style={[
+              tabStyles.headerActionGlass,
+              tabStyles.headerActionSolid,
+              tabStyles.headerMenu,
+            ]}
+            contentStyle={tabStyles.headerActionContent}
+            accessibilityRole="button"
+            accessibilityLabel="打开侧边栏">
+            <Icon
+              name="menu"
+              size={HEADER_ICON_SIZE}
+              color={theme.colors.onSurface}
             />
-          </View>
-          <GlassSheen dark={theme.dark} />
-        </>
-      ) : null}
-      {key === 'profile' && (
-        <TouchableOpacity
-          style={[tabStyles.headerAction, tabStyles.headerMenu]}
-          onPress={() => (navigation as any).openDrawer?.()}
+          </SurfaceCard>
+        )}
+        <Text style={tabStyles.headerTitle}>
+          {key === 'home'
+            ? 'OnDevice Kit'
+            : tabs.find(t => t.key === key)?.label}
+        </Text>
+        <View style={tabStyles.headerSpacer} />
+        {(key === 'home' || key === 'profile') && (
+          <SurfaceCard
+            onPress={() => navigation.navigate(ROUTES.NOTIFICATIONS)}
+            radius={headerModuleRadius()}
+            rimWidth={1.4}
+            style={[
+              tabStyles.headerActionGlass,
+              tabStyles.headerActionSolid,
+              {marginRight: 10},
+            ]}
+            contentStyle={tabStyles.headerActionContent}
+            accessibilityRole="button"
+            accessibilityLabel="通知">
+            <Icon
+              name="bell-outline"
+              size={HEADER_ICON_SIZE}
+              color={theme.colors.onSurface}
+            />
+            {notificationsStore.unreadCount > 0 && (
+              <View
+                pointerEvents="none"
+                style={tabStyles.headerUnreadDot}
+                testID="header-notification-dot"
+              />
+            )}
+          </SurfaceCard>
+        )}
+        {(key === 'home' || key === 'profile') && (
+          <SurfaceCard
+            onPress={() => setQQModalVisible(true)}
+            radius={headerModuleRadius()}
+            rimWidth={1.4}
+            style={[
+              tabStyles.headerActionGlass,
+              tabStyles.headerActionSolid,
+              {marginRight: 10},
+            ]}
+            contentStyle={tabStyles.headerActionContent}
+            accessibilityRole="button"
+            accessibilityLabel="QQ 交流群">
+            <QQIcon
+              width={HEADER_ICON_SIZE}
+              height={HEADER_ICON_SIZE}
+              color={theme.colors.onSurface}
+            />
+          </SurfaceCard>
+        )}
+        <SurfaceCard
+          onPress={() => navigation.navigate('Settings')}
+          radius={headerModuleRadius()}
+          rimWidth={1.4}
+          style={[tabStyles.headerActionGlass, tabStyles.headerActionSolid]}
+          contentStyle={tabStyles.headerActionContent}
           accessibilityRole="button"
-          accessibilityLabel="打开侧边栏">
+          accessibilityLabel="设置">
           <Icon
-            name="menu"
+            name="cog-outline"
             size={HEADER_ICON_SIZE}
             color={theme.colors.onSurface}
           />
-        </TouchableOpacity>
-      )}
-      <Text style={tabStyles.headerTitle}>
-        {key === 'home' ? 'OnDevice Kit' : tabs.find(t => t.key === key)?.label}
-      </Text>
-      <View style={tabStyles.headerSpacer} />
-      <TouchableOpacity
-        style={tabStyles.headerAction}
-        onPress={() => navigation.navigate('Settings')}
-        accessibilityRole="button"
-        accessibilityLabel="设置">
-        <Icon
-          name="cog-outline"
-          size={HEADER_ICON_SIZE}
-          color={theme.colors.onSurface}
-        />
-      </TouchableOpacity>
-    </SurfaceCard>
+        </SurfaceCard>
+      </SurfaceCard>
+    </Reanimated.View>
+  );
+
+  /**
+   * 成对转场时给「上层那一页」垫的底。
+   *
+   * 页面容器本身是透明的（壁纸由根层 / Drawer screenLayout 统一提供，
+   * 上一轮刚让对话页也能透出壁纸）。两层页面一旦同时在场，上层空白处
+   * 就会把下层内容透出来 —— 反而比原来更糊。BAVoice 里每个 screen 自带
+   * 不透明 Surface，这里用**同一张壁纸 + 同一层蒙版**复刻：两层各自是
+   * 完整画面，谁在上面就只看得到谁。
+   *
+   * 只在转场的 220ms 内渲染，常态页面仍透明、共用全局壁纸，零视觉变化。
+   */
+  const renderSceneBackdrop = () => (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* 与根层 / screenLayout 完全同一层共享壁纸，转场 220ms 内才渲染 */}
+      <FrostedWallpaper source={currentPageBg.source} />
+    </View>
   );
 
   return (
@@ -2189,20 +2889,14 @@ const MainTabs: React.FC = observer(() => {
         不会跳位，也不会出现两页并排重叠）。
         两个槽位各自 absoluteFill 铺满整屏、位移互补，任何进度下都拼满，
         底色永远露不出来。
-        panDX 这一层留给「进二级页」的转场（那时只有一个页面在场）。
+        内层再分「新页层 / 旧页快照层」两条轨道，供成对转场使用：
+        前进时父子页同时向右推，返回时子页滑走、父页视差回位。
       */}
-      <Animated.View
+      <Reanimated.View
         {...panResponder.panHandlers}
-        style={[
-          tabStyles.tabContent,
-          {
-            // contentOpacity / subDX 都用 setValue 指定过起点 → 全程 JS 驱动。
-            // 注意这里**不能**用 panDX：它被手势逐帧 setValue 写过，
-            // 而 subDX 只在转场开始/结束时写两次，量级完全不同，不会互相干扰。
-            opacity: contentOpacity,
-            transform: [{translateX: subDX}],
-          },
-        ]}>
+        // zIndex:0 建立 stacking context：下面两条转场轨道的 zIndex 只在
+        // 这一层内部比较，不会盖到同级的底部胶囊栏上。
+        style={[tabStyles.tabContent, {zIndex: 0}]}>
         {/*
           两个固定槽位（key 固定 → 组件实例原地复用）。
 
@@ -2214,29 +2908,98 @@ const MainTabs: React.FC = observer(() => {
           两个槽位各自 absoluteFill 铺满、位移互补，任何进度下都拼满 ——
           底色永远露不出来，白屏在结构上不可能发生。
 
-          ScreenActiveProvider：翻页期间给两个槽位都传 active=false，
-          让 Entrance **跳过内容入场动画**。翻页本身就是页面级动画，
-          内容再叠一层几十个区块的淡入上移只会抢线程（卡），
-          而且翻完还会再播一遍（用户说的「旧加载动画」）。
+          ScreenActiveProvider / SuppressInitialProvider 保留给历史结构兼容：
+          2026-11-06 起 Entrance 已静态化，页面动效统一由外层
+          pageFade 单层承担（见 PageFade.tsx），这两个 Provider 不再
+          驱动任何动画，但保留可避免改动 111 处调用点。
         */}
-        {[0, 1].map(i => (
-          <ScreenActiveProvider
-            key={`slot${i}`}
-            active={i === frontSlot && !flipping}>
-            <Animated.View
+        <SuppressInitialProvider suppress={suppressEnter}>
+          {/*
+            页面级「淡入浮起 / 淡出消失」：整页只有这一层半透明 + 位移壳。
+            ⚠️ 必须单独一层 —— RN 的 style 数组合并时 transform 是「后者
+            覆盖前者」，不能和下面 contentShellStyle 的 translateX 放同一个
+            style 数组里，否则两条 transform 会互相顶掉。
+          */}
+          <Reanimated.View
+            renderToHardwareTextureAndroid={pageFade.hardwareTex}
+            style={[StyleSheet.absoluteFillObject, pageFade.animatedStyle]}>
+            <Reanimated.View
               style={[
-                tabStyles.pageSlot,
-                {transform: [{translateX: slotX[i]}]},
+                StyleSheet.absoluteFillObject,
+                contentShellStyle,
+                // 前进：新页压在旧页上（推入）；返回：父页在下，子页盖着滑走
+                {zIndex: sceneDir > 0 ? 2 : 1},
               ]}>
-              {slotPage(i as 0 | 1)}
-            </Animated.View>
-          </ScreenActiveProvider>
-        ))}
-      </Animated.View>
-      {!isSubPage && (
+              {/* 前进时新页在上：给它垫底，别把退让中的旧页透出来 */}
+              {outgoingScene != null && sceneDir > 0 && renderSceneBackdrop()}
+              {/* 把翻页壳的浮起进度下发给页内顶栏（headerFor /
+                SubPageHeader），转场期间顶栏钉在屏幕顶部。 */}
+              <PageFadeProgressContext.Provider value={pageFade.progress}>
+                {[0, 1].map(i => {
+                  const scene = slotPage(i as 0 | 1);
+                  // 冻结当前前台页 element，供下一次转场做 outgoing 快照。
+                  // render 期间写 ref 是幂等的，不会触发额外渲染。
+                  if (i === frontSlot) {
+                    liveSceneRef.current = scene;
+                  }
+                  return (
+                    <ScreenActiveProvider
+                      key={`slot${i}`}
+                      active={i === frontSlot && !flipping}>
+                      <Animated.View
+                        style={[
+                          tabStyles.pageSlot,
+                          {transform: [{translateX: slotX[i]}]},
+                        ]}>
+                        {scene}
+                      </Animated.View>
+                    </ScreenActiveProvider>
+                  );
+                })}
+              </PageFadeProgressContext.Provider>
+            </Reanimated.View>
+          </Reanimated.View>
+        </SuppressInitialProvider>
+        {/*
+          旧页快照层：转场期间与新页同时在场，走 SCENE_TRACK 的
+          exit / popExit 轨道。它只是一层 220ms 的视觉残影 ——
+          pointerEvents=none 不抢交互，ScreenActiveProvider(false)
+          不播入场动画，落定即卸载。
+        */}
+        {outgoingScene != null && (
+          <Reanimated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              outgoingStyle,
+              {zIndex: sceneDir > 0 ? 1 : 2},
+            ]}>
+            {/* 返回时子页在上：垫底，滑走过程中不把底下父页透出来 */}
+            {sceneDir < 0 && renderSceneBackdrop()}
+            {/*
+              双保险：外层 active=false 管住普通页面；有些二级页内部自己
+              套了 ScreenActiveProviderDeferred（内层 Provider 会覆盖外层），
+              所以用 SuppressInitial 再挡一次「重新挂载后的首次入场」。
+            */}
+            <SuppressInitialProvider suppress>
+              <ScreenActiveProvider active={false}>
+                {outgoingScene}
+              </ScreenActiveProvider>
+            </SuppressInitialProvider>
+          </Reanimated.View>
+        )}
+      </Reanimated.View>
+      {/* QQ 群二维码弹窗：顶栏 QQ 图标点击弹出，Modal 自带独立窗口不受翻页影响 */}
+      <QQGroupModal
+        visible={qqModalVisible}
+        onClose={() => setQQModalVisible(false)}
+      />
+      {/* 胶囊栏常驻：用过渡隐藏代替条件卸载（原因见 barHidden 注释） */}
+      {
         // 外层壳负责定位（浮在内容之上），内层只负责外观
-        <View
+        <Animated.View
           ref={barRef}
+          pointerEvents={isSubPage ? 'none' : 'auto'}
           // measureInWindow 拿到胶囊的绝对左端 + 宽度：
           // 左端用来把 pageX 换算成局部坐标（触点散光），
           // 宽度用来把「在胶囊上拖了多远」换算成「翻了多远」（barDragScale）。
@@ -2254,13 +3017,41 @@ const MainTabs: React.FC = observer(() => {
           // 轻点不受影响：要水平移动超过 6px 才接管，轻点仍由里面的
           // PillItem 收到并触发 onPress/散光。
           {...barPanResponder.panHandlers}
+          // 切到模型页时，整条栏右侧要给「添加模型」按钮让位（pillBarShifted）。
+          // 用 barShiftAnim 平滑插值 left/right（320ms ease-in-out），而不是瞬间换样式，
+          // 于是栏体、内部 tab、选中指示器一起顺滑收缩/展开，过渡自然。
           style={[
             tabStyles.pillBarLayer,
-            activeTab === 'models' ? tabStyles.pillBarShifted : null,
+            {
+              left: barShiftAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [PILL_BAR_SIDE, PILL_BAR_SIDE - 16],
+              }),
+              right: barShiftAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [
+                  PILL_BAR_SIDE,
+                  ADD_BUTTON_SIDE + PILL_BAR_HEIGHT + ADD_BUTTON_GAP,
+                ],
+              }),
+              // 二级页：整条栏下移出屏 + 淡出（常驻挂载，状态不重置）
+              opacity: barHidden.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 0],
+              }),
+              transform: [
+                {
+                  translateY: barHidden.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, PILL_BAR_HEIGHT + PILL_BAR_BOTTOM + 12],
+                  }),
+                },
+              ],
+            },
           ]}>
           {/* 整条胶囊一起放大：只包可见内容，外层带测量 ref 的 View 不动 */}
           <Animated.View style={{transform: [{scale: BAR_PRESS_SCALE}]}}>
-            {LiquidGlass ? (
+            {LiquidGlass && USE_NATIVE_BAR_GLASS && !miuixMaterialMode() ? (
               // ⚠️ 图标/文字必须作为 LiquidGlass 的 **React 子视图**渲染：
               // 原生玻璃抓背景快照时只排除「自己的子树」，内容一旦是玻璃的
               // 兄弟节点，就会被拍进背景、再被着色器模糊折射一次 —— 真图标
@@ -2270,11 +3061,9 @@ const MainTabs: React.FC = observer(() => {
                 // regular = 磨砂档（背景先糊 18px 再折射）。Tab 图标是半透明
                 // 的玻璃质感位图，若用 clear 档（背景只糊 4px），图标像素里
                 // 透出来的是几乎没糊、还被折射扭过的锐利壁纸 —— 图标显糊。
-                glassType="regular"
-                glassTintColor={theme.dark ? '#0F172A' : '#FFFFFF'}
-                // 数值越低越透（0=全透，1=完全不透）。这次整体调低一档，
-                // 让背后的内容透出来更多。
-                glassOpacity={theme.dark ? 0.26 : 0.18}
+                glassType="clear"
+                glassTintColor={BAR_TINT}
+                glassOpacity={BAR_TINT_ALPHA}
                 // 必须关：isInteractive 默认 true，Android 上它会注册自己的
                 // 触摸监听（做 iOS 风格的 press-scale），把 touch 吞掉，
                 // 导致挂在外壳上的滑动手势完全收不到 —— 表现为「滑栏没反应」。
@@ -2285,18 +3074,18 @@ const MainTabs: React.FC = observer(() => {
                     colors={
                       theme.dark
                         ? [
-                            'rgba(248,250,252,0)',
-                            'rgba(248,250,252,0.2)',
+                            'rgba(248,250,252,0.15)',
+                            'rgba(248,250,252,0.04)',
                             'rgba(248,250,252,0)',
                           ]
                         : [
-                            'rgba(255,255,255,0)',
-                            'rgba(255,255,255,0.45)',
+                            'rgba(255,255,255,0.30)',
+                            'rgba(255,255,255,0.07)',
                             'rgba(255,255,255,0)',
                           ]
                     }
                     start={{x: 0, y: 0}}
-                    end={{x: 1, y: 0}}
+                    end={{x: 0, y: 1}}
                     style={StyleSheet.absoluteFill}
                   />
                 </View>
@@ -2308,17 +3097,17 @@ const MainTabs: React.FC = observer(() => {
                       theme.dark
                         ? [
                             'rgba(226,232,240,0)',
-                            'rgba(226,232,240,0.1)',
-                            'rgba(226,232,240,0)',
+                            'rgba(226,232,240,0.03)',
+                            'rgba(226,232,240,0.08)',
                           ]
                         : [
                             'rgba(255,255,255,0)',
-                            'rgba(255,255,255,0.28)',
-                            'rgba(255,255,255,0)',
+                            'rgba(255,255,255,0.04)',
+                            'rgba(255,255,255,0.14)',
                           ]
                     }
                     start={{x: 0, y: 0}}
-                    end={{x: 1, y: 0}}
+                    end={{x: 0, y: 1}}
                     style={StyleSheet.absoluteFill}
                   />
                 </View>
@@ -2329,27 +3118,31 @@ const MainTabs: React.FC = observer(() => {
                   胶囊底色接近纯白，白光铺在空白处看不出；
                   它真正显形的地方是扫过深色图标和文字时把内容冲淡，
                   所以一定要盖在 pillItems 之上，不能垫在下面。 */}
-                {touchLights}
+                <BarTouchLights
+                  ref={barTouchLightsRef}
+                  dark={theme.dark}
+                  barOriginX={barOriginX}
+                />
               </LiquidGlass>
             ) : (
-              <View style={tabStyles.pillBar}>
+              <PillBarShell style={tabStyles.pillBar}>
                 <View pointerEvents="none" style={tabStyles.pillBarHighlight}>
                   <LinearGradient
                     colors={
                       theme.dark
                         ? [
-                            'rgba(248,250,252,0)',
-                            'rgba(248,250,252,0.2)',
+                            'rgba(248,250,252,0.15)',
+                            'rgba(248,250,252,0.04)',
                             'rgba(248,250,252,0)',
                           ]
                         : [
-                            'rgba(255,255,255,0)',
-                            'rgba(255,255,255,0.45)',
+                            'rgba(255,255,255,0.30)',
+                            'rgba(255,255,255,0.07)',
                             'rgba(255,255,255,0)',
                           ]
                     }
                     start={{x: 0, y: 0}}
-                    end={{x: 1, y: 0}}
+                    end={{x: 0, y: 1}}
                     style={StyleSheet.absoluteFill}
                   />
                 </View>
@@ -2361,28 +3154,32 @@ const MainTabs: React.FC = observer(() => {
                       theme.dark
                         ? [
                             'rgba(226,232,240,0)',
-                            'rgba(226,232,240,0.1)',
-                            'rgba(226,232,240,0)',
+                            'rgba(226,232,240,0.03)',
+                            'rgba(226,232,240,0.08)',
                           ]
                         : [
                             'rgba(255,255,255,0)',
-                            'rgba(255,255,255,0.28)',
-                            'rgba(255,255,255,0)',
+                            'rgba(255,255,255,0.04)',
+                            'rgba(255,255,255,0.14)',
                           ]
                     }
                     start={{x: 0, y: 0}}
-                    end={{x: 1, y: 0}}
+                    end={{x: 0, y: 1}}
                     style={StyleSheet.absoluteFill}
                   />
                 </View>
                 {uiStore.sheenEffect ? <GlassSheen dark={theme.dark} /> : null}
                 {pillItems}
-                {touchLights}
-              </View>
+                <BarTouchLights
+                  ref={barTouchLightsRef}
+                  dark={theme.dark}
+                  barOriginX={barOriginX}
+                />
+              </PillBarShell>
             )}
           </Animated.View>
-        </View>
-      )}
+        </Animated.View>
+      }
     </Animated.View>
   );
 });
@@ -2446,6 +3243,19 @@ const App = observer(() => {
     initLocale(uiStore.language);
   }, []);
 
+  // 联网启动即静默同步云端资料（双向合并：本机改过就推云端，本机没改过就把云端拉回来，
+  // 顺带刷新头像的临时 URL）。未登录 / 离线 / 未配置时内部直接跳过，全程无弹窗，
+  // 失败下次启动再试。
+  React.useEffect(() => {
+    void syncProfileSilently();
+  }, []);
+
+  // 版本历史：把当前版本记进「用户用过的版本」列表（没见过才追加），
+  // 供「设置 → 版本与开源 → 历史版本」展示。MMKV 同步读写，无需 await。
+  React.useEffect(() => {
+    recordCurrentVersion();
+  }, []);
+
   // Initialize TTS store (memory gate + AppState/session listeners).
   // Fire-and-forget: `init()` is idempotent and swallows its own errors.
   React.useEffect(() => {
@@ -2454,10 +3264,77 @@ const App = observer(() => {
     });
   }, []);
 
+  // 扫描本机已下载的图像增强（超分）模型，供首页数量与下载管理页实时反映。
+  React.useEffect(() => {
+    superResStore.init().catch(() => {
+      // 扫描失败不影响其它功能；下次启动再试。
+    });
+  }, []);
+
   React.useEffect(() => {
     purchaseStore
       .start(__E2E__ ? {store: fakeStore, beforeInit: fakeStore.restore} : {})
       .catch(error => console.warn('Purchase recovery failed:', error));
+  }, []);
+
+  // 应用回到前台（active）时，清空极光推送在通知栏残留的通知。
+  // 说明：JPush 默认通知带 FLAG_AUTO_CANCEL，但 auto-cancel 仅在「点击该条通知」
+  // 时生效；用户从桌面图标进入、或点的是另一条通知时，其余通知仍会残留，
+  // 因此统一在前台态主动清一次。
+  React.useEffect(() => {
+    let lastState = AppState.currentState;
+    if (lastState === 'active') {
+      clearJPushNotifications();
+    }
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active' && lastState !== 'active') {
+        clearJPushNotifications();
+      }
+      lastState = nextState;
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // 极光推送接线：启动时初始化 + 申请权限，并把「到达缓冲」和「被点击的
+  // 通知」消费进应用内消息页（notificationsStore，msgId 去重）。回前台时再
+  // drain 一次，保证后台送达的通知进列表。失败静默，不影响启动。
+  React.useEffect(() => {
+    const ingestPushNotifications = async () => {
+      try {
+        const arrived = await drainArrivedNotifications();
+        arrived.forEach(n => notificationsStore.addFromPush(n));
+        const opened = await consumeOpenedNotification();
+        if (opened) {
+          notificationsStore.addFromPush({
+            title: opened.title,
+            content: opened.content,
+            extras: opened.extras,
+            notificationId: opened.notificationId,
+            msgId: opened.msgId,
+            receivedAt: Date.now(),
+          });
+        }
+      } catch (error) {
+        if (__DEV__) {
+          console.warn('[JPush] ingest notifications failed', error);
+        }
+      }
+    };
+
+    // 安装诊断日志捕获（仅 console.error/warn + 未捕获异常，内存环形缓冲，
+    // 供「问题反馈」页生成脱敏报告；不含聊天内容与任何密钥）
+    installDiagnosticCapture();
+
+    void initializeJPush().then(() => ingestPushNotifications());
+
+    let lastState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active' && lastState !== 'active') {
+        void ingestPushNotifications();
+      }
+      lastState = nextState;
+    });
+    return () => subscription.remove();
   }, []);
 
   return (
@@ -2480,11 +3357,15 @@ const App = observer(() => {
             <L10nContext.Provider value={currentL10n}>
               <MarkdownProvider>
                 {/*
-                  首次安装：未同意《用户协议与免责声明》前**不挂载主应用**
-                  （不是盖一层浮层），只渲染声明页；同意后持久化标记，之后
-                  正常进入。E2E 自动化构建直接跳过，避免测试被拦。
+                  首次安装 / 协议版本更新：未同意当前版本《用户协议与免责声明》
+                  前**不挂载主应用**（不是盖一层浮层），只渲染声明页；
+                  同意后把版本号一起持久化。老用户升级到新协议会重新征求
+                  明确同意，符合重大条款变更的告知要求。
+                  E2E 自动化构建直接跳过，避免测试被拦。
                 */}
-                {!__E2E__ && !uiStore.disclaimerAccepted ? (
+                {!__E2E__ &&
+                (!uiStore.disclaimerAccepted ||
+                  uiStore.disclaimerAcceptedVersion !== LEGAL_VERSION) ? (
                   <DisclaimerGate onAccept={() => uiStore.acceptDisclaimer()} />
                 ) : (
                   /*
@@ -2511,22 +3392,29 @@ const App = observer(() => {
                       <View
                         pointerEvents="none"
                         style={StyleSheet.absoluteFill}>
-                        <ImageBackground
-                          source={currentPageBg.source}
-                          resizeMode="cover"
-                          style={StyleSheet.absoluteFill}
-                        />
-                        <View
-                          style={[
-                            StyleSheet.absoluteFill,
-                            {backgroundColor: wallpaperScrim(theme)},
-                          ]}
-                        />
+                        {/* 根层共享壁纸：MIUIX 开磨砂时只在这一层做一次模糊 */}
+                        <FrostedWallpaper source={currentPageBg.source} />
                       </View>
                       <SwitchPoint
                         drawer={
                           <Drawer.Navigator
-                            backBehavior="initialRoute"
+                            /*
+                              ⚠️ 必须是 'history'，不要改回 'initialRoute'。
+
+                              Drawer 内部是 SwitchRouter（不是 Stack）：navigate()
+                              只切 index、不 push 返回栈，goBack() 的目标完全由
+                              backBehavior 决定。'initialRoute' 会把历史强制压成
+                              [初始路由, 当前路由]，中间访问过的页面被丢掉 ——
+                              于是「通知页 → 使用说明 / 通知详情 → 返回」会
+                              直接跳回主页（用户实测 bug，2026-11-06）。
+
+                              'history' 下每次导航把当前 route 追加进历史、
+                              GO_BACK 回到上一个真实访问过的 route：
+                                主页 → 通知 → 使用说明 → 返回 → 通知 ✓
+                                通知 → 详情 → 返回 → 通知 ✓
+                              栈里只剩主页时 GO_BACK 返回 null，交系统退出 App。
+                            */
+                            backBehavior="history"
                             /*
                             每个 Screen 内层都垫一张全局壁纸：
                             所有页面（首页 / 抽屉各二级页 / 覆盖层子页）背后的图一致，
@@ -2534,23 +3422,22 @@ const App = observer(() => {
                           */
                             screenLayout={({children}) => (
                               <View style={styles.wallpaperLayer}>
-                                <ImageBackground
+                                {/* 每个 Screen 内层垫同一张共享壁纸（玻璃能抓到它），
+                                    MIUIX 开磨砂时这一层就是全场唯一被模糊的底 */}
+                                <FrostedWallpaper
                                   source={currentPageBg.source}
-                                  resizeMode="cover"
-                                  style={StyleSheet.absoluteFill}
-                                />
-                                {/* 淡蒙版：压一点壁纸的锐度，深色文字才读得清
-                                  （不加的话「推荐模型」这类直接压在壁纸上的字会糊） */}
-                                <View
-                                  style={[
-                                    StyleSheet.absoluteFill,
-                                    {backgroundColor: wallpaperScrim(theme)},
-                                  ]}
                                 />
                                 <View style={styles.wallpaperContent}>
-                                  {/* Drawer 路由之间没有自带转场：
-                                      聚焦时给场景一层淡入上浮的入场动画，
-                                      设置/关于/下载管理等页不再瞬间硬切。 */}
+                                  {/* Drawer 路由之间没有自带转场，由
+                                      SceneEnterShell 统一补齐（2026-11-06）：
+                                      · 打开 → 整页淡化 + 浮起到标准位置，
+                                        落位后才完全显示；
+                                      · 退出 → 逐渐淡出消失，播完才真正
+                                        goBack；页内返回则提前交接、无死区。
+                                      时长/曲线统一由 PAGE_FADE 收口。
+                                      不再有整页横推；Entrance 已静态化，
+                                      不再叠加区块级动画。
+                                      详见 PageFade.tsx / SceneEnterShell.tsx。 */}
                                   <SceneEnterShell>{children}</SceneEnterShell>
                                 </View>
                               </View>
@@ -2560,6 +3447,12 @@ const App = observer(() => {
                               drawerStyle: {
                                 width:
                                   screenWidth > 400 ? 320 : screenWidth * 0.8,
+                                /*
+                                  透明：圆角 / 纯色底由 SidebarContent 自己的
+                                  面板负责（styles.sidebarContainer）。这里若
+                                  留着不透明底色，会在圆角外露出一个方角。
+                                */
+                                backgroundColor: 'transparent',
                               },
                               headerStyle: {
                                 // 玻璃风格：半透明顶栏，透出根层壁纸（近似磨砂玻璃）。
@@ -2620,7 +3513,9 @@ const App = observer(() => {
                               name={ROUTES.BENCHMARK}
                               component={BenchmarkScreen}
                               options={{
-                                headerStyle: styles.headerWithoutDivider,
+                                // 顶栏改由页面内 SubHeader 渲染：与设置页 /
+                                // 通知页同构的玻璃顶栏，随「界面风格」变化。
+                                headerShown: false,
                                 title: currentL10n.screenTitles.benchmark,
                               }}
                             />
@@ -2655,18 +3550,78 @@ const App = observer(() => {
                                 title: currentL10n.screenTitles.appInfo,
                               }}
                             />
+                            <Drawer.Screen
+                              name={ROUTES.ACCOUNT_PROFILE}
+                              component={AccountProfileScreen}
+                              options={{
+                                // 顶栏由页面内 SubHeader 渲染
+                                headerShown: false,
+                                title: '个人资料',
+                              }}
+                            />
+                            <Drawer.Screen
+                              name={ROUTES.NOTIFICATIONS}
+                              component={NotificationsScreen}
+                              options={{
+                                // 顶栏由页面内 SubHeader 渲染
+                                headerShown: false,
+                                title: '系统通知',
+                              }}
+                            />
+                            <Drawer.Screen
+                              name={ROUTES.NOTIFICATION_DETAIL}
+                              component={NotificationDetailScreen}
+                              options={{
+                                // 顶栏由页面内 SubHeader 渲染
+                                headerShown: false,
+                                title: '通知详情',
+                              }}
+                            />
+                            {/* 使用说明：通知页置顶卡 -> 21 张卡片列表 -> 单卡详情 */}
+                            <Drawer.Screen
+                              name={ROUTES.USER_GUIDE}
+                              component={UserGuideScreen}
+                              options={{
+                                headerShown: false,
+                                title: '使用说明',
+                              }}
+                            />
+                            <Drawer.Screen
+                              name={ROUTES.USER_GUIDE_DETAIL}
+                              component={UserGuideDetailScreen}
+                              options={{
+                                headerShown: false,
+                                title: '使用说明详情',
+                              }}
+                            />
+                            <Drawer.Screen
+                              name={ROUTES.TERMS}
+                              component={TermsScreen}
+                              options={{
+                                headerShown: false,
+                                headerStyle: styles.headerWithoutDivider,
+                                title: LEGAL_TITLE,
+                              }}
+                            />
+                            <Drawer.Screen
+                              name={ROUTES.PERSONAL_INFO}
+                              component={PersonalInfoScreen}
+                              options={{
+                                headerShown: false,
+                                title: '个人信息收集清单',
+                              }}
+                            />
 
-                            {/* Only show Dev Tools screen in debug mode */}
-                            {isDebugMode && (
-                              <Drawer.Screen
-                                name={ROUTES.DEV_TOOLS}
-                                component={DevToolsScreen}
-                                options={{
-                                  headerStyle: styles.headerWithoutDivider,
-                                  title: 'Dev Tools',
-                                }}
-                              />
-                            )}
+                            {/* 问题反馈（面向用户）：只提供诊断日志，
+                                内部调试能力已从该页移除，故不再受 __DEV__ 限制 */}
+                            <Drawer.Screen
+                              name={ROUTES.DEV_TOOLS}
+                              component={DevToolsScreen}
+                              options={{
+                                headerShown: false,
+                                title: currentL10n.components.feedback.title,
+                              }}
+                            />
 
                             {/* 视觉模型选择页：从图像识别页「去加载模型」进入 */}
                             <Drawer.Screen
@@ -2698,6 +3653,40 @@ const App = observer(() => {
                             <Drawer.Screen
                               name={ROUTES.IMAGE_GEN}
                               component={ImageGenScreen}
+                              options={{
+                                headerStyle: styles.headerWithoutDivider,
+                                headerShown: false,
+                                drawerItemStyle: {display: 'none'},
+                              }}
+                            />
+
+                            {/* 模型扩展坞的独立对话页：
+                                不与主聊天系统共用任何状态（隐藏于侧边栏） */}
+                            <Drawer.Screen
+                              name={ROUTES.DOCK_CHAT}
+                              component={DockChatScreen}
+                              options={{
+                                headerStyle: styles.headerWithoutDivider,
+                                headerShown: false,
+                                drawerItemStyle: {display: 'none'},
+                              }}
+                            />
+
+                            {/* 模型扩展坞 · 密钥管理：按模型逐项配置（隐藏于侧边栏） */}
+                            <Drawer.Screen
+                              name={ROUTES.MODEL_DOCK_KEYS}
+                              component={ModelDockKeysScreen}
+                              options={{
+                                headerStyle: styles.headerWithoutDivider,
+                                headerShown: false,
+                                drawerItemStyle: {display: 'none'},
+                              }}
+                            />
+
+                            {/* 模型扩展坞 · 多引擎路由：集中展示各厂家卡片（隐藏于侧边栏） */}
+                            <Drawer.Screen
+                              name={ROUTES.MODEL_DOCK_ENGINES}
+                              component={ModelDockEnginesScreen}
                               options={{
                                 headerStyle: styles.headerWithoutDivider,
                                 headerShown: false,
@@ -2778,29 +3767,55 @@ const createStyles = (theme: Theme) =>
     },
   });
 
-// Neutral background-only hold, rendered until mobx-persist-store has
-// loaded UIStore from AsyncStorage. It is a single full-screen View whose
-// only meaningful property is backgroundColor, resolved from the system
-// color scheme. Deliberately carries NO branding, NO Text, NO
-// SafeAreaProvider, NO insets, and NO spinner: a flat colored View has
-// nothing to match against either native launch surface (iOS has a branded
-// storyboard, Android has no native launch screen), so it cannot diverge
-// from native on any axis and reads simply as "app launching".
+// Hydration 期间的启动画面：真·App 图标(与桌面 launcher 同一资产)+ 名称居中。
+// 水合完成后自然被主界面替换。背景色跟随系统深浅色模式。
+// 2026-11-14：SplashMark 是 Figma 期的黄色气泡占位图，换成本尊 launcher 图标
+// （mipmap-xxxhdpi/ic_launcher.png 原样拷贝，RGBA 带透明角，96dp 渲染足够清晰）。
 const splashStyles = StyleSheet.create({
   light: {flex: 1, backgroundColor: '#FFFFFF'},
   dark: {flex: 1, backgroundColor: '#0F172A'},
+  center: {flex: 1, justifyContent: 'center', alignItems: 'center'},
+  appName: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginTop: 16,
+    letterSpacing: 0.5,
+  },
 });
 
-const HydrationHold = () => (
-  <View
-    testID="hydration-splash"
-    style={
-      Appearance.getColorScheme() === 'dark'
-        ? splashStyles.dark
-        : splashStyles.light
-    }
-  />
-);
+const HydrationHold = () => {
+  // 2026-11-14：不能跟系统走（Appearance）—— 系统深色 + App 浅色时，
+  // 原生启动窗口已按 App 主题渲染浅色「图标+名称」，这里若渲染深色会
+  // 二次跳变。MMKV 同步读上次会话的 App 主题，与原生读同一份镜像。
+  const isDark = getBootScheme() === 'dark';
+  return (
+    <View
+      testID="hydration-splash"
+      style={[
+        isDark ? splashStyles.dark : splashStyles.light,
+        splashStyles.center,
+      ]}>
+      {/*
+        2026-11-16：用户反馈开屏图标在视角上"被拉长"（等距立方体图案
+        纵向占比偏大）。原图 768×768 本身是正方形，只是图案视觉偏高，
+        故渲染时把宽度从 120 → 128 做 6.7% 横向拉伸，高度保持 120：
+        · 只改显示比例，不动图片资产，其它引用与打包图不受影响；
+        · resizeMode="stretch" 必须显式给 —— 默认 cover 在非等比尺寸下
+          会裁掉上下，而不是拉伸；
+        · 高度不变 → 名称文字的 marginTop/基线位置不变，无跳动。
+      */}
+      <Image
+        source={require('./src/assets/onboarding/app-icon.png')}
+        resizeMode="stretch"
+        style={{width: 128, height: 120}}
+      />
+      <Text
+        style={[splashStyles.appName, {color: isDark ? '#FFFFFF' : '#0F172A'}]}>
+        OnDevice Kit
+      </Text>
+    </View>
+  );
+};
 
 // Wrap the App component with AppWithMigration to show migration UI when
 // needed. Gates the first render of any theme-consuming subtree on
@@ -2821,17 +3836,169 @@ const AppWithMigrationWrapper = observer(() => {
       uiStore.applyUiDefaultsOnce();
       // 随机壁纸默认开启（一次性，不覆盖用户后续选择）
       uiStore.applyRandomBgDefaultOnce();
+      // 第一次安装按系统版本选默认界面风格（Android 15+ → 液态玻璃，
+      // 14 及以下 → MIUIX + 磨砂）。必须排在上面之后，见 UIStore 注释。
+      uiStore.applyDeviceThemeDefaultOnce();
+      // 冷启动主题镜像首写（boot-theme.json + MMKV，见 bootTheme.ts）
+      void writeBootScheme(uiStore.effectiveColorScheme);
+      // 后台留存（设置 → 模型加载，默认开启）：把用户偏好同步给原生。
+      // 必须在第一次按 Home 之前置好 wanted —— 原生的 onHostPause 早于
+      // JS 的 AppState 'background' 回调，晚了就错过唯一合法启动窗口。
+      modelStore.syncKeepAliveWanted();
     }
   }, [hydrated]);
+
+  // 主题镜像增量写：本组件是 observer，用户改深浅色（colorScheme）会重渲染；
+  // 跟随系统时系统深浅色切换由 addChangeListener 兜住 —— 保证下次冷启动的
+  // 原生启动窗口与 JS 开屏和 App 主题一致（MainActivity.applyBootTheme）。
+  const currentColorScheme = uiStore.colorScheme;
+  React.useEffect(() => {
+    if (hydrated) {
+      void writeBootScheme(uiStore.effectiveColorScheme);
+    }
+  }, [hydrated, currentColorScheme]);
+  React.useEffect(() => {
+    const listener = Appearance.addChangeListener(() => {
+      void writeBootScheme(uiStore.effectiveColorScheme);
+    });
+    return () => listener.remove();
+  }, []);
+
+  // ── 图标/壁纸解码预热（2026-11-18 图标消失 bug 的缓解）──
+  // 更多/我的页的 Icon3D 功能图标与磨砂背板壁纸都是异步解码的 Image；
+  // 冷启动首进这些页面时若解码尚未完成，图标区域会短暂空白。
+  // 在开屏预热窗口里用 Image.prefetch 把解码缓存提前捂热（纯预热，
+  // 零观感变化；资源本就在 APK 内，prefetch 只是把解码提前）。
+  React.useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    const uris = Object.values(ICON3D).map(
+      v => Image.resolveAssetSource(v as ImageSourcePropType).uri,
+    );
+    uris
+      .concat(
+        [getCurrentPageBackground().source as ImageSourcePropType].map(
+          v => Image.resolveAssetSource(v).uri,
+        ),
+      )
+      .forEach(uri => {
+        if (uri) {
+          Image.prefetch(uri).catch(() => {});
+        }
+      });
+    // 依赖改读 store 属性：壁纸变化（homeBgIndex/randomHomeBg/sessionBgSeed）
+    // 时重跑预热，且不与下方局部变量声明顺序冲突。
+  }, [hydrated, uiStore.homeBgIndex, uiStore.randomHomeBg, uiStore.sessionBgSeed]);
+
+  // ── 磨砂壁纸预模糊缓存（2026-11-15）──
+  // 水合后 + 壁纸变化时后台预模糊一次（原生 WallpaperBlurModule），
+  // MIUIX 磨砂卡片共享这张图，挂载期不再逐卡 CPU 模糊。本组件是
+  // observer：homeBgIndex/randomHomeBg/sessionBgSeed 任一变化都会重渲染
+  // 并触发刷新（getCurrentPageBackground 的全部输入）。
+  const homeBgIndex = uiStore.homeBgIndex;
+  const randomHomeBg = uiStore.randomHomeBg;
+  const sessionBgSeed = uiStore.sessionBgSeed;
+  // 风格 / 磨砂开关也决定这张缓存要不要生成：切到「MIUIX + 开磨砂」的
+  // 那一刻必须补一次预模糊，否则卡片会一直回落到逐卡 40px 模糊
+  // （首页十几张卡各持一份全图模糊位图 → 轮播图等本地图片解码失败）。
+  const blurThemeStyle = uiStore.themeStyle;
+  const blurFrosted = uiStore.frosted;
+  // 半透明/实底切换也要同步真磨砂静态背板（装填/清除）。
+  const blurTranslucent = uiStore.frostedTranslucent;
+  // 冷启动首刷延后 2s（避开首屏渲染/图标解码的 CPU 竞争窗口，2026-11-18
+  // 用户实测「更多/我的页图标有时消失」的缓解）；壁纸变化路径立即执行。
+  const firstBlurRefreshRef = React.useRef(true);
+  React.useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    const delay = firstBlurRefreshRef.current ? 2000 : 0;
+    firstBlurRefreshRef.current = false;
+    refreshWallpaperBlurCache(delay);
+  }, [
+    hydrated,
+    homeBgIndex,
+    randomHomeBg,
+    sessionBgSeed,
+    blurThemeStyle,
+    blurFrosted,
+    blurTranslucent,
+  ]);
+
+  // ── 开屏预热窗口（2026-11-14 用户定稿 1.7s）──
+  // 水合完成 → App 已在遮罩下挂载并开始渲染（shader 编译/首页加载都发生在
+  // 开屏期间）→ 从 JS 启动累计凑满 1.7s 后遮罩淡出，直接露出预热好的首页。
+  // 水合本身超过 1.7s 时不额外等待（遮罩保持到水合完，立即淡出）。
+  const [splashUp, setSplashUp] = React.useState(true);
+  const splashFade = React.useRef(new Animated.Value(1)).current;
+  React.useEffect(() => {
+    if (!hydrated || !splashUp) {
+      return;
+    }
+    const remain = Math.max(0, SPLASH_MIN_MS - (Date.now() - bootTs));
+    const t = setTimeout(() => {
+      Animated.timing(splashFade, {
+        toValue: 0,
+        duration: SPLASH_FADE_MS,
+        useNativeDriver: true,
+      }).start(({finished}) => {
+        if (finished) {
+          setSplashUp(false);
+        }
+      });
+    }, remain);
+    return () => clearTimeout(t);
+  }, [hydrated, splashUp, splashFade]);
+
+  /**
+   * 首次进入 App：请求一次系统通知权限（Android 13 / API 33+）。
+   *
+   * 「只在第一次进入」由持久化标记 `notificationPermissionPrompted` 保证：
+   * 先落标记、再弹系统框 —— 即使这次请求被系统打断或抛错，下次冷启动
+   * 也不会再弹（用户明确要求只出现一次）。
+   *
+   * 时机放在开屏遮罩淡出之后（splashUp → false）：开机那 1.7s 里要跑
+   * shader 编译和首页首帧，系统权限框在此时弹出会抢焦点、把开屏切碎。
+   */
+  React.useEffect(() => {
+    if (!hydrated || splashUp) {
+      return;
+    }
+    if (uiStore.notificationPermissionPrompted) {
+      return;
+    }
+    uiStore.markNotificationPermissionPrompted();
+    void requestNotificationPermissionOnce();
+  }, [hydrated, splashUp]);
 
   if (!hydrated) {
     return <HydrationHold />;
   }
   return (
-    <AppWithMigration>
-      <App />
-    </AppWithMigration>
+    <View style={{flex: 1}}>
+      {/* 关键：水合完成后 App 立即在遮罩下面挂载 —— 液态玻璃的 AGSL shader
+          编译、首页首帧布局、store 初始化都在开屏期间完成（这正是低端机上
+          「进首页卡一下才出玻璃」的根因）。遮罩凑满 SPLASH_MIN_MS 后淡出，
+          用户看到的是已经预热好的首页。 */}
+      <AppWithMigration>
+        <App />
+      </AppWithMigration>
+      {splashUp && (
+        <Animated.View
+          pointerEvents="auto"
+          style={[StyleSheet.absoluteFill, {opacity: splashFade}]}>
+          <HydrationHold />
+        </Animated.View>
+      )}
+    </View>
   );
 });
+
+// 开屏最短停留：从 JS 启动算起 1.7s（2026-11-14 用户定稿）。这段时间
+// 用来在遮罩下面预热首页与液态玻璃，而不是白等。E2E 自动化跳过等待。
+const SPLASH_MIN_MS = __E2E__ ? 0 : 1700;
+const SPLASH_FADE_MS = 200;
+const bootTs = Date.now();
 
 export default AppWithMigrationWrapper;

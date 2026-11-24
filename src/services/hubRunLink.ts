@@ -21,6 +21,29 @@ export interface HubRunRequest {
 // safe chars. Rejects path-traversal and unsafe input at parse time.
 const REPO_ID_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
+/** Attribution tags are short opaque tokens; anything else is discarded. */
+const SOURCE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+
+/**
+ * 深链是外部可控输入（任何 App / 浏览器都能拉起），所以附加字段也必须有界：
+ * 无上限的 filename 可以被塞进几十 KB 的文本，进了日志或被拼进路径都麻烦。
+ * 这里是「有界 + 去控制字符 + 去分隔符」，不是白名单——文件名允许中文和空格。
+ */
+const MAX_FILENAME_LEN = 256;
+
+const sanitiseFilename = (raw: string): string | undefined => {
+  const cleaned = raw
+    // 控制字符（含换行/null）一律去掉，避免日志注入与路径截断
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    // 路径分隔符不允许出现：本字段只为归因保留，不应携带目录信息
+    .replace(/[\\/]/g, '')
+    .trim();
+  if (!cleaned) {
+    return undefined;
+  }
+  return cleaned.slice(0, MAX_FILENAME_LEN);
+};
+
 const isValidRepoId = (value: string): boolean => {
   if (!REPO_ID_RE.test(value)) {
     return false;
@@ -76,10 +99,12 @@ export const parseHubRunURL = (url: string): HubRunRequest | null => {
     return null;
   }
 
-  const rawFilename = (parsed.searchParams.get('filename') || '').trim();
-  const filename = rawFilename || undefined;
+  const filename = sanitiseFilename(
+    parsed.searchParams.get('filename') || '',
+  );
 
-  const source = parsed.searchParams.get('source') || undefined;
+  const rawSource = (parsed.searchParams.get('source') || '').trim();
+  const source = SOURCE_RE.test(rawSource) ? rawSource : undefined;
 
   return {repoId, filename, source};
 };

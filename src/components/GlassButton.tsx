@@ -4,6 +4,9 @@ import {Button} from 'react-native-paper';
 import {observer} from 'mobx-react';
 
 import {uiStore} from '../store';
+import {useTheme} from '../hooks';
+import {buttonRing} from '../theme/cards';
+import {frostedMaterial, miuixMaterialMode} from '../theme/frosted';
 import {motionSpring} from '../utils/disableMotion';
 import {PRESS_SCALE, SPRING_PRESS} from '../theme/motion';
 
@@ -23,6 +26,29 @@ type PaperButtonProps = React.ComponentProps<typeof Button>;
 export const GlassButton: React.FC<PaperButtonProps> = observer(props => {
   const {style, onPressIn, onPressOut, ...rest} = props;
   const glassOn = uiStore.themeStyle === 'liquid-glass';
+  const theme = useTheme();
+  // 所有风格统一：text / outlined 小按键垫一层磨砂半透明底；
+  // contained 主按钮保持原样；flex / 撑满宽度的大按钮也不算「小按键」。
+  const flat = (StyleSheet.flatten([style]) ?? {}) as ViewStyle;
+  const isFlex =
+    flat.flex !== undefined ||
+    flat.flexGrow !== undefined ||
+    flat.flexBasis !== undefined;
+  const isBig = isFlex || flat.width === '100%' || flat.alignSelf === 'stretch';
+  const defaultGlass =
+    rest.mode === 'contained' || isBig
+      ? undefined
+      : {
+          // MIUIX 两种材质态：小按键底色直接取材质同源色，避免按钮与卡片
+          // 各用一套半透明白（都覆盖）；其它风格保持原值。
+          backgroundColor: miuixMaterialMode()
+            ? frostedMaterial(theme, 'thin').backgroundColor
+            : theme.dark
+              ? 'rgba(44, 48, 56, 0.42)'
+              : 'rgba(255, 255, 255, 0.42)',
+          borderWidth: 1,
+          borderColor: buttonRing(theme),
+        };
   const press = useRef(new Animated.Value(0)).current;
   const animate = (to: number) => {
     if (!glassOn) {
@@ -50,20 +76,14 @@ export const GlassButton: React.FC<PaperButtonProps> = observer(props => {
   };
 
   if (!glassOn) {
-    return <Button {...props} />;
+    return <Button {...rest} style={[defaultGlass, style]} />;
   }
-
-  const flat = (StyleSheet.flatten([style]) ?? {}) as ViewStyle;
-  const isFlex =
-    flat.flex !== undefined ||
-    flat.flexGrow !== undefined ||
-    flat.flexBasis !== undefined;
 
   // 整块按钮：极简壳（不动布局）
   if (!isFlex) {
     return (
       <Animated.View style={{transform: [{scale: pressScale}]}}>
-        <Button {...rest} style={style} {...pressHandlers} />
+        <Button {...rest} style={[defaultGlass, style]} {...pressHandlers} />
       </Animated.View>
     );
   }
@@ -129,7 +149,7 @@ export const GlassButton: React.FC<PaperButtonProps> = observer(props => {
       ]}>
       <Button
         {...rest}
-        style={[innerStyle, {flexGrow: 1}]}
+        style={[defaultGlass, innerStyle, {flexGrow: 1}]}
         {...pressHandlers}
       />
     </Animated.View>

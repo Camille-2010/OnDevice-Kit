@@ -1,7 +1,13 @@
 import React, {useRef} from 'react';
 import {motionSpring} from '../utils/disableMotion';
 import {SPRING_PRESS} from '../theme/motion';
-import {Animated, Pressable, StyleProp, ViewStyle} from 'react-native';
+import {
+  Animated,
+  Pressable,
+  StyleSheet,
+  StyleProp,
+  ViewStyle,
+} from 'react-native';
 
 /**
  * 统一的按压反馈容器：按下时轻微缩小 + 一层高光抬起，松手回弹。
@@ -46,14 +52,23 @@ export const PressFeedback: React.FC<Props> = ({
 }) => {
   const press = useRef(new Animated.Value(0)).current;
 
+  // 高光形状跟随卡片实际圆角：调用方 style 里带 borderRadius 就用它，
+  // 没有才落到 16。之前固定 16 的方角盖在 22~34 圆角卡片上，
+  // 四角会露出「发光大方块」的硬边。
+  const flatStyle = StyleSheet.flatten([style]) as
+    | {borderRadius?: number}
+    | undefined;
+  const glowRadius =
+    typeof flatStyle?.borderRadius === 'number' ? flatStyle.borderRadius : 16;
+
   const animate = (toValue: number) => {
     if (scaleTo === 1 && glowOpacity === 0) {
       return;
     }
     motionSpring(press, {
       toValue,
-      // 对齐 BAVoice 的 SPRING_PRESS（dampingRatio 0.6 / StiffnessHigh）：
-      // 高刚度 → 压下去立刻到位；低阻尼 → 松手带回弹。
+      // 对齐 BAVoice 的 StiffnessHigh + DampingRatioNoBouncy：
+      // 高刚度 → 压下去立刻到位；临界阻尼 → 松手到位即止、不回弹。
       // 原来用废弃的 friction/tension（RN 已不推荐，且换算出的手感偏软）。
       ...SPRING_PRESS,
       useNativeDriver: true,
@@ -67,7 +82,7 @@ export const PressFeedback: React.FC<Props> = ({
 
   // 高光：按下时一层浅色蒙版从中间淡入。
   //
-  // ⚠️ 这里**绝对不能**加 `easing`。
+  // 这里**绝对不能**加 `easing`。
   // RN 0.82 新架构下，插值节点带 easing 且挂在原生驱动上会报
   //   "Interpolation property 'easing' is not supported by native
   //    animated module"
@@ -109,7 +124,7 @@ export const PressFeedback: React.FC<Props> = ({
                 right: 0,
                 top: 0,
                 bottom: 0,
-                borderRadius: 16,
+                borderRadius: glowRadius,
                 backgroundColor: glowColor,
                 opacity: glow,
               },

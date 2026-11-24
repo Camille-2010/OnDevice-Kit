@@ -2,6 +2,7 @@ import {Dimensions} from 'react-native';
 
 import {Theme} from '../utils/types';
 import {uiStore} from '../store';
+import {FROSTED, frostedMode} from './frosted';
 
 // 全应用统一 BAVoice / MIUIX 风格：
 //   - 页面底：近白（浅色 #FAF9FF）
@@ -85,15 +86,66 @@ export const HEADER_HEIGHT = 56;
 /** 顶部栏额外向下加长的部分：只加长下半段，文字与图标位置不变 */
 export const HEADER_EXTRA = 14;
 
-/** 顶部栏底色：与卡片同色（浅灰面），整条铺满状态栏区域 */
-export const headerBg = (theme: Theme): string => theme.colors.surface;
+/**
+ * 「实底模式」：MIUIX 风格 + 关闭「磨砂」。
+ *
+ * **浅色和深色都生效**（用户明确要求深色下也一样）。深色下不是铺纯白，
+ * 而是同样「撤掉玻璃、回落到不透明实底」，只是底色换成深色面 ——
+ * 强行铺纯白会让 onSurface 浅色字完全读不出来。
+ *
+ * 为什么单独抽一个判定：磨砂开关只在 MIUIX 下可用，而全项目卡片底色
+ * 散落在 cardBg / headerBg / 各页 styles.ts，各处各写判断迟早漏页。
+ * 统一收口，风格 + 开关任一变化都一起跟随。
+ */
+export const solidCardMode = (): boolean =>
+  uiStore.themeStyle === 'rounded' && !uiStore.frosted;
+
+/** 实底模式 + 浅色：需要铺纯白的场景用它 */
+export const plainWhiteCard = (theme: Theme): boolean =>
+  solidCardMode() && !theme.dark;
+
+/**
+ * 页面根容器是否透明、让全局壁纸透上来。
+ *
+ * App 根层 + Drawer `screenLayout` 铺的是同一张壁纸，首页 / 设置页的
+ * 根容器都是 `transparent`；唯独对话页 `ChatView` 在非液态玻璃下用
+ * `activePal` 主题色 / `theme.colors.background` 实底把壁纸整片盖住 ——
+ * 用户反馈「在对话页面进行对话时不能正常显示背景」。
+ *
+ * 液态玻璃一直透明；实底模式（MIUIX 关磨砂）也要透明，和其它页面一致。
+ *
+ * ⚠️ 2026-11-06 磨砂重做：**MIUIX 开磨砂也必须透明**。之前这里返回 false，
+ * 对话页 `ChatView` 用 `activePal` / `theme.colors.background` 实底把壁纸整片
+ * 盖住 → 背景是纯色，而「糊纯色」等于没糊，最主要的使用场景（聊天页）
+ * 磨砂其实是失效的。改成透明后，对话页透出根层那张共享模糊壁纸，
+ * 卡片材质才真正落在有纹理的底上。标准风格保持原样（不动其他风格）。
+ */
+export const pageShowsWallpaper = (): boolean =>
+  uiStore.themeStyle === 'liquid-glass' || solidCardMode() || frostedMode();
+
+/**
+ * 顶部栏底色：整条铺满状态栏区域。
+ *
+ * 刻意与 cardBg() 拉开**一档**层次：
+ *   · 浅色：卡片纯白 #FFFFFF，顶栏保持浅灰 #F1F2F7；
+ *   · 深色：卡片 #1C2027，顶栏压到 #161A20（比卡片暗）。
+ * 顶栏不是「卡片」。留出色差，顶栏上的圆角模块按钮才有边界、
+ * 不会融进顶栏看不出形状。
+ */
+export const headerBg = (theme: Theme): string =>
+  solidCardMode() && theme.dark ? '#161A20' : theme.colors.surface;
 
 /**
  * 磨砂（毛玻璃）模式下，顶栏与卡片共用的统一半透明色。
  * 与首页卡片的磨砂底色完全一致（0.62 alpha），保证「顶栏 = 底卡」同透明。
+ *
+ * 2026-11-06：alpha 收口到 `FROSTED.tint.headerAlpha`（**值仍是 0.62**，
+ * 零视觉变化），让 MIUIX 磨砂这一支的观感参数只有一个来源。
  */
-export const frostedSurface = (theme: Theme): string =>
-  theme.dark ? 'rgba(28, 28, 32, 0.62)' : 'rgba(255, 255, 255, 0.62)';
+export const frostedSurface = (theme: Theme): string => {
+  const a = FROSTED.tint.headerAlpha;
+  return theme.dark ? `rgba(28, 28, 32, ${a})` : `rgba(255, 255, 255, ${a})`;
+};
 
 /** 顶部栏标题字（主标题统一用这套字重字号） */
 export const HEADER_TITLE_SIZE = 23;
@@ -108,9 +160,15 @@ export const HEADER_ICON_SIZE = 24;
  * 顶部栏左右「模块」按钮的圆角：跟随「界面风格」
  *   - MIUIX：13，圆角方块
  *   - 标准（Material）：8，更收敛
+ *   - 实底模式：16 —— 按钮变成纯白/亮色实底后，13 在 46×46 上看起来
+ *     就是一块「白色小方格」；给足圆角才像 MIUIX 的模块化按钮。
  */
-export const headerModuleRadius = (): number =>
-  uiStore.themeStyle === 'standard' ? 8 : 13;
+export const headerModuleRadius = (): number => {
+  if (uiStore.themeStyle === 'standard') {
+    return 8;
+  }
+  return solidCardMode() ? 16 : 13;
+};
 
 /**
  * 顶部栏底部两个角的圆角：跟随「界面风格」
@@ -125,8 +183,98 @@ export const headerModuleRadius = (): number =>
 export const headerBottomRadius = (): number =>
   uiStore.themeStyle === 'standard' ? 0 : 20;
 
-/** 卡片底色：浅色主题为浅灰面，深色主题为深色面 */
-export const cardBg = (theme: Theme): string => theme.colors.surface;
+/**
+ * 卡片底色（全应用唯一入口：`flatCard` / `SectionCard` / 各页 styles 都走这里）。
+ *
+ * MIUIX + 关磨砂 + 浅色 → 纯白 `#FFFFFF`；其余情况维持主题原有的
+ * 浅灰面 / 深色面，零视觉变化。
+ */
+export const cardBg = (theme: Theme): string =>
+  plainWhiteCard(theme) ? '#FFFFFF' : theme.colors.surface;
+
+/* ------------------------------------------------------------------
+ * 实底模式的「层次色阶」
+ * ------------------------------------------------------------------
+ * 液态玻璃模式靠 rim 高光描边 + 半透明叠层区分层级；实底模式把这些
+ * 全撤了，而页面底本身是近白 #FAF9FF，纯白卡片铺上去几乎没有对比，
+ * 纯白输入框再压在纯白卡片上就彻底糊成一片（用户反馈「背景和输入框
+ * 糊在一起」）。所以实底模式必须靠**色阶 + 极淡描边**重建层级：
+ *
+ *            浅色                     深色
+ *  页面底    #FAF9FF                  #0F1115
+ *  顶栏      #F1F2F7                  #161A20   ← 见 headerBg
+ *  卡片      #FFFFFF                  #1C2027   ← 见 cardBg
+ *  内嵌块    #EFF1F6                  #262A32   ← 输入框 / 卡片内次级面
+ *  顶栏按钮  #FFFFFF + 描边           #2A303A + 描边
+ * ------------------------------------------------------------------ */
+
+/** 内嵌块底色：输入框、卡片内次级面。比卡片低一档，专门用来拉开边界 */
+export const solidInsetBg = (theme: Theme): string =>
+  theme.dark ? '#262A32' : '#EFF1F6';
+
+/** 实底模式极淡描边：给纯白/深色实底画出模块轮廓，不发灰、不抢内容 */
+export const solidOutline = (theme: Theme): string =>
+  theme.dark ? 'rgba(255,255,255,0.11)' : 'rgba(11,12,17,0.09)';
+
+/** 顶栏圆角模块按钮底色：比顶栏亮一档，避免「白方块贴灰顶栏」的突兀感 */
+export const solidModuleBg = (theme: Theme): string =>
+  theme.dark ? '#2A303A' : '#FFFFFF';
+
+/**
+ * 把彩色 tint 按 amount 混进**不透明底色**，得到不透明的淡彩实底。
+ * 浅色混白、深色混深灰，彩色语义在两种主题下都保留。
+ * 半透明 rgba 铺在壁纸上仍会透出背景，用户要的是实底，所以必须直接
+ * 算出混合后的 RGB，而不是继续用 alpha 叠一层。
+ */
+const mixOn = (baseHex: string, tintHex: string, amount: number): string => {
+  const parse = (hex: string): [number, number, number] => {
+    const h = hex.replace('#', '');
+    const full =
+      h.length === 3
+        ? h
+            .split('')
+            .map(c => c + c)
+            .join('')
+        : h;
+    return [
+      parseInt(full.slice(0, 2), 16),
+      parseInt(full.slice(2, 4), 16),
+      parseInt(full.slice(4, 6), 16),
+    ];
+  };
+  const [r, g, b] = parse(tintHex);
+  const [br, bg, bb] = parse(baseHex);
+  if ([r, g, b, br, bg, bb].some(Number.isNaN)) {
+    return baseHex;
+  }
+  const a = Math.min(1, Math.max(0, amount));
+  const ch = (c: number, base: number) => Math.round(c * a + base * (1 - a));
+  return `rgb(${ch(r, br)}, ${ch(g, bg)}, ${ch(b, bb)})`;
+};
+
+/**
+ * 小标题 / 胶囊栏 / 状态标签的底色（实底模式专用，浅色深色都生效）。
+ *
+ * 返回 null = 当前不是实底模式，调用方走原来的玻璃渲染，零视觉变化。
+ * 返回色值 = 一律**不透明**：
+ *   · 无 tint → 浅色纯白 / 深色 #262A32（比卡片亮一档，能看出是浮起的胶囊）
+ *   · 有 tint → 淡彩实底，保留彩色语义（用户偏好彩色模块化标识）
+ * tintOpacity 沿用玻璃路径的 0.45 全局系数，让淡彩浓度和之前接近。
+ */
+export const pillSolidBg = (
+  theme: Theme,
+  tint?: string,
+  tintOpacity?: number,
+): string | null => {
+  if (!solidCardMode()) {
+    return null;
+  }
+  const base = theme.dark ? '#262A32' : '#FFFFFF';
+  if (!tint) {
+    return base;
+  }
+  return mixOn(base, tint, (tintOpacity ?? 0.4) * 0.45);
+};
 
 /**
  * 弹窗（Modal）专用玻璃色调。
@@ -168,11 +316,16 @@ export const headerTranslucent = (
   /** 非玻璃风格下的回落色（各顶栏原本的实底，保证 MIUIX/标准 零视觉变化） */
   base: string = theme.colors.background,
 ): string => {
-  if (uiStore.themeStyle !== 'liquid-glass') {
-    return base;
+  if (uiStore.themeStyle === 'liquid-glass') {
+    return theme.dark ? 'rgba(28, 32, 39, 0.30)' : 'rgba(241, 242, 247, 0.40)';
   }
-  // 0.40 与卡片玻璃保持一致：再高就会在浅色壁纸上显成一块白条
-  return theme.dark ? 'rgba(28, 32, 39, 0.42)' : 'rgba(241, 242, 247, 0.40)';
+  // 2026-11-15 修复：MIUIX + 磨砂开启时，顶栏与磨砂卡片同透明
+  // （frostedSurface，和首页顶栏的既有处理一致）——原来这里直接回落
+  // headerBg 实底，导致对话/生成图片等子页顶栏是一片不透明白。
+  if (uiStore.themeStyle === 'rounded' && uiStore.frosted) {
+    return frostedSurface(theme);
+  }
+  return base;
 };
 
 /**
@@ -226,17 +379,13 @@ export const glassButton = (
   borderWidth: number;
   borderColor: string;
 } => {
-  if (uiStore.themeStyle !== 'liquid-glass') {
-    return {} as ReturnType<typeof glassButton>;
-  }
-  // 之前 outlined 只有 0.34 的近白填充，叠在浅色弹窗上几乎看不见，只剩一圈
-  // 描边（用户反馈「按键只有一圈高光」）。提高到 0.5 / 0.64，让按钮有明确
-  // 的玻璃填充、一眼能看出是「可按的键」，同时仍保留高光描边。
-  const alpha = variant === 'filled' ? 0.64 : 0.5;
+  // 所有风格统一：小按键用「磨砂半透明」底（alpha 稍高但不糊）。
+  // 不再只在液态玻璃下生效 —— 用户要求所有可点小按键都是磨砂玻璃。
+  const alpha = variant === 'filled' ? 0.52 : 0.42;
   return {
     backgroundColor: theme.dark
-      ? `rgba(28, 32, 39, ${alpha})`
-      : `rgba(241, 242, 247, ${alpha})`,
+      ? `rgba(44, 48, 56, ${alpha})`
+      : `rgba(255, 255, 255, ${alpha})`,
     borderWidth: 1,
     borderColor: buttonRing(theme),
   };

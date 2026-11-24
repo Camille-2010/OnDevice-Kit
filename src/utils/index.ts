@@ -12,6 +12,7 @@ import {l10n} from '../locales';
 import {modelStore} from '../store';
 import {getHFDefaultSettings} from './chat';
 import {formatBytes, formatNumber} from './formatters';
+import {randomId} from './random';
 import {getVerboseDateTimeRepresentation} from './formatters';
 import {
   HuggingFaceModel,
@@ -547,7 +548,9 @@ export function inferRepoFromModelId(modelId: string): string | undefined {
   return parts.length >= 3 ? parts[1] : undefined;
 }
 
-export const randId = () => Math.random().toString(36).substring(2, 11);
+// 用系统 CSPRNG 生成 id（Math.random 在 Hermes 里是可预测的 xorshift）。
+// 长度与格式与旧实现一致：[0-9a-z]，9 位。
+export const randId = () => randomId(9);
 
 // There is a an issue with RNFS.hash: https://github.com/birdofpreyru/react-native-fs/issues/99
 export const getSHA256Hash = async (filePath: string): Promise<string> => {

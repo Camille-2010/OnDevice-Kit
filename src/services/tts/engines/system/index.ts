@@ -12,6 +12,64 @@ import {getSystemVoices} from './voices';
 import {ensureSystemEngineReady} from './engineSelect';
 
 /**
+ * Android 的 TextToSpeech 单次 speak 有字符上限
+ * （`getMaxSpeechInputLength()`，常见设备是 4000）。超长文本原生层会直接
+ * reject("Text exceeds the maximum input length...")，用户看到的就是
+ * 「点了播放完全没声音」——长一点的 AI 回复很容易撞上。
+ *
+ * 原生侧自带 speechQueue：连续入队的 utterance 会依次朗读，一次 stop()
+ * 也会把队列整体清掉（见 RNSpeechModule.stop → resetQueueState），
+ * 所以这里按上限切段后顺序入队即可，不需要自己做播放协调。
+ * 断点优先落在句末标点 / 换行 / 词边界，别把一句话拦腰截断。
+ */
+const SENTENCE_BOUNDARIES = [
+  '\n\n',
+  '\n',
+  '。',
+  '！',
+  '？',
+  '；',
+  '，',
+  '. ',
+  '! ',
+  '? ',
+  '; ',
+  ', ',
+  ' ',
+];
+
+const splitForSpeech = (text: string, limit: number): string[] => {
+  if (text.length === 0) {
+    return [];
+  }
+  if (!Number.isFinite(limit) || limit <= 0 || text.length <= limit) {
+    return [text];
+  }
+  const chunks: string[] = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const head = rest.slice(0, limit);
+    let cut = 0;
+    for (const sep of SENTENCE_BOUNDARIES) {
+      const idx = head.lastIndexOf(sep);
+      if (idx >= 0 && idx + sep.length > cut) {
+        cut = idx + sep.length;
+      }
+    }
+    // 断点太靠前会产生大量碎片；cut 为 0 时更要硬切，否则死循环。
+    if (cut < limit * 0.5) {
+      cut = limit;
+    }
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest.trim().length > 0) {
+    chunks.push(rest);
+  }
+  return chunks;
+};
+
+/**
  * Thin wrapper around the OS native TTS path exposed by
  * `@pocketpalai/react-native-speech`. Always available on iOS 13+ / Android 8+.
  */
@@ -46,18 +104,26 @@ export class SystemEngine implements Engine {
   }
 
   async play(text: string, voice: Voice): Promise<void> {
-    await ttsRuntime.acquire(this, () => {
-      // 具体系统音色：按 id 指定。语言兜底音色（无 id，来自 TTSStore 的系统
-      // 路由 —— 不少国产 TTS 引擎不实现 getVoices，枚举不到音色但
-      // setLanguage(lang) 依然有效）：用 language 选项让引擎挑默认嗓音。
-      if (voice.id) {
-        return Speech.speak(text, voice.id);
+    // 单次 speak 有平台字符上限；长回复必须切段，否则原生层直接 reject，
+    // 表现为点了没声音。短文本仍是原来的单次调用。
+    const limit = Speech.maxInputLength;
+    const chunks = splitForSpeech(
+      text,
+      Number.isFinite(limit) ? limit : Number.MAX_VALUE,
+    );
+    await ttsRuntime.acquire(this, async () => {
+      for (const chunk of chunks) {
+        // 具体系统音色：按 id 指定。语言兜底音色（无 id，来自 TTSStore 的系统
+        // 路由 —— 不少国产 TTS 引擎不实现 getVoices，枚举不到音色但
+        // setLanguage(lang) 依然有效）：用 language 选项让引擎挑默认嗓音。
+        if (voice.id) {
+          await Speech.speak(chunk, voice.id);
+        } else if (voice.language) {
+          await Speech.speak(chunk, undefined, {language: voice.language});
+        } else {
+          await Speech.speak(chunk);
+        }
       }
-      const lang = voice.language;
-      if (lang) {
-        return Speech.speak(text, undefined, {language: lang});
-      }
-      return Speech.speak(text);
     });
   }
 

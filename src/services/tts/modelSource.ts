@@ -2,6 +2,11 @@
 // 写成 default import 在测试里会拿到 undefined
 import * as RNFS from '@dr.pogodin/react-native-fs';
 
+import {
+  removePartialDownload,
+  withDownloadLock,
+} from '../downloads/downloadGuard';
+
 /**
  * TTS 模型下载源（ModelScope → HF 镜像 → HF 官方，逐个试）。
  *
@@ -12,7 +17,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
  * 表现是：
  *   SSL handshake aborted: ssl=0x...: I/O error during system call,
  *   Connection reset by peer
- * 而且 hf-mirror.com 也只是把同一个 302 转发回来，救不了 —— 实测 2026-10-20。
+ * 而且 hf-mirror.com 也只是把同一个 302 转发回来，救不了 —— 实测 。
  *
  * ModelScope（阿里）在国内可直连，且镜像了本 App 需要的三个仓库，所以
  * 把它放在第一顺位；镜像和官方只作为境外网络的兜底。
@@ -65,11 +70,41 @@ const mirrorUrl = (url: string): string | null =>
 export const resolveTtsUrl = (url: string): string =>
   modelScopeUrl(url) ?? mirrorUrl(url) ?? url;
 
+/**
+ * 小文本文件（manifest / tokenizer / 字典等）的额外兜底。
+ *
+ * hf-mirror 的 `/resolve/` 走 resolve-cache，偶发对**整个仓库**返回 503
+ * （回源失败或缓存尚未建立），但同仓库的 `/raw/` 直读是好的。实测
+ * `palshub/kitten-tts-nano-0.8-fp32/voices-manifest.json`
+ * 的 ModelScope 404、hf-mirror 503、HF 官方不通，三条主候选全挂，
+ * 只有 `/raw/main/` 能取到 → Kitten 引擎整个装不上。
+ *
+ * 只给小文本追加 raw：大 LFS 权重走 `/raw/` 可能拿到 LFS 指针文本，
+ * 而 downloadTtsFile 只校验 statusCode 不校验体积，会静默装出一个坏模型。
+ */
+const SMALL_TEXT_FILE_RE = /\.(?:json|txt|md|csv)(?:\?.*)?$/i;
+
+const rawUrl = (url: string): string | null => {
+  const m =
+    /^(https:\/\/(?:hf-mirror\.com|huggingface\.co)\/[^/]+\/[^/]+\/)resolve\/(main|master)\/(.+)$/.exec(
+      url,
+    );
+  return m ? `${m[1]!}raw/${m[2]!}/${m[3]!}` : null;
+};
+
 /** 一次下载要依次尝试的候选链接（去重，顺序 = 优先级） */
 const candidateUrls = (url: string): string[] => {
   const list = [modelScopeUrl(url), mirrorUrl(url), url].filter(
     (item): item is string => !!item,
   );
+  if (SMALL_TEXT_FILE_RE.test(url)) {
+    for (const candidate of [...list]) {
+      const raw = rawUrl(candidate);
+      if (raw) {
+        list.push(raw);
+      }
+    }
+  }
   return [...new Set(list)];
 };
 
@@ -103,7 +138,14 @@ const runDownload = (
  * 第一个 200 的即为结果。全部失败时抛最后一个网络错误（或返回最后一个
  * 非 200 的响应，交给调用方报 HTTP 码）。
  */
-export const downloadTtsFile = async (
+export const downloadTtsFile = (
+  opts: TtsDownloadOptions,
+): Promise<{statusCode: number; bytesWritten?: number}> =>
+  // 同一个目标文件同一时刻只跑一次：引擎安装、连点、音色懒加载可能同时
+  // 触发同一个文件，否则多个 RNFS.downloadFile 会并发覆盖写同一个 toFile。
+  withDownloadLock(opts.toFile, () => downloadTtsFileUnlocked(opts));
+
+const downloadTtsFileUnlocked = async (
   opts: TtsDownloadOptions,
 ): Promise<{statusCode: number; bytesWritten?: number}> => {
   const candidates = candidateUrls(opts.fromUrl);
@@ -118,11 +160,15 @@ export const downloadTtsFile = async (
         return result;
       }
       lastResult = result;
+      // 非 200 时 RNFS 可能已经把错误页/半截数据写进 toFile，
+      // 不删掉会污染下一个候选，甚至被后续 isInstalled 当成装好了。
+      await removePartialDownload(opts.toFile);
       console.warn(
         `[TTS download] ${candidate} → HTTP ${result.statusCode}, 试下一个源`,
       );
     } catch (err) {
       lastError = err;
+      await removePartialDownload(opts.toFile);
       console.warn(
         `[TTS download] ${candidate} 失败: ${
           err instanceof Error ? err.message : err

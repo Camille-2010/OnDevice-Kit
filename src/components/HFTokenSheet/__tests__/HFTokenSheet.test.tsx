@@ -46,8 +46,11 @@ describe('HFTokenSheet', () => {
     expect(queryByTestId('sheet-title')).toBeTruthy();
 
     // Check that the input field is pre-filled with the existing token
+    // 输入框现在是受控组件（value），不再是 defaultValue：
+    // 弹层常驻挂载，只有受控才能保证「页面上清除了令牌后重新打开」不会
+    // 把旧令牌留在输入框里。
     const tokenInput = getByTestId('hf-token-input');
-    expect(tokenInput.props.defaultValue).toBe('existing-token');
+    expect(tokenInput.props.value).toBe('existing-token');
   });
 
   it('handles saving a token', async () => {

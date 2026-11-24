@@ -32,12 +32,17 @@ jest.mock('../../../hooks', () => ({
 jest.mock('../../../store', () => ({
   chatSessionStore: {
     activePalId: null,
+    chatWebSearchEnabled: false,
+    setChatWebSearchEnabled: jest.fn(),
   },
   modelStore: {
     activeModel: null,
   },
   palStore: {
     pals: [],
+  },
+  searchProviderStore: {
+    setConsent: jest.fn(),
   },
   uiStore: {
     colorScheme: 'light',
@@ -58,11 +63,18 @@ jest.mock('../../../assets/icons', () => ({
   VideoRecorderIcon: 'VideoRecorderIcon',
   PlusIcon: 'PlusIcon',
   AtomIcon: 'AtomIcon',
+  GlobeIcon: 'GlobeIcon',
 }));
 
 // Mock the components
 jest.mock('../../SendButton', () => ({
   SendButton: 'SendButton',
+}));
+
+// 联网搜索声明弹窗走 Paper Portal，需要 Provider 宿主；这些用例只测
+// 「思考」胶囊，直接把 Dialog mock 成空渲染。
+jest.mock('../../Dialog', () => ({
+  Dialog: 'Dialog',
 }));
 
 jest.mock('../../StopButton', () => ({

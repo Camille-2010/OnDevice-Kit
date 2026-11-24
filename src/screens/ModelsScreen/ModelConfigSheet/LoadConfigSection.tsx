@@ -340,24 +340,24 @@ export const LoadConfigSection: React.FC<{model: Model}> = observer(
           </View>
 
           {/*
-            ⚠️ 这里原来是 react-native-paper 的 <Menu>，点开没反应。
+            这里原来是 react-native-paper 的 <Menu>，点开没反应。
             原因：Paper 的 Menu 用 Portal 渲染到 **PaperProvider 的根节点**，
             而本弹窗是 RN 原生 <Modal> —— Modal 是独立的一层原生视图，
             永远盖在 Portal 之上。于是菜单其实「打开了」，只是被压在弹窗
             底下看不见。
             改成内联展开的下拉列表：不开 Portal、就地渲染，Modal 里一定可见。
           */}
-          <SurfaceCard
-            glassType="regular"
-            tint={dialogGlassTint(theme)}
-            tintOpacity={0.5}
-            rimWidth={1.6}
+          {/*
+            下拉框本身不要再用玻璃：外层已经是玻璃卡，玻璃套玻璃会叠成
+            近乎不透明的白块，边框也被高光吃掉 → 看起来「没有框」。
+            改成普通 View：透明底 + 明确描边，在玻璃卡上就是一个清晰的框。
+          */}
+          <View
             style={[
               localStyles.dropdown,
               {
-                borderColor: theme.colors.outlineVariant,
-                // 玻璃模式下 SurfaceCard 会剥掉这层实底；其他风格保持原样
-                backgroundColor: theme.colors.background,
+                borderColor: theme.colors.outline,
+                backgroundColor: 'transparent',
               },
             ]}>
             <TouchableOpacity
@@ -374,20 +374,17 @@ export const LoadConfigSection: React.FC<{model: Model}> = observer(
                 {mmapMenu ? '▴' : '▾'}
               </Text>
             </TouchableOpacity>
-          </SurfaceCard>
+          </View>
 
           {mmapMenu ? (
-            <SurfaceCard
-              glassType="regular"
-              tint={dialogGlassTint(theme)}
-              tintOpacity={0.5}
-              rimWidth={1.6}
+            <View
               style={[
                 localStyles.menuList,
                 {
-                  borderColor: theme.colors.outlineVariant,
-                  // 玻璃模式下 SurfaceCard 会剥掉这层实底；其他风格保持原样
-                  backgroundColor: theme.colors.background,
+                  borderColor: theme.colors.outline,
+                  backgroundColor: theme.dark
+                    ? 'rgba(20,22,26,0.35)'
+                    : 'rgba(255,255,255,0.35)',
                 },
               ]}>
               {MMAP_OPTIONS.map(opt => {
@@ -424,7 +421,7 @@ export const LoadConfigSection: React.FC<{model: Model}> = observer(
                   </TouchableOpacity>
                 );
               })}
-            </SurfaceCard>
+            </View>
           ) : null}
 
           <Text variant="labelSmall" style={localStyles.help}>

@@ -325,14 +325,14 @@ export async function* runAgent(
       // `engineError` for surface above.
       let engineError: Error | null = null;
 
-      // ⚠️ 看门狗：原生 completion 在 vision（图片编码/推理）场景下偶尔既不回调
+      // 看门狗：原生 completion 在 vision（图片编码/推理）场景下偶尔既不回调
       // 也不 resolve，导致下面的队列排空循环永远 await、本应复位的三处忙碌标志位
       // 永不复位、「开始识别」按钮一直转圈圈。这里按「静默时长」判定卡死：只要
       // 持续有 token 产出就不断重置计时器，只有连续 N 秒完全没动静（既无 token 也无
       // 结束事件）才视为挂死，强制结束队列并上报超时，解锁 UI。正常慢模型/长对话
       // 不会误伤（有 token 就有心跳）。
       //
-      // ⚠️ 带图/带音频的轮次要放宽：视觉编码发生在第一个 token 之前，整段预填充
+      // 带图/带音频的轮次要放宽：视觉编码发生在第一个 token 之前，整段预填充
       // 期间没有任何回调能重置计时器。图片已在选图入口（ChatInput/VisionScreen 的
       // maxWidth/maxHeight=1024）压过，单图预填充在旗舰机上通常 10~60 秒，低端机
       // （如测试用的某机型）翻倍；多图同发、旧会话里残留的历史大图（KV 前缀

@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   BackHandler,
+  AppState,
 } from 'react-native';
 
 import {reaction, computed} from 'mobx';
@@ -16,12 +17,18 @@ import 'react-native-get-random-values';
 import {observer} from 'mobx-react-lite';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {pick, types} from '@react-native-documents/picker';
-import {Portal, Text, Icon, ActivityIndicator} from 'react-native-paper';
+import {
+  Portal,
+  Text,
+  Icon,
+  ActivityIndicator,
+  ProgressBar,
+} from 'react-native-paper';
 import {GlassButton as Button} from '../../components/GlassButton';
 
 import {useTheme} from '../../hooks';
 import {Entrance} from '../../components/Entrance';
-import {SurfaceCard} from '../../components/GlassSurface';
+import {SurfaceCard, GlassTextField} from '../../components/GlassSurface';
 import {PillLabel} from '../../components/PillLabel';
 import {dialogGlassTint} from '../../theme/cards';
 
@@ -45,6 +52,9 @@ import {
   serverStore,
   imageGenStore,
   ttsStore,
+  gsvOnnxStore,
+  SD_DOWNLOAD_CATALOG,
+  type SdDownloadOption,
 } from '../../store';
 import {ModelConfigSheet} from './ModelConfigSheet';
 import {AttachVisionSheet} from './ModelCard/AttachVisionSheet';
@@ -52,7 +62,7 @@ import {HFModelSearch} from './HFModelSearch';
 
 import {L10nContext} from '../../utils';
 import {t} from '../../locales';
-import {useNavigation} from '@react-navigation/native';
+import {useIsFocused, useNavigation} from '@react-navigation/native';
 import {ROUTES} from '../../utils/navigationConstants';
 import {pickGgufFile, probeUri} from '../../services/modelUri';
 import {ImportMethodDialog} from './ImportMethodDialog';
@@ -96,9 +106,22 @@ const triggerTtsDownload = (id: (typeof TTS_ENGINES)[number]['id']) => {
 const formatMb = (bytes?: number) =>
   bytes && bytes > 0 ? `${Math.round(bytes / (1024 * 1024))} MB` : '';
 
+const fmtSize = (n: number): string =>
+  n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`;
+
 const catStyles = StyleSheet.create({
   section: {paddingHorizontal: 16, paddingTop: 20},
   footer: {paddingBottom: 24},
+  // SD 下载目录卡片里「标签 + 适配本机」的小行
+  // SD 下载目录卡片里「标题 + 标签」的一行：不换行（长标题截断），
+  // 统一最小高度，保证有无标签的卡片高度一致
+  historyActions: {
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+    minHeight: 28,
+  },
+  sdTagText: {fontSize: 11},
   headRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -111,7 +134,13 @@ const catStyles = StyleSheet.create({
   titleGlass: {alignSelf: 'center', flexShrink: 1},
   marker: {width: 4, height: 16, borderRadius: 2},
   title: {fontSize: 15, fontWeight: '800'},
-  action: {paddingVertical: 4, paddingHorizontal: 10, borderRadius: 13},
+  action: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   actionText: {fontSize: 12, fontWeight: '700'},
   subtitle: {fontSize: 12, lineHeight: 17},
   subtitlePill: {alignSelf: 'stretch', marginTop: 4, marginBottom: 4},
@@ -149,21 +178,103 @@ const catStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   ttsBody: {flex: 1, minWidth: 0},
-  ttsName: {fontSize: 14, fontWeight: '700'},
+  ttsName: {flexShrink: 1, fontSize: 14, fontWeight: '700'},
   ttsSub: {fontSize: 11, marginTop: 2},
   ttsBtn: {
     paddingVertical: 7,
     paddingHorizontal: 14,
     borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ttsBtnDisabled: {
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ttsBtnText: {fontSize: 13, fontWeight: '700'},
   ttsDonePill: {flexDirection: 'row', alignItems: 'center', gap: 4},
   ttsDoneText: {fontSize: 12, fontWeight: '700'},
+  // 玻璃模式下 SurfaceCard 直接子节点必须是普通 View（Text 直接子在
+  // LiquidGlassView 下 measure 链路异常），用这层把文字在按钮内居中。
+  actionInner: {alignItems: 'center', justifyContent: 'center'},
+  ttsBtnInner: {alignItems: 'center', justifyContent: 'center'},
+  // ── 图像生成下载卡片（比语音卡更紧凑：两行文字 + 小图标 + 紧凑按钮）──
+  sdCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginTop: 8,
+  },
+  sdIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // 「描述 · 体积」同一行：描述可收缩省略，体积固定贴右
+  sdMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 3,
+  },
+  sdMetaDesc: {fontSize: 11, flexShrink: 1},
+  sdMetaSize: {fontSize: 11, fontWeight: '600', flexShrink: 0},
+  sdBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    minHeight: 30,
+  },
+  sdBtnDisabled: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    minHeight: 30,
+  },
+  // ── 端侧音色（GPT-SoVITS ONNX）卡片 ──
+  gsvRow: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  gsvColCard: {borderRadius: 14, marginTop: 10, padding: 12, gap: 8},
+  // 音色卡/添加卡里的小按钮：普通（方形）与加宽（长方形，用于「删除」等多字）
+  gsvMiniBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 8,
+    minHeight: 28,
+  },
+  gsvMiniBtnWide: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    minHeight: 28,
+    minWidth: 52,
+  },
+  gsvMiniLabel: {fontSize: 11, fontWeight: '600', textAlign: 'center'},
+  // 小按钮内容层：撑满后居中，否则文字会贴左（用户反馈「删除」不居中）
+  gsvMiniContent: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gsvInput: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
 });
 
 /**
@@ -199,9 +310,8 @@ const CategorySection: React.FC<{
             onPress={onAction}
             radius={13}
             rimWidth={1.4}
-            tint={theme.colors.primary}
-            tintOpacity={0.18}
-            style={catStyles.action}>
+            style={catStyles.action}
+            contentStyle={catStyles.actionInner}>
             <Text style={[catStyles.actionText, {color: theme.colors.primary}]}>
               {actionLabel} →
             </Text>
@@ -327,8 +437,6 @@ const ModelsEmptyState: React.FC<{
         onPress={onOpenHfSearch}
         radius={13}
         rimWidth={1.4}
-        tint={theme.colors.primary}
-        tintOpacity={0.18}
         style={emptyStyles.linkRow}>
         <Text style={[emptyStyles.linkText, {color: theme.colors.primary}]}>
           推荐模型 →
@@ -417,6 +525,48 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const [importMethodVisible, setImportMethodVisible] = useState(false);
     const [isCopyingModel, setIsCopyingModel] = useState(false);
+    // 当前正在下载的 SD 目录条目 id（一次只允许一个 SD 下载任务在跑）
+    const [sdDlId, setSdDlId] = useState<string | null>(null);
+    // 2026-11-13 用户需求：图像生成下载卡的描述小字太长被一行省略，
+    // 默认折叠，点卡片（下载按钮除外）展开全文；切到其它页 / 返回 /
+    // 退到后台都自动折叠回去（状态不跨场景保留）。
+    const [expandedSdId, setExpandedSdId] = useState<string | null>(null);
+    // 离开本页（Drawer/Tab 失焦）→ 折叠。页面整体卸载时 state 随之销毁，
+    // 这里兜的是「页面保持挂载的导航器配置」。
+    const isModelsFocused = useIsFocused();
+    useEffect(() => {
+      if (!isModelsFocused) {
+        setExpandedSdId(null);
+      }
+    }, [isModelsFocused]);
+    // 退到后台也折叠（用户感知上等价于「退出后再进来是收起状态」）
+    useEffect(() => {
+      const sub = AppState.addEventListener('change', s => {
+        if (s !== 'active') {
+          setExpandedSdId(null);
+        }
+      });
+      return () => sub.remove();
+    }, []);
+
+    // 2026-11-15 首帧瘦身：语音/音色两个分区在首屏折叠区以下（上方已有
+    // 对话/图像生成全部分区），延后两帧挂载 —— 切「模型」Tab 的挂载
+    // commit 显著缩短。观感不变：延后的内容首帧本不可见；分区状态全部
+    // 在 store 里，重挂不丢数据，下载进度照常。
+    const [deferredVoiceSections, setDeferredVoiceSections] = useState(false);
+    useEffect(() => {
+      const t = setTimeout(() => setDeferredVoiceSections(true), 32);
+      return () => clearTimeout(t);
+    }, []);
+    // MNN 引擎模型包（官方 taobao-mnn OpenCL 包）的就绪/下载状态
+    const [mnnReady, setMnnReady] = useState(false);
+    useEffect(() => {
+      let alive = true;
+      imageGenStore.isMnnModelDownloaded().then(ok => alive && setMnnReady(ok));
+      return () => {
+        alive = false;
+      };
+    }, [refreshing]);
     const [selectedModel, setSelectedModel] = useState<Model | undefined>();
     const [settingsVisible, setSettingsVisible] = useState(false);
     // 「配置模型参数」面板（加载配置 / 默认会话配置 / 视觉配置）
@@ -437,12 +587,21 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
       useState(false);
     // Hugging Face 模型搜索弹窗（空态「推荐模型 →」入口）
     const [hfSearchVisible, setHfSearchVisible] = useState(false);
+    // 端侧音色（GSV ONNX）添加新音色用的代号输入
+    const [gsvNewRole, setGsvNewRole] = useState('');
+    const [gsvAddHint, setGsvAddHint] = useState('');
     const [selectedServerId, setSelectedServerId] = useState<string | null>(
       null,
     );
 
     const theme = useTheme();
     const styles = createStyles(theme);
+    const gsv = gsvOnnxStore;
+
+    // 端侧音色（GSV ONNX）模型状态：进模型页刷新一次
+    useEffect(() => {
+      gsvOnnxStore.initialize().catch(() => {});
+    }, []);
 
     // ── 弹窗的硬件返回键 ────────────────────────────────────────
     // RN 的 Modal / BottomSheet 在 Android 上默认不拦返回键，事件会冒泡到
@@ -734,16 +893,34 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
     const activeModelId = modelStore.activeModel?.id;
     const models = modelStore.displayModels;
 
-    // 图像生成：按本机档位推荐一个适配的 SD1.5 GGUF，并提供一键下载状态。
-    const recSd = imageGenStore.recommendedSdDownload(
-      modelStore.deviceTier ?? undefined,
-    );
+    // 图像生成下载状态
     const sdDownloading = imageGenStore.downloadingLocal;
     const sdPct = Math.round(imageGenStore.downloadProgress * 100);
-    const sdRecName = recSd.fileName.replace(/\.gguf$/i, '');
-    const sdRecAlready = imageGenStore.localModels.some(
-      m => m.name === sdRecName,
-    );
+    // 下载目录里的某个条目（镜像失败自动回退 HF 直连；下载完成会自动注册进本机模型）
+    const dlSd = async (opt: SdDownloadOption) => {
+      if (sdDownloading || sdDlId) {
+        return;
+      }
+      setSdDlId(opt.id);
+      try {
+        await imageGenStore.downloadSdCatalogOption(opt);
+      } finally {
+        setSdDlId(null);
+      }
+    };
+    const dlMnnPackage = async () => {
+      if (imageGenStore.mnnDownloading) {
+        return;
+      }
+      const ok = await imageGenStore.downloadMnnSd15Opencl();
+      if (ok) {
+        setMnnReady(true);
+      }
+    };
+    const sdCatalogAlready = (opt: SdDownloadOption) =>
+      imageGenStore.localModels.some(
+        m => m.name === opt.fileName.replace(/\.gguf$/i, ''),
+      );
 
     // useMemo uses shallow comaprison for dependencies,
     // so we use computed instead for deep comparison
@@ -941,7 +1118,133 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                 subtitle={`本机 SD 权重 · ${imageGenStore.localModels.length} 个`}
                 actionLabel="打开图像生成"
                 onAction={() => navigation.navigate(ROUTES.IMAGE_GEN)}>
-                {/* 推荐下载：按本机档位自动选一个适配的 SD1.5 GGUF */}
+                {/* SD 权重下载目录：通用 / 写实 / 动漫，每个标明擅长的画风。
+                    下载完成自动注册进本机模型，图像生成页即可切换使用 */}
+                {SD_DOWNLOAD_CATALOG.map(opt => {
+                  const already = sdCatalogAlready(opt);
+                  const thisDl = sdDownloading && sdDlId === opt.id;
+                  const otherDl = sdDownloading && sdDlId !== opt.id;
+                  return (
+                    <SurfaceCard
+                      key={opt.id}
+                      style={catStyles.sdCard}
+                      radius={14}
+                      rimWidth={1.6}
+                      onPress={() =>
+                        setExpandedSdId(cur => (cur === opt.id ? null : opt.id))
+                      }>
+                      <View
+                        style={[
+                          catStyles.sdIconWrap,
+                          {
+                            backgroundColor: theme.dark
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(125,125,128,0.10)',
+                          },
+                        ]}>
+                        <Icon
+                          source={
+                            opt.tag === '写实' ? 'camera-outline' : 'brush'
+                          }
+                          size={22}
+                          color={theme.colors.primary}
+                        />
+                      </View>
+                      <View style={catStyles.ttsBody}>
+                        <View style={catStyles.historyActions}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              catStyles.ttsName,
+                              {color: theme.colors.onSurface},
+                            ]}>
+                            {opt.label}
+                          </Text>
+                          {opt.tag !== '写实' ? (
+                            <PillLabel style={catStyles.titleGlass} radius={8}>
+                              <Text style={catStyles.sdTagText}>{opt.tag}</Text>
+                            </PillLabel>
+                          ) : null}
+                        </View>
+                        <View
+                          style={[
+                            catStyles.sdMetaRow,
+                            expandedSdId === opt.id && {
+                              alignItems: 'flex-start',
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              catStyles.sdMetaDesc,
+                              {color: theme.colors.onSurfaceVariant},
+                            ]}
+                            numberOfLines={
+                              expandedSdId === opt.id ? undefined : 1
+                            }>
+                            {opt.desc}
+                          </Text>
+                          <Text
+                            style={[
+                              catStyles.sdMetaSize,
+                              {
+                                color: thisDl
+                                  ? theme.colors.primary
+                                  : theme.colors.onSurfaceVariant,
+                              },
+                            ]}
+                            numberOfLines={1}>
+                            {opt.sizeGB} GB
+                          </Text>
+                        </View>
+                      </View>
+                      {thisDl ? (
+                        <View style={catStyles.sdBtnDisabled}>
+                          <Text
+                            style={[
+                              catStyles.ttsBtnText,
+                              {color: theme.colors.onSurfaceVariant},
+                            ]}>
+                            {sdPct}%
+                          </Text>
+                        </View>
+                      ) : already ? (
+                        <View style={catStyles.ttsDonePill}>
+                          <Icon
+                            source="check-circle"
+                            size={16}
+                            color={theme.colors.primary}
+                          />
+                          <Text
+                            style={[
+                              catStyles.ttsDoneText,
+                              {color: theme.colors.primary},
+                            ]}>
+                            已装
+                          </Text>
+                        </View>
+                      ) : (
+                        <SurfaceCard
+                          onPress={() => void dlSd(opt)}
+                          disabled={otherDl}
+                          radius={12}
+                          rimWidth={1.4}
+                          style={catStyles.sdBtn}
+                          contentStyle={catStyles.ttsBtnInner}>
+                          <Text
+                            style={[
+                              catStyles.ttsBtnText,
+                              {color: theme.colors.primary},
+                            ]}>
+                            下载
+                          </Text>
+                        </SurfaceCard>
+                      )}
+                    </SurfaceCard>
+                  );
+                })}
+
+                {/* MNN 引擎模型包（Local Dream 同款架构：MNN CPU/OpenCL，官方量化包）。
+                    下载后在图像生成页选「MNN（实验）」引擎即可使用 */}
                 <SurfaceCard
                   style={catStyles.ttsCard}
                   radius={16}
@@ -956,7 +1259,7 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                       },
                     ]}>
                     <Icon
-                      source="image-outline"
+                      source="memory"
                       size={22}
                       color={theme.colors.primary}
                     />
@@ -967,35 +1270,43 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                         catStyles.ttsName,
                         {color: theme.colors.onSurface},
                       ]}>
-                      {recSd.label}
+                      MNN SD1.5（OpenCL 引擎·官方包）
+                    </Text>
+                    <Text
+                      style={[
+                        catStyles.ttsSub,
+                        {color: theme.colors.onSurfaceVariant},
+                      ]}>
+                      MNN 官方量化包：中端机也能全尺寸出图；在图像生成页选
+                      「MNN（实验）」引擎使用，不支持负向/CFG 调节
                     </Text>
                     <Text
                       style={[
                         catStyles.ttsSub,
                         {
-                          color: sdDownloading
+                          color: imageGenStore.mnnDownloading
                             ? theme.colors.primary
                             : theme.colors.onSurfaceVariant,
                         },
                       ]}>
-                      {sdDownloading
-                        ? `下载中 ${sdPct}%`
-                        : sdRecAlready
-                          ? '已下载'
-                          : `适配本机 · ${recSd.sizeGB} GB`}
+                      {imageGenStore.mnnDownloading
+                        ? `下载中 ${imageGenStore.mnnDownloadFile} ${Math.round(imageGenStore.mnnDownloadProgress * 100)}%`
+                        : mnnReady
+                          ? '已就绪，可在图像生成页使用'
+                          : '1.11 GB · 共 9 个文件'}
                     </Text>
                   </View>
-                  {sdDownloading ? (
-                    <View style={catStyles.ttsBtnDisabled}>
+                  {imageGenStore.mnnDownloading ? (
+                    <View style={catStyles.sdBtnDisabled}>
                       <Text
                         style={[
                           catStyles.ttsBtnText,
                           {color: theme.colors.onSurfaceVariant},
                         ]}>
-                        {sdPct}%
+                        {Math.round(imageGenStore.mnnDownloadProgress * 100)}%
                       </Text>
                     </View>
-                  ) : sdRecAlready ? (
+                  ) : mnnReady ? (
                     <View style={catStyles.ttsDonePill}>
                       <Icon
                         source="check-circle"
@@ -1007,21 +1318,18 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                           catStyles.ttsDoneText,
                           {color: theme.colors.primary},
                         ]}>
-                        已装
+                        已就绪
                       </Text>
                     </View>
                   ) : (
                     <SurfaceCard
-                      onPress={() =>
-                        imageGenStore.downloadRecommendedModel(
-                          modelStore.deviceTier ?? undefined,
-                        )
-                      }
+                      onPress={() => void dlMnnPackage()}
                       radius={12}
                       rimWidth={1.4}
-                      tint={theme.colors.primary}
-                      tintOpacity={0.22}
-                      style={catStyles.ttsBtn}>
+                      tint={theme.colors.secondary}
+                      tintOpacity={0.32}
+                      style={catStyles.sdBtn}
+                      contentStyle={catStyles.ttsBtnInner}>
                       <Text
                         style={[
                           catStyles.ttsBtnText,
@@ -1083,35 +1391,145 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                 ) : null}
               </CategorySection>
 
-              {/* 分类三：语音模型（本地 TTS 引擎） */}
-              <CategorySection
-                title="语音模型"
-                subtitle={`本地 TTS 引擎 · 已安装 ${
-                  TTS_ENGINES.filter(e => ttsEngineState(e.id) === 'ready')
-                    .length
-                }/${TTS_ENGINES.length}`}>
-                {TTS_ENGINES.map(e => {
-                  const st = ttsEngineState(e.id);
-                  const ready = st === 'ready';
-                  const downloading = st === 'downloading';
-                  const errored = st === 'error';
-                  const pct = Math.round(ttsEngineProgress(e.id) * 100);
-                  const statusText = ready
-                    ? '已安装'
-                    : downloading
-                      ? `下载中 ${pct}%`
-                      : errored
-                        ? '下载失败'
-                        : '未安装';
-                  return (
+              {/* 分类三：语音模型（本地 TTS 引擎）+ 分类四：端侧音色。
+                  两区在首屏折叠区以下，延后两帧挂载（首帧瘦身，观感不变） */}
+              {deferredVoiceSections ? (
+                <>
+                  <CategorySection
+                    title="语音模型"
+                    subtitle={`本地 TTS 引擎 · 已安装 ${
+                      TTS_ENGINES.filter(e => ttsEngineState(e.id) === 'ready')
+                        .length
+                    }/${TTS_ENGINES.length}`}>
+                    {TTS_ENGINES.map(e => {
+                      const st = ttsEngineState(e.id);
+                      const ready = st === 'ready';
+                      const downloading = st === 'downloading';
+                      const errored = st === 'error';
+                      const pct = Math.round(ttsEngineProgress(e.id) * 100);
+                      const statusText = ready
+                        ? '已安装'
+                        : downloading
+                          ? `下载中 ${pct}%`
+                          : errored
+                            ? '下载失败'
+                            : '未安装';
+                      return (
+                        <SurfaceCard
+                          key={e.id}
+                          style={catStyles.ttsCard}
+                          radius={16}
+                          rimWidth={1.6}>
+                          <View
+                            style={[
+                              catStyles.ttsIconWrap,
+                              {
+                                backgroundColor: theme.dark
+                                  ? 'rgba(255,255,255,0.08)'
+                                  : 'rgba(125,125,128,0.10)',
+                              },
+                            ]}>
+                            <Icon
+                              source="waveform"
+                              size={22}
+                              color={theme.colors.primary}
+                            />
+                          </View>
+                          <View style={catStyles.ttsBody}>
+                            <Text
+                              style={[
+                                catStyles.ttsName,
+                                {color: theme.colors.onSurface},
+                              ]}>
+                              {e.label}
+                            </Text>
+                            <Text
+                              style={[
+                                catStyles.ttsSub,
+                                {
+                                  color: ready
+                                    ? theme.colors.primary
+                                    : errored
+                                      ? theme.colors.error
+                                      : theme.colors.onSurfaceVariant,
+                                },
+                              ]}>
+                              {statusText}
+                            </Text>
+                          </View>
+                          {ready ? (
+                            <View style={catStyles.ttsDonePill}>
+                              <Icon
+                                source="check-circle"
+                                size={16}
+                                color={theme.colors.primary}
+                              />
+                              <Text
+                                style={[
+                                  catStyles.ttsDoneText,
+                                  {color: theme.colors.primary},
+                                ]}>
+                                已装
+                              </Text>
+                            </View>
+                          ) : downloading ? (
+                            <View style={catStyles.ttsBtnDisabled}>
+                              <Text
+                                style={[
+                                  catStyles.ttsBtnText,
+                                  {color: theme.colors.onSurfaceVariant},
+                                ]}>
+                                {pct}%
+                              </Text>
+                            </View>
+                          ) : (
+                            <SurfaceCard
+                              onPress={() => triggerTtsDownload(e.id)}
+                              radius={12}
+                              rimWidth={1.4}
+                              style={catStyles.ttsBtn}
+                              contentStyle={catStyles.ttsBtnInner}>
+                              <Text
+                                style={[
+                                  catStyles.ttsBtnText,
+                                  {color: theme.colors.primary},
+                                ]}>
+                                {errored ? '重试' : '下载'}
+                              </Text>
+                            </SurfaceCard>
+                          )}
+                        </SurfaceCard>
+                      );
+                    })}
+                    <PillLabel
+                      style={catStyles.emptyPill}
+                      radius={13}
+                      rimWidth={1.4}>
+                      <Text
+                        style={[
+                          catStyles.empty,
+                          {color: theme.colors.onSurfaceVariant},
+                        ]}>
+                        可直接点右侧「下载」安装；切换音色请到「更多 →
+                        生成语音」。
+                      </Text>
+                    </PillLabel>
+                  </CategorySection>
+
+                  {/* 分类四：端侧音色（GPT-SoVITS ONNX · 本机推理）资源管理 */}
+                  <CategorySection
+                    title="端侧音色模型"
+                    subtitle={`GPT-SoVITS 本机推理 · 共享 BERT ${
+                      gsv.sharedBert?.exists ? '已就绪' : '未就绪'
+                    } · 音色 ${gsv.roleStatuses.length} 个`}>
+                    {/* 共享 BERT */}
                     <SurfaceCard
-                      key={e.id}
-                      style={catStyles.ttsCard}
-                      radius={16}
+                      style={catStyles.sdCard}
+                      radius={14}
                       rimWidth={1.6}>
                       <View
                         style={[
-                          catStyles.ttsIconWrap,
+                          catStyles.sdIconWrap,
                           {
                             backgroundColor: theme.dark
                               ? 'rgba(255,255,255,0.08)'
@@ -1119,34 +1537,45 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                           },
                         ]}>
                         <Icon
-                          source="waveform"
+                          source="brain"
                           size={22}
                           color={theme.colors.primary}
                         />
                       </View>
                       <View style={catStyles.ttsBody}>
                         <Text
+                          numberOfLines={1}
                           style={[
                             catStyles.ttsName,
                             {color: theme.colors.onSurface},
                           ]}>
-                          {e.label}
+                          共享 BERT（bert.onnx）
                         </Text>
-                        <Text
-                          style={[
-                            catStyles.ttsSub,
-                            {
-                              color: ready
-                                ? theme.colors.primary
-                                : errored
-                                  ? theme.colors.error
+                        <View style={catStyles.sdMetaRow}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              catStyles.sdMetaDesc,
+                              {color: theme.colors.onSurfaceVariant},
+                            ]}>
+                            所有音色共用，下载/导入一次
+                          </Text>
+                          <Text
+                            style={[
+                              catStyles.sdMetaSize,
+                              {
+                                color: gsv.sharedBert?.exists
+                                  ? theme.colors.primary
                                   : theme.colors.onSurfaceVariant,
-                            },
-                          ]}>
-                          {statusText}
-                        </Text>
+                              },
+                            ]}>
+                            {gsv.sharedBert?.exists
+                              ? fmtSize(gsv.sharedBert.size)
+                              : '599 MB'}
+                          </Text>
+                        </View>
                       </View>
-                      {ready ? (
+                      {gsv.sharedBert?.exists ? (
                         <View style={catStyles.ttsDonePill}>
                           <Icon
                             source="check-circle"
@@ -1161,49 +1590,348 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
                             已装
                           </Text>
                         </View>
-                      ) : downloading ? (
-                        <View style={catStyles.ttsBtnDisabled}>
-                          <Text
-                            style={[
-                              catStyles.ttsBtnText,
-                              {color: theme.colors.onSurfaceVariant},
-                            ]}>
-                            {pct}%
-                          </Text>
-                        </View>
                       ) : (
-                        <SurfaceCard
-                          onPress={() => triggerTtsDownload(e.id)}
-                          radius={12}
-                          rimWidth={1.4}
-                          tint={theme.colors.primary}
-                          tintOpacity={0.22}
-                          style={catStyles.ttsBtn}>
-                          <Text
-                            style={[
-                              catStyles.ttsBtnText,
-                              {color: theme.colors.primary},
-                            ]}>
-                            {errored ? '重试' : '下载'}
-                          </Text>
-                        </SurfaceCard>
+                        <View style={catStyles.gsvRow}>
+                          <SurfaceCard
+                            onPress={() =>
+                              gsv.downloadEverythingFor(gsv.activeRoleId)
+                            }
+                            disabled={
+                              gsv.downloadActive ||
+                              gsv.downloadCandidates.length === 0
+                            }
+                            radius={8}
+                            rimWidth={1.4}
+                            style={catStyles.gsvMiniBtn}
+                            contentStyle={catStyles.gsvMiniContent}>
+                            <Text
+                              style={[
+                                catStyles.gsvMiniLabel,
+                                {color: theme.colors.primary},
+                              ]}>
+                              下载
+                            </Text>
+                          </SurfaceCard>
+                          <SurfaceCard
+                            onPress={() => gsv.importBertFromDownloads()}
+                            disabled={gsv.downloadActive}
+                            radius={8}
+                            rimWidth={1.4}
+                            style={catStyles.gsvMiniBtn}
+                            contentStyle={catStyles.gsvMiniContent}>
+                            <Text
+                              style={[
+                                catStyles.gsvMiniLabel,
+                                {color: theme.colors.onSurfaceVariant},
+                              ]}>
+                              导入
+                            </Text>
+                          </SurfaceCard>
+                        </View>
                       )}
                     </SurfaceCard>
-                  );
-                })}
-                <PillLabel
-                  style={catStyles.emptyPill}
-                  radius={13}
-                  rimWidth={1.4}>
-                  <Text
-                    style={[
-                      catStyles.empty,
-                      {color: theme.colors.onSurfaceVariant},
-                    ]}>
-                    可直接点右侧「下载」安装；切换音色请到「更多 → 生成语音」。
-                  </Text>
-                </PillLabel>
-              </CategorySection>
+
+                    {/* 各音色（角色包 + 3 个权重） */}
+                    {gsv.roleStatuses.map(st => {
+                      const active = st.roleId === gsv.activeRoleId;
+                      const ready = st.hasPack && st.modelFiles.length === 3;
+                      const entry = gsv.catalog.find(
+                        c => c.roleId === st.roleId,
+                      );
+                      return (
+                        <SurfaceCard
+                          key={st.roleId}
+                          style={catStyles.sdCard}
+                          radius={14}
+                          rimWidth={1.6}>
+                          <View
+                            style={[
+                              catStyles.sdIconWrap,
+                              {
+                                backgroundColor: theme.dark
+                                  ? 'rgba(255,255,255,0.08)'
+                                  : 'rgba(125,125,128,0.10)',
+                              },
+                            ]}>
+                            <Icon
+                              source="account-voice"
+                              size={22}
+                              color={theme.colors.primary}
+                            />
+                          </View>
+                          <View style={catStyles.ttsBody}>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                catStyles.ttsName,
+                                {color: theme.colors.onSurface},
+                              ]}>
+                              {(entry?.label ?? st.roleId) +
+                                (active ? '（当前）' : '')}
+                            </Text>
+                            <View style={catStyles.sdMetaRow}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  catStyles.sdMetaDesc,
+                                  {color: theme.colors.onSurfaceVariant},
+                                ]}>
+                                {st.hasPack
+                                  ? st.modelFiles.length === 3
+                                    ? `就绪 · ${fmtSize(st.modelBytes)}`
+                                    : `角色包✓ · 权重 ${st.modelFiles.length}/3`
+                                  : '缺角色包'}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={catStyles.gsvRow}>
+                            {active ? (
+                              <View style={catStyles.ttsDonePill}>
+                                <Icon source="star" size={16} color="#F9A825" />
+                                <Text
+                                  style={[
+                                    catStyles.ttsDoneText,
+                                    {color: theme.colors.primary},
+                                  ]}>
+                                  使用中
+                                </Text>
+                              </View>
+                            ) : ready ? (
+                              <SurfaceCard
+                                onPress={() => gsv.selectRole(st.roleId)}
+                                radius={8}
+                                rimWidth={1.4}
+                                style={catStyles.gsvMiniBtn}
+                                contentStyle={catStyles.gsvMiniContent}>
+                                <Text
+                                  style={[
+                                    catStyles.gsvMiniLabel,
+                                    {color: theme.colors.primary},
+                                  ]}>
+                                  选用
+                                </Text>
+                              </SurfaceCard>
+                            ) : (
+                              <SurfaceCard
+                                onPress={() =>
+                                  gsv.downloadEverythingFor(st.roleId)
+                                }
+                                disabled={
+                                  gsv.downloadActive ||
+                                  gsv.downloadCandidates.length === 0
+                                }
+                                radius={8}
+                                rimWidth={1.4}
+                                style={catStyles.gsvMiniBtn}
+                                contentStyle={catStyles.gsvMiniContent}>
+                                <Text
+                                  style={[
+                                    catStyles.gsvMiniLabel,
+                                    {color: theme.colors.primary},
+                                  ]}>
+                                  下载
+                                </Text>
+                              </SurfaceCard>
+                            )}
+                            {st.modelFiles.length > 0 ? (
+                              <SurfaceCard
+                                onPress={() => gsv.removeRoleModels(st.roleId)}
+                                radius={8}
+                                rimWidth={1.4}
+                                style={catStyles.gsvMiniBtnWide}
+                                contentStyle={catStyles.gsvMiniContent}>
+                                <Text
+                                  style={[
+                                    catStyles.gsvMiniLabel,
+                                    {color: theme.colors.error},
+                                  ]}>
+                                  删除
+                                </Text>
+                              </SurfaceCard>
+                            ) : st.source !== 'bundled' ? (
+                              <SurfaceCard
+                                onPress={() =>
+                                  gsv.removeRoleCompletely(st.roleId)
+                                }
+                                radius={8}
+                                rimWidth={1.4}
+                                style={catStyles.gsvMiniBtnWide}
+                                contentStyle={catStyles.gsvMiniContent}>
+                                <Text
+                                  style={[
+                                    catStyles.gsvMiniLabel,
+                                    {color: theme.colors.error},
+                                  ]}>
+                                  删除
+                                </Text>
+                              </SurfaceCard>
+                            ) : null}
+                          </View>
+                        </SurfaceCard>
+                      );
+                    })}
+
+                    {/* 下载进度 */}
+                    {gsv.downloadActive ? (
+                      <SurfaceCard style={catStyles.gsvColCard} rimWidth={1.6}>
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              catStyles.ttsSub,
+                              {
+                                color: theme.colors.onSurfaceVariant,
+                                flexShrink: 1,
+                              },
+                            ]}>
+                            {gsv.downloadLabel}
+                          </Text>
+                          <Text
+                            style={[
+                              catStyles.ttsSub,
+                              {color: theme.colors.onSurfaceVariant},
+                            ]}>
+                            {Math.round(gsv.downloadRatio * 100)}%
+                          </Text>
+                        </View>
+                        <ProgressBar
+                          progress={gsv.downloadRatio}
+                          color={theme.colors.primary}
+                        />
+                        <View style={catStyles.gsvRow}>
+                          <SurfaceCard
+                            onPress={() => gsv.cancelDownload()}
+                            radius={8}
+                            rimWidth={1.4}
+                            style={catStyles.gsvMiniBtn}
+                            contentStyle={catStyles.gsvMiniContent}>
+                            <Text
+                              style={[
+                                catStyles.gsvMiniLabel,
+                                {color: theme.colors.error},
+                              ]}>
+                              取消下载
+                            </Text>
+                          </SurfaceCard>
+                        </View>
+                      </SurfaceCard>
+                    ) : null}
+
+                    {gsv.error ? (
+                      <PillLabel
+                        style={catStyles.emptyPill}
+                        tint="#EF4444"
+                        tintOpacity={0.14}
+                        radius={13}
+                        rimWidth={1.4}>
+                        <Text style={[catStyles.empty, {color: '#B91C1C'}]}>
+                          {gsv.error}
+                        </Text>
+                      </PillLabel>
+                    ) : null}
+
+                    {/* 添加其他音色 */}
+                    <SurfaceCard style={catStyles.gsvColCard} rimWidth={1.6}>
+                      <Text
+                        style={[
+                          catStyles.ttsName,
+                          {color: theme.colors.onSurface, fontSize: 13},
+                        ]}>
+                        添加其他音色
+                      </Text>
+                      <GlassTextField
+                        forceFrosted
+                        blur
+                        blurAmount={30}
+                        tintOpacity={0.35}
+                        value={gsvNewRole}
+                        onChangeText={t => {
+                          setGsvNewRole(t);
+                          if (t.trim()) {
+                            setGsvAddHint('');
+                          }
+                        }}
+                        placeholder="音色代号（字母 / 数字 / 短横线）"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={catStyles.gsvInput}
+                      />
+                      <View style={catStyles.gsvRow}>
+                        <SurfaceCard
+                          onPress={() => {
+                            const id = gsvNewRole.trim();
+                            if (!id) {
+                              setGsvAddHint('先填音色代号，再点下载 / 导入');
+                              return;
+                            }
+                            setGsvAddHint('');
+                            gsv.selectRole(id);
+                            gsv.downloadEverythingFor(id);
+                          }}
+                          disabled={
+                            gsv.downloadActive ||
+                            gsv.downloadCandidates.length === 0
+                          }
+                          radius={8}
+                          rimWidth={1.4}
+                          style={catStyles.gsvMiniBtn}
+                          contentStyle={catStyles.gsvMiniContent}>
+                          <Text
+                            style={[
+                              catStyles.gsvMiniLabel,
+                              {color: theme.colors.primary},
+                            ]}>
+                            服务器下载
+                          </Text>
+                        </SurfaceCard>
+                        <SurfaceCard
+                          onPress={() => {
+                            const id = gsvNewRole.trim();
+                            if (!id) {
+                              setGsvAddHint('先填音色代号，再点下载 / 导入');
+                              return;
+                            }
+                            setGsvAddHint('');
+                            gsv.selectRole(id);
+                            gsv.importRoleFromDownloadsById(id);
+                          }}
+                          radius={8}
+                          rimWidth={1.4}
+                          style={catStyles.gsvMiniBtn}
+                          contentStyle={catStyles.gsvMiniContent}>
+                          <Text
+                            style={[
+                              catStyles.gsvMiniLabel,
+                              {color: theme.colors.primary},
+                            ]}>
+                            Download 导入
+                          </Text>
+                        </SurfaceCard>
+                      </View>
+                      <Text
+                        style={[
+                          catStyles.ttsSub,
+                          {
+                            color: gsvAddHint
+                              ? theme.colors.error
+                              : theme.colors.onSurfaceVariant,
+                          },
+                        ]}>
+                        {gsvAddHint ||
+                          (gsv.downloadCandidates.length === 0
+                            ? '当前没有下载源：请用 Download 导入，或到「更多 → GPT-SoVITS → 端侧」填服务地址。'
+                            : 'Download 导入的文件名需为「代号_文件名」（如 shiroko_net_g.onnx、shiroko_meta.json）。')}
+                      </Text>
+                    </SurfaceCard>
+                  </CategorySection>
+                </>
+              ) : null}
             </View>
           }
           refreshControl={

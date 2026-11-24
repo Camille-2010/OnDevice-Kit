@@ -19,6 +19,7 @@ import type {
   DownloadResponse,
 } from '../../specs/NativeDownloadModule';
 import {resolveDownloadUrl} from './downloadSources';
+import {removePartialDownload, withDownloadLock} from './downloadGuard';
 
 const TAG = 'DownloadManager';
 
@@ -192,6 +193,9 @@ export class DownloadManager {
             this.downloadJobs.delete(job.model.id);
           });
           console.log(`${TAG}: Removed failed job: ${job.model.id}`);
+          // 失败留下的半成品必须删掉：否则 checkFileExists 只看 exists 会把它
+          // 当成已下载，用户要么得到一个坏模型、要么反复删了重下。
+          void removePartialDownload(job.destination);
         } else {
           console.warn(
             `${TAG}: Failure event received for non-existent job: ${event.downloadId}`,
@@ -253,7 +257,22 @@ export class DownloadManager {
     return progress;
   }
 
-  async startDownload(
+  /**
+   * 下载一个模型。**按目标文件路径做全局 singleflight**：并发调用（快速连点、
+   * 同一动作多入口、两个 model.id 指向同一份文件）只会真正下一次，其余复用
+   * 同一个 Promise。锁在任何 await / 网络探测之前就已占位，不存在竞态窗口。
+   */
+  startDownload(
+    model: Model,
+    destinationPath: string,
+    authToken?: string | null,
+  ): Promise<void> {
+    return withDownloadLock(destinationPath, () =>
+      this.startDownloadUnlocked(model, destinationPath, authToken),
+    );
+  }
+
+  private async startDownloadUnlocked(
     model: Model,
     destinationPath: string,
     authToken?: string | null,
@@ -280,6 +299,35 @@ export class DownloadManager {
       model.downloadUrl,
       authToken ?? null,
     );
+
+    // 下载目标必须 https + 可信主机(防上游数据
+    // 污染把下载引到任意外部主机)。镜像链自身包含第三方加速代理,
+    // 也一并纳入白名单。
+    const trustedHosts = [
+      'huggingface.co',
+      'hf-mirror.com',
+      'www.modelscope.cn',
+      'modelscope.cn',
+      'github.com',
+      'raw.githubusercontent.com',
+      'githubusercontent.com',
+      'gh-proxy.com',
+      'ghproxy.net',
+    ];
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(resolvedUrl).hostname.toLowerCase();
+    } catch {
+      parsedHost = resolvedUrl;
+    }
+    const isTrusted = trustedHosts.some(
+      h => parsedHost === h || parsedHost.endsWith('.' + h),
+    );
+    if (!resolvedUrl.toLowerCase().startsWith('https://') || !isTrusted) {
+      throw new Error(
+        `Download blocked: untrusted download host "${parsedHost}"`,
+      );
+    }
 
     // Only send the HF auth token to huggingface.co.
     const effectiveAuthToken = isHuggingFaceUrl(resolvedUrl) ? authToken : null;
@@ -333,6 +381,7 @@ export class DownloadManager {
         model,
         state: {
           isDownloading: true,
+          isPaused: false,
           progress: null,
           error: null,
         },
@@ -478,6 +527,7 @@ export class DownloadManager {
         model.id,
         error instanceof Error ? error : new Error(String(error)),
       );
+      void removePartialDownload(destinationPath);
       throw error;
     }
   }
@@ -498,6 +548,7 @@ export class DownloadManager {
         model,
         state: {
           isDownloading: true,
+          isPaused: false,
           progress: null,
           error: null,
         },
@@ -627,6 +678,61 @@ export class DownloadManager {
     }
   }
 
+  /**
+   * Pause an in-flight download. Native WorkManager (Android) supports pausing;
+   * the JS layer optimistically flips `isPaused` so the UI reflects the change
+   * immediately. Progress events stop arriving while paused, so the stored
+   * progress is the last-known value.
+   */
+  async pauseDownload(modelId: string): Promise<boolean> {
+    const job = this.downloadJobs.get(modelId);
+    if (!job || job.downloadId == null) {
+      return false;
+    }
+    if (Platform.OS !== 'android' || !NativeDownloadModule) {
+      // iOS RNFS downloads are a single one-shot stream with no pause/resume.
+      console.warn(`${TAG}: Pause is only supported on Android.`);
+      return false;
+    }
+    try {
+      await NativeDownloadModule.pauseDownload(job.downloadId);
+      runInAction(() => {
+        job.state.isPaused = true;
+      });
+      console.log(`${TAG}: Paused download: ${modelId}`);
+      return true;
+    } catch (err) {
+      console.error(`${TAG}: Failed to pause download ${modelId}:`, err);
+      return false;
+    }
+  }
+
+  /**
+   * Resume a previously paused download. Re-enables progress events and clears
+   * the paused flag so the UI returns to the active state.
+   */
+  async resumeDownload(modelId: string): Promise<boolean> {
+    const job = this.downloadJobs.get(modelId);
+    if (!job || job.downloadId == null) {
+      return false;
+    }
+    if (Platform.OS !== 'android' || !NativeDownloadModule) {
+      console.warn(`${TAG}: Resume is only supported on Android.`);
+      return false;
+    }
+    try {
+      await NativeDownloadModule.resumeDownload(job.downloadId);
+      runInAction(() => {
+        job.state.isPaused = false;
+      });
+      console.log(`${TAG}: Resumed download: ${modelId}`);
+      return true;
+    } catch (err) {
+      console.error(`${TAG}: Failed to resume download ${modelId}:`, err);
+      return false;
+    }
+  }
+
   cleanup() {
     console.log(`${TAG}: Cleaning up download manager`);
     if (Platform.OS === 'android' && this.eventEmitter) {
@@ -665,7 +771,19 @@ export class DownloadManager {
       // For each active download, find the corresponding model and create a download job
       for (const download of activeDownloads) {
         const model = models.find(m => {
-          return m.downloadUrl && download.url === m.downloadUrl;
+          if (m.downloadUrl && download.url === m.downloadUrl) {
+            return true;
+          }
+          // 镜像重写 / 重定向后，原生层记录的 URL 与登记的 downloadUrl 对不上，
+          // 只按 URL 匹配会把「其实还在下」的任务判成无主任务丢掉，进度条消失、
+          // 用户再点一次又会发起第二个下载。落盘路径一定以模型文件名结尾
+          // （见 ModelStore.getModelFullPath），用它兜底更可靠。
+          const filename = m.filename;
+          return (
+            !!filename &&
+            typeof download.destination === 'string' &&
+            download.destination.endsWith(`/${filename}`)
+          );
         });
 
         if (!model) {
@@ -691,6 +809,7 @@ export class DownloadManager {
           downloadId: download.id,
           state: {
             isDownloading: true,
+            isPaused: false,
             progress: {
               bytesDownloaded: bytesWritten,
               bytesTotal: totalBytes,

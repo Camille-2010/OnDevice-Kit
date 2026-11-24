@@ -41,7 +41,17 @@ export default class GlobalSetting extends Model {
     }
 
     // For other settings, just parse the JSON
-    return JSON.parse(this.value);
+    // 磁盘上的值可能被写坏，解析失败时给 undefined 让调用方走默认逻辑，
+    // 而不是把异常抛进渲染链（一行坏数据崩一个页面）。
+    try {
+      return JSON.parse(this.value) as T;
+    } catch (error) {
+      console.error(
+        `[db] 全局设置 ${this.key} 的 JSON 解析失败，按未设置处理`,
+        error,
+      );
+      return undefined as unknown as T;
+    }
   }
 
   setValue<T>(value: T) {

@@ -3,6 +3,7 @@ import {Platform} from 'react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import Speech, {
   TTSEngine,
+  AudioBuffer,
   type SupertonicLanguage,
 } from '@pocketpalai/react-native-speech';
 
@@ -335,6 +336,37 @@ export class SupertonicEngine implements Engine {
         ...(opts?.inferenceSteps ? {inferenceSteps: opts.inferenceSteps} : {}),
       }),
     );
+  }
+
+  /**
+   * 静音合成：完整合成但不播放，返回 PCM —— 供 RVC 音色转换取中间语音。
+   * supertonic 不接受音素输入，中文文本由调用方路由到其他引擎。
+   */
+  async synthesizeSilent(
+    text: string,
+    voice: Voice,
+    opts?: {
+      language?: SupertonicLanguage;
+      inferenceSteps?: SupertonicSteps;
+      speed?: number;
+    },
+  ): Promise<AudioBuffer> {
+    if (!(await this.isInstalled())) {
+      throw new Error('Supertonic model is not installed');
+    }
+    let buffer!: AudioBuffer;
+    await ttsRuntime.acquire(this, async () => {
+      const r = await Speech.synthesizeSilent(text, voice.id, {
+        language: opts?.language ?? DEFAULT_SUPERTONIC_LANGUAGE,
+        ...(opts?.inferenceSteps ? {inferenceSteps: opts.inferenceSteps} : {}),
+        speed: opts?.speed ?? 1.0,
+      });
+      if (!r) {
+        throw new Error('静音合成被中断');
+      }
+      buffer = r;
+    });
+    return buffer;
   }
 
   playStreaming(

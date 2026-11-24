@@ -85,8 +85,7 @@ export const useDeepLinking = () => {
 
   const handleDeepLink = useCallback(
     async (params: DeepLinkParams) => {
-      console.log('Handling deep link:', params);
-
+      // 不打印 params：里面可能带用户对话内容（安全审查 S-07）。
       // Automation-bridge dispatch (E2E-only). DCE-stripped in prod because
       // __E2E__ inlines to false and the require() inside the gate is never
       // reached. See src/__automation__/deepLink.ts.

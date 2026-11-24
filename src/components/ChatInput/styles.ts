@@ -72,6 +72,11 @@ export const createStyles = ({
     thinkingToggleTextDisabled: {
       // Dynamic color will be applied via theme
     },
+    // 联网搜索声明弹窗的正文：单段短文案，水平居中
+    webSearchDisclaimerText: {
+      textAlign: 'center',
+      lineHeight: 20,
+    },
     palSelector: {
       flexDirection: 'row',
       alignItems: 'center',

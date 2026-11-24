@@ -4,6 +4,24 @@
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <!-- 冷启动窗口背景：默认浅色启动图（出厂默认浅色，绝大多数启动命中）。
+             2026-11-14：原来用 DayNight 的默认纯色背景 —— 系统深色但 App 主题
+             浅色时，启动先黑一下才出现 JS 开屏图标。现改为「图标 + 应用名」
+             启动图；深色偏好由 MainActivity 读持久化主题后 setTheme 切换
+             （AppTheme.Dark），不再跟系统走。 -->
+        <item name="android:windowBackground">@drawable/splash_launch_light</item>
+    </style>
+
+    <!-- 启动主题两个变体：仅窗口背景不同。JS 侧每次主题变化都把
+         effectiveColorScheme 落盘（boot-theme.json），冷启动时 MainActivity
+         在 super.onCreate 前按它 setTheme —— 开屏与 App 主题一致、
+         图标和名称从第一帧就在屏上。 -->
+    <style name="AppTheme.Light">
+        <item name="android:windowBackground">@drawable/splash_launch_light</item>
+    </style>
+
+    <style name="AppTheme.Dark">
+        <item name="android:windowBackground">@drawable/splash_launch_dark</item>
     </style>
 
 </resources>

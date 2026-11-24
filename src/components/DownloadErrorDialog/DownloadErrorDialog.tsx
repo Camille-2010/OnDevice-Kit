@@ -1,5 +1,5 @@
 import React from 'react';
-import {View, Linking} from 'react-native';
+import {View} from 'react-native';
 import {Text, Portal} from 'react-native-paper';
 
 import {Dialog, DialogAction} from '../Dialog';
@@ -8,6 +8,7 @@ import {useTheme} from '../../hooks';
 import {L10nContext} from '../../utils';
 import {t} from '../../locales';
 import {ErrorState} from '../../utils/errors';
+import {openExternalUrl} from '../../utils/externalUrl';
 import {createStyles} from './styles';
 import {CheckCircleIcon} from '../../assets/icons';
 import {hfStore} from '../../store';
@@ -151,7 +152,8 @@ export const DownloadErrorDialog: React.FC<DownloadErrorDialogProps> = ({
       actions.push({
         label: alerts.viewOnHuggingFace,
         onPress: () => {
-          Linking.openURL(model.hfUrl);
+          // hfUrl 来自模型元数据（远端可改），只允许 http(s) 出去。
+          openExternalUrl(model.hfUrl);
         },
         mode: 'text' as const,
       });
@@ -213,7 +215,11 @@ export const DownloadErrorDialog: React.FC<DownloadErrorDialogProps> = ({
         actions={getActions()}
         scrollable={true}>
         <View>
-          {message && <Text variant="bodyMedium">{message}</Text>}
+          {message && (
+            <Text variant="bodyMedium" style={{textAlign: 'center'}}>
+              {message}
+            </Text>
+          )}
 
           {steps.length > 0 && (
             <View style={styles.stepsContainer}>

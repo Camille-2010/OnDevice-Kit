@@ -10,6 +10,7 @@ import {
 } from '../utils/pal-migration';
 import {CompletionParams} from '../utils/completionTypes';
 import {migrateCompletionSettings} from '../utils/completionSettingsVersions';
+import {parseJsonOrNull} from '../utils/safeJson';
 
 class PalRepository {
   // Check if we need to migrate from JSON/AsyncStorage
@@ -38,8 +39,17 @@ class PalRepository {
       );
 
       // Parse old data
-      const parsedData = JSON.parse(oldData);
-      const legacyPals: LegacyPalData[] = parsedData.pals || [];
+      // 旧存档损坏时按「无可迁移内容」处理：打上迁移标记后正常启动，
+      // 而不是让启动流程被一层解析异常打断。
+      const parsedData = parseJsonOrNull<{pals?: LegacyPalData[]}>(oldData);
+      if (!parsedData) {
+        console.warn('[pal-migration] 旧数据不是合法 JSON，跳过迁移');
+        await RNFS.writeFile(migrationFlagPath, 'true');
+        return false;
+      }
+      const legacyPals: LegacyPalData[] = Array.isArray(parsedData.pals)
+        ? parsedData.pals
+        : [];
 
       if (legacyPals.length === 0) {
         // No pals to migrate
@@ -147,6 +157,41 @@ class PalRepository {
     }
   }
 
+  /**
+   * 社区导入的 Pal:清空工具(才能)列表——第三方分享包自带联网工具
+   * (read_url 等)+ 引导性 system prompt 可构成数据外发链。
+   * 用户在 Pal 详情页手动开启后照常使用(安全默认)。
+   *
+   * 历史缺陷(修复):这里曾按 JSON 字符串写(`typeof pact
+   * !== 'string'` 直接 return),但 `Pal['pact']` 实际是对象
+   * `{talents: TalentRef[]}`,于是每次调用都命中那句 early-return,
+   * **清空逻辑从未执行过** —— 导入的 Pal 仍然带着联网工具。
+   * 现在按对象处理(字符串形态仍然兼容,防止旧数据/外部调用)。
+   */
+  private stripImportedTalents(pact: Pal['pact']): Pal['pact'] {
+    if (!pact) {
+      return pact;
+    }
+    let obj: any = pact;
+    let asString = false;
+    if (typeof pact === 'string') {
+      asString = true;
+      try {
+        obj = JSON.parse(pact as unknown as string);
+      } catch {
+        return pact;
+      }
+    }
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.talents)) {
+      return pact;
+    }
+    if (obj.talents.length === 0) {
+      return pact;
+    }
+    const next = {...obj, talents: []};
+    return (asString ? JSON.stringify(next) : next) as Pal['pact'];
+  }
+
   async createPal(
     palData: Omit<Pal, 'id' | 'created_at' | 'updated_at'>,
   ): Promise<Pal> {
@@ -191,7 +236,14 @@ class PalRepository {
               palData.rawPalshubGenerationSettings;
             record.generationSettings =
               LocalPal.safeStringify(generationSettings);
-            record.pact = LocalPal.safeStringify(palData.pact);
+            // 安全默认:来自 PalsHub 社区的 Pal,工具(才能)
+            // 一律清空,用户在 Pal 详情页手动开启——第三方分享包自带
+            // read_url 等联网工具 + 引导性 system prompt 可构成外发链
+            record.pact = LocalPal.safeStringify(
+              palData.palshub_id
+                ? this.stripImportedTalents(palData.pact)
+                : palData.pact,
+            );
             record.greeting = LocalPal.safeStringify(palData.greeting);
           });
       });

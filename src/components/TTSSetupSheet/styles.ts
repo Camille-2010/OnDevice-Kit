@@ -5,7 +5,9 @@ import {Theme} from '../../utils/types';
 export const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      padding: 16,
+      // 左右 16→8：三个引擎卡片更宽（视觉上「拉长」）；顶部 16→8：小字上移
+      paddingHorizontal: 8,
+      paddingTop: 8,
       paddingBottom: 32,
     },
 
@@ -269,7 +271,8 @@ export const createStyles = (theme: Theme) =>
       fontSize: 12.5,
       lineHeight: 18,
       marginBottom: 16,
-      paddingHorizontal: 4,
+      // 容器左右缩到 8 后补一点，避免小字贴边
+      paddingHorizontal: 10,
     },
     // 玻璃胶囊（浮空小字 / 错误 / 卡内提示 / 语言小标签）
     emptyHintPill: {alignSelf: 'stretch', marginBottom: 16},

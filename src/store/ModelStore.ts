@@ -1,4 +1,10 @@
 import {AppState, AppStateStatus, Platform, Alert} from 'react-native';
+import {
+  hasActiveAutoRelease,
+  releaseAllAutoRelease,
+  reloadAutoRelease,
+} from '../services/lifecycle/autoRelease';
+import NativeKeepAlive from '../specs/NativeKeepAlive';
 import DeviceInfo from 'react-native-device-info';
 
 import {v4 as uuidv4} from 'uuid';
@@ -70,6 +76,9 @@ import {getOriginalModelName} from '../utils/formatters';
 import type {OnboardingPalModelEntry} from './onboarding/onboardingPals';
 
 import {downloadManager, DownloadCancelledError} from '../services/downloads';
+// 直接从子模块引入：部分测试对 '../../services/downloads' 做了整体 mock，
+// 从桶文件引入会拿到 undefined。
+import {hasCompleteDownload} from '../services/downloads/downloadGuard';
 import {classify, ClassifyPlatform} from '../services/deviceRules/classify';
 import {deriveUrl, parseDeviceRules} from '../services/deviceRules/parse';
 import {fetchRules} from '../services/deviceRules/rules';
@@ -111,7 +120,10 @@ import type {Samplers} from '../utils/samplerParams';
 
 import {ErrorState, createErrorState} from '../utils/errors';
 import {chatSessionRepository} from '../repositories/ChatSessionRepository';
-import {hasEnoughMemory} from '../hooks/useMemoryCheck';
+import {
+  hasEnoughMemory,
+  isModelTooBigForDevice,
+} from '../hooks/useMemoryCheck';
 import {
   isHighEndDevice,
   getRecommendedThreadCount,
@@ -200,6 +212,32 @@ const pairedDraftModel = (config?: DraftConfig): Model | undefined =>
  */
 const AUTO_RELEASE_DELAY_MS = 30_000;
 
+/**
+ * 把外部来源（HF repo 元数据 / 用户手填）的路径片段净化成安全的相对路径。
+ *
+ * 老实现直接 `${author}/${repo}/${filename}` 拼进 DocumentDirectoryPath，
+ * 一旦某个字段变成 `../../` 或绝对路径，落盘位置就会跑到 models/hf 之外
+ * （CWE-22）。这里逐段过滤 `.` / `..` / 空段，并对空结果给 fallback。
+ * 正常的 `author/repo/file.gguf`、含子目录的 `onnx/model.onnx` 都不受影响。
+ */
+const sanitizeRelativePath = (raw: unknown, fallback: string): string => {
+  const parts = String(raw ?? '')
+    .replace(/\\/g, '/')
+    .split('/');
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') {
+      continue;
+    }
+    if (part === '..') {
+      out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  return out.length ? out.join('/') : fallback;
+};
+
 class ModelStore {
   models: Model[] = [];
   version: number | undefined = undefined; // Persisted version
@@ -234,6 +272,8 @@ class ModelStore {
   /** 延迟自动释放的定时器 */
   private autoReleaseTimer: ReturnType<typeof setTimeout> | undefined =
     undefined;
+  /** 后台被自动释放的「注册表模型」key，回前台用于恢复 */
+  private autoReleasedRegistryKeys: string[] = [];
 
   // Unified context initialization parameters
   contextInitParams: ContextInitParams = createDefaultContextInitParams();
@@ -749,6 +789,18 @@ class ModelStore {
         if (model.isDownloaded && !model.ggufMetadata) {
           return;
         }
+        // 用户**手动导入本地 mmproj** 的绑定要保留；预设/HF 自动配对的
+        // 草稿模型仍按原逻辑清理（那不是用户配置，是旧版误判）。
+        const boundProjection = model.defaultProjectionModel
+          ? this.models.find(m => m.id === model.defaultProjectionModel)
+          : undefined;
+        if (
+          boundProjection &&
+          (boundProjection.isLocal ||
+            boundProjection.origin === ModelOrigin.LOCAL)
+        ) {
+          return;
+        }
         if (model.supportsMultimodal && isDraftOnlyModel(model)) {
           const cleared = new Set(this.pendingProjectionCleanupIds);
           model.compatibleProjectionModels?.forEach(id => cleared.add(id));
@@ -808,11 +860,79 @@ class ModelStore {
     });
   };
 
+  /**
+   * 把历史上落在 cache 目录的本地模型文件搬到 App 私有持久目录。
+   *
+   * mmproj 旧版用 keepLocalCopy('cachesDirectory') 落盘，系统清理缓存后重启，
+   * removeInvalidLocalModels 会把这条 mmproj 记录整条删掉，主模型的
+   * defaultProjectionModel 就成了悬空 id —— 用户看到「绑定又没了」。
+   * 这里在删除判定之前做一次性搬迁（只复制不删原文件，失败也不动记录）。
+   */
+  private persistCachedLocalModels = async () => {
+    const cached = this.models.filter(
+      m =>
+        (m.isLocal || m.origin === ModelOrigin.LOCAL) &&
+        !m.contentUri &&
+        !!m.fullPath &&
+        /\/cache\//i.test(m.fullPath),
+    );
+    if (cached.length === 0) {
+      return;
+    }
+    const dir = `${RNFS.DocumentDirectoryPath}/models/local`;
+    try {
+      await RNFS.mkdir(dir);
+    } catch (e) {
+      console.warn('[ModelStore] 创建持久模型目录失败:', e);
+      return;
+    }
+    for (const model of cached) {
+      const src = model.fullPath!;
+      try {
+        if (!(await RNFS.exists(src))) {
+          continue;
+        }
+        const safeName = (model.filename || 'model.gguf').replace(
+          /[^\w.\-]/g,
+          '_',
+        );
+        const dest = `${dir}/${model.id}_${safeName}`;
+        if (!(await RNFS.exists(dest))) {
+          await RNFS.copyFile(src, dest);
+        }
+        const st = await RNFS.stat(dest);
+        if (Number(st.size) <= 0) {
+          continue;
+        }
+        runInAction(() => {
+          model.fullPath = dest;
+        });
+        console.log('[ModelStore] 本地模型已迁到持久目录:', {
+          id: model.id,
+          dest,
+        });
+      } catch (e) {
+        console.warn('[ModelStore] 本地模型迁移失败，保留原路径:', {
+          id: model.id,
+          e,
+        });
+      }
+    }
+  };
+
   initializeStore = async () => {
     const storedVersion = this.version || 0;
     console.log('models: ', this.models);
 
     this.healDraftVisionClassification();
+
+    // 必须先于 checkFileExists / removeInvalidLocalModels：否则缓存被清掉的
+    // mmproj 会先被判「文件不存在」而从列表里删掉，绑定就再也找不回来了。
+    try {
+      await this.persistCachedLocalModels();
+    } catch (e) {
+      console.warn('[ModelStore] 本地模型持久化迁移失败:', e);
+    }
 
     // Sync download manager with active downloads
     await downloadManager.syncWithActiveDownloads(this.models);
@@ -1284,16 +1404,19 @@ class ModelStore {
         console.log('Auto-release cancelled: app came back to foreground');
         return;
       }
-      if (
-        !this.isAutoReleaseEnabled ||
-        !this.activeModelId ||
-        this.activeModel?.origin === ModelOrigin.REMOTE
-      ) {
+      if (!this.isAutoReleaseEnabled) {
         return;
       }
-      console.log('Background timeout: Auto-releasing context');
-      this.markAutoReleased(this.activeModelId);
-      await this.releaseContext();
+      // 先释放所有「注册表」里的模型（GSV / RVC 等），再处理 LLM
+      this.autoReleasedRegistryKeys = await releaseAllAutoRelease();
+      if (
+        this.activeModelId &&
+        this.activeModel?.origin !== ModelOrigin.REMOTE
+      ) {
+        console.log('Background timeout: Auto-releasing context');
+        this.markAutoReleased(this.activeModelId);
+        await this.releaseContext();
+      }
     }, AUTO_RELEASE_DELAY_MS);
   };
 
@@ -1306,6 +1429,21 @@ class ModelStore {
     }
   };
 
+  /**
+   * 把「后台留存」偏好同步给原生（只置 wanted 标志，不启动服务）。
+   *
+   * 必须在**水合完成后、用户第一次退到后台之前**调用一次：原生拉起前台
+   * 服务靠 `onHostPause`（Activity 仍在前台的最后一刻）读 wanted，而
+   * AppState 的 'background' 回调发生在 onHostPause **之后** —— 冷启动后
+   * 直接按 Home 的话，不预置标志就会错过唯一的合法启动窗口（Android 12+
+   * 禁止从后台 startForegroundService）。
+   */
+  syncKeepAliveWanted() {
+    if (Platform.OS === 'android') {
+      NativeKeepAlive?.setWanted?.(uiStore.backgroundKeepAlive);
+    }
+  }
+
   handleAppStateChange = async (nextAppState: AppStateStatus) => {
     console.log(`App state change: ${this.appState} → ${nextAppState}`);
 
@@ -1315,6 +1453,20 @@ class ModelStore {
     ) {
       // 回到前台：取消待执行的延迟释放（若已经释放过才需要重载）
       this.cancelScheduledAutoRelease();
+      // 回到前台即停止后台保活，并恢复后台被释放的注册模型
+      if (Platform.OS === 'android') {
+        NativeKeepAlive?.stop();
+        // 为下一次退后台预置保活意愿：由「后台留存」开关决定（默认开）。
+        // 只置标志不启动服务；真正的前台服务在原生 onHostPause（前台最后
+        // 一刻）按标志拉起——从后台 startForegroundService 会被 MIUI 冻结
+        // 并触发 ForegroundServiceDidNotStartInTimeException 闪退（2026-11-05）。
+        NativeKeepAlive?.setWanted?.(uiStore.backgroundKeepAlive);
+      }
+      const releasedKeys = this.autoReleasedRegistryKeys;
+      this.autoReleasedRegistryKeys = [];
+      if (releasedKeys.length > 0) {
+        await reloadAutoRelease(releasedKeys);
+      }
       // Coming to foreground - check if we need to reload auto-released model
       await this.checkAndReloadAutoReleasedModel();
       this.probeSessionCapsIfUnanswered();
@@ -1338,10 +1490,31 @@ class ModelStore {
       // 后台停留超过 AUTO_RELEASE_DELAY_MS 才真的卸载；期间若回到前台就取消。
       if (
         this.isAutoReleaseEnabled &&
-        this.activeModelId &&
-        this.activeModel?.origin !== ModelOrigin.REMOTE
+        ((this.activeModelId &&
+          this.activeModel?.origin !== ModelOrigin.REMOTE) ||
+          hasActiveAutoRelease())
       ) {
         this.scheduleAutoRelease();
+      }
+      // 后台留存（设置 → 模型加载 → 后台留存，出厂默认开启）。
+      //
+      // 开启时**不再区分有没有加载模型**：用户要的是「不容易被系统杀掉」，
+      // 所以只要有前台服务就钉住（加载模型时进程更重，反而更需要）。
+      // 关闭时彻底不碰后台服务，通知栏也不会常驻那条静默通知。
+      //
+      // ⚠️ 2026-11-05 修复 MIUI 闪退：不把「从后台 startForegroundService」
+      // 当作唯一路径（后台进程被 MIUI 冻结 → 服务到不了 onStartCommand →
+      // ForegroundServiceDidNotStartInTimeException）。可靠启动在原生
+      // onHostPause（前台最后一刻）按 wanted 标志拉起；这里 start() 只是
+      // 非 MIUI ROM 的即时兜底，错过窗口也会被下一次 onHostPause 补上。
+      if (Platform.OS === 'android') {
+        if (uiStore.backgroundKeepAlive) {
+          NativeKeepAlive?.setWanted?.(true);
+          NativeKeepAlive?.start();
+        } else {
+          NativeKeepAlive?.setWanted?.(false);
+          NativeKeepAlive?.stop();
+        }
       }
     }
 
@@ -1442,6 +1615,13 @@ class ModelStore {
       const author = model.author || 'unknown';
       const repo = model.repo || 'unknown';
 
+      // 历史路径必须用**原样**字段拼：那是文件当初真正落盘的位置，
+      // 净化后重算会找不到老用户的模型。只有新路径做净化（预设清单
+      // 来自远端 rules CDN，字段同样属于不可信输入）。
+      const safeAuthor = sanitizeRelativePath(author, 'unknown');
+      const safeRepo = sanitizeRelativePath(repo, 'unknown');
+      const safeFilename = sanitizeRelativePath(model.filename, 'model.gguf');
+
       // Very old path (deprecated, for backwards compatibility)
       const veryOldPath = `${RNFS.DocumentDirectoryPath}/${model.filename}`;
 
@@ -1449,7 +1629,7 @@ class ModelStore {
       const oldPath = `${RNFS.DocumentDirectoryPath}/models/preset/${author}/${model.filename}`;
 
       // New path structure includes repository name
-      const newPath = `${RNFS.DocumentDirectoryPath}/models/preset/${author}/${repo}/${model.filename}`;
+      const newPath = `${RNFS.DocumentDirectoryPath}/models/preset/${safeAuthor}/${safeRepo}/${safeFilename}`;
 
       // Check if file exists at very old path first (for backwards compatibility)
       try {
@@ -1475,19 +1655,23 @@ class ModelStore {
 
     // For HF models, use author/repo/model structure with backwards compatibility
     if (model.origin === ModelOrigin.HF) {
-      const author = model.author || 'unknown';
+      // 三个字段都来自 repo 元数据（可能被伪造），落盘前逐段净化，
+      // 防止 `../` 把文件写到 models/hf 之外。
+      const author = sanitizeRelativePath(model.author, 'unknown');
 
       // Try to get repo from model, or infer from model.id, or fallback to 'unknown'
       let repo = model.repo;
       if (!repo) {
         repo = inferRepoFromModelId(model.id) || 'unknown';
       }
+      const repoDir = sanitizeRelativePath(repo, 'unknown');
+      const filename = sanitizeRelativePath(model.filename, 'model.gguf');
 
       // Old path structure (for backwards compatibility)
-      const oldPath = `${RNFS.DocumentDirectoryPath}/models/hf/${author}/${model.filename}`;
+      const oldPath = `${RNFS.DocumentDirectoryPath}/models/hf/${author}/${filename}`;
 
       // New path structure includes repository name
-      const newPath = `${RNFS.DocumentDirectoryPath}/models/hf/${author}/${repo}/${model.filename}`;
+      const newPath = `${RNFS.DocumentDirectoryPath}/models/hf/${author}/${repoDir}/${filename}`;
 
       // Check if file exists at old path (backwards compatibility)
       // This handles: existing downloads, models after reset, models after app update
@@ -1504,8 +1688,13 @@ class ModelStore {
     }
 
     // Fallback (shouldn't reach here)
-    console.error('should not reach here. model: ', model);
-    return `${RNFS.DocumentDirectoryPath}/${model.filename}`;
+    // 用 log 而非 error：这是不该发生的兜底分支，但 dev 下 console.error
+    // 会弹 LogBox 红屏，用户会误以为应用崩了。
+    console.log('should not reach here. model: ', model);
+    return `${RNFS.DocumentDirectoryPath}/${sanitizeRelativePath(
+      model.filename,
+      'model.gguf',
+    )}`;
   };
 
   /**
@@ -1675,6 +1864,23 @@ class ModelStore {
         if (model.isDownloaded) {
           return true;
         }
+        // ⚠️ 用户已绑定的 mmproj 不能整条删掉：删了之后主模型的
+        // defaultProjectionModel 会变成悬空 id，配置页显示「没有找到已绑定的
+        // mmproj 模型」，看起来就是「绑定又丢了」。保留记录（isDownloaded
+        // 已经是 false），让页面明确提示「文件缺失，请重新导入」。
+        const isBoundProjection = this.models.some(
+          m =>
+            m.id !== model.id &&
+            (m.defaultProjectionModel === model.id ||
+              (m.compatibleProjectionModels?.includes(model.id) ?? false)),
+        );
+        if (isBoundProjection) {
+          console.warn(
+            '[ModelStore] 保留已绑定的 mmproj 记录（文件缺失）:',
+            {modelId: model.id, name: model.name},
+          );
+          return true;
+        }
         // Dropping a local model is unrecoverable (there is no download URL to
         // re-fetch from), so make it visible rather than silent.
         console.warn(
@@ -1784,7 +1990,27 @@ class ModelStore {
     try {
       const destinationPath = await this.getModelFullPath(model);
       const authToken = hfStore.shouldUseToken ? hfStore.hfToken : null;
-      await downloadManager.startDownload(model, destinationPath, authToken);
+
+      // 文件其实已经完整落盘、只是 isDownloaded 状态被上次的失败回调翻成
+      // false 时，恢复状态即可，不要再把几百 MB 重下一遍。
+      // hasCompleteDownload 只在 stat 明确给出体积且达标时返回 true，
+      // 拿不准就照常走下载（宁可保守，也不能把半成品当好文件）。
+      if (
+        model.size &&
+        model.size > 0 &&
+        (await hasCompleteDownload(destinationPath, model.size))
+      ) {
+        console.log(
+          '[ModelStore] 模型文件已完整，跳过重复下载：',
+          model.id,
+        );
+        runInAction(() => {
+          model.isDownloaded = true;
+          model.progress = 100;
+        });
+      } else {
+        await downloadManager.startDownload(model, destinationPath, authToken);
+      }
 
       // For vision models, automatically download the projection model
       await this._downloadProjectionModelIfNeeded(model);
@@ -2138,6 +2364,13 @@ class ModelStore {
         // 模型（文件名里带 -v / vl 之类）会被永久钉死成「视觉模型」，
         // 用户看到的就是「两个都标成图像，而且都加载不了」。
         const archLower = (architecture || '').toLowerCase();
+        // ⚠️ 用户手动绑过 mmproj 的模型，配置已被明确确认，arch 不能作为否定依据。
+        // 纯文本 LLM + 外接 mmproj 是 llama.cpp mtmd 的合法用法，它的
+        // general.architecture 天生就是 llama / qwen2（不含 vl / vision）。
+        // 以前这里无条件清 defaultProjectionModel，导致「每次重启都要重绑」。
+        const userBoundProjection =
+          !!model.defaultProjectionModel ||
+          (model.compatibleProjectionModels?.length ?? 0) > 0;
         if (isProjectionArch(archLower)) {
           model.modelType = ModelType.PROJECTION;
           // 投影模型是「视觉能力的一环」，所以标成具备多模态能力，
@@ -2149,8 +2382,14 @@ class ModelStore {
             if (model.modelType === undefined) {
               model.modelType = ModelType.VISION;
             }
+          } else if (userBoundProjection) {
+            // 只校正「按文件名误判」的模型类型，保留用户确认过的视觉能力与绑定。
+            model.supportsMultimodal = true;
+            if (model.visionEnabled === undefined) {
+              model.visionEnabled = true;
+            }
           } else {
-            // arch 明确不是视觉 →撤销导入阶段按文件名的猜测
+            // arch 明确不是视觉、且用户没绑过 → 撤销导入阶段按文件名的猜测
             model.supportsMultimodal = false;
             model.visionEnabled = undefined;
             model.defaultProjectionModel = undefined;
@@ -2214,6 +2453,22 @@ class ModelStore {
       if (!m.isDownloaded || m.modelType === ModelType.PROJECTION) {
         return false;
       }
+      // ⚠️ 手动绑过 mmproj 的模型必须**最先**判定（要放在 !ggufMetadata
+      // 早返回之前）。以前豁免写在下面，`!m.ggufMetadata` 直接 return true，
+      // 启动时后台重读会把刚绑好的关系清掉 —— 就是「重启后要重新绑定」。
+      const userBoundProjection =
+        !!m.defaultProjectionModel ||
+        (m.compatibleProjectionModels?.length ?? 0) > 0;
+      if (userBoundProjection) {
+        // 已有元数据 → 跳过。纯文本 LLM 外接 mmproj 时 architecture 天生
+        // 不含 vision，下面的「arch 与标记不符」复核会永远命中，不跳过的话
+        // 每次启动都要重读一遍 GGUF 头。
+        // 元数据还缺 → **允许补读一次**：上下文长度、层数、内存估算都依赖
+        // ggufMetadata，一律豁免会让这些功能在已绑定模型上永久退化。
+        // 补读安全：fetchAndPersistGGUFMetadata 已加 userBoundProjection
+        // 分支，读到纯文本 arch 也会保留绑定。
+        return !m.ggufMetadata;
+      }
       if (!m.ggufMetadata) {
         return true;
       }
@@ -2227,12 +2482,7 @@ class ModelStore {
       // 本来就是合法用法（llama.cpp 的 mtmd 就是这么设计的），它的
       // architecture 天生不含 vl/vision。把这类模型重跑一遍就会把
       // 绑定关系清掉，用户看到的就是「我明明配好了，App 说没有视觉模型」。
-      const userBoundProjection =
-        !!m.defaultProjectionModel ||
-        (m.compatibleProjectionModels?.length ?? 0) > 0;
-      if (userBoundProjection) {
-        return false;
-      }
+      // （豁免已在 filter 开头统一判定，这里不再重复。）
       const arch = (m.ggufMetadata?.architecture || '').toLowerCase();
       if (!arch) {
         return false;
@@ -2368,6 +2618,42 @@ class ModelStore {
     projectionModel?: Model,
     draftModel?: Model,
   ): Promise<boolean> => {
+    // 硬拦截（最优先）：本地模型文件本身已超过手机物理内存 → 常规内存加载
+    // 绝无可能成功，只能在磁盘推理页用流式方案跑。
+    // 判定只看「文件大小 > 总内存」这一条铁线（isModelTooBigForDevice），
+    // 不叠加 KV cache / 开销等估算，避免把本来能跑的模型误判成跑不动。
+    // 多模态的 mmproj / draft 不在此列——它们单独加进来时仍走下面的软检查。
+    let tooBig = false;
+    try {
+      tooBig = await isModelTooBigForDevice(model);
+    } catch (error) {
+      console.error('Model-too-big check failed:', error);
+      tooBig = false; // 判定失败一律放行，绝不误伤
+    }
+    if (tooBig) {
+      const a = uiStore.l10n.memory.alerts;
+      const sizeText = model.size > 0 ? formatBytes(model.size, 1) : '—';
+      const message = t(a.modelTooBigMessage, {size: sizeText});
+      return new Promise<boolean>(resolve => {
+        Alert.alert(a.modelTooBigTitle, message, [
+          {
+            text: a.cancel,
+            style: 'cancel',
+            onPress: () => resolve(false),
+          },
+          {
+            text: a.goDiskInfer,
+            onPress: () => {
+              // 从可能身处 Drawer 独立页（模型页）的位置，切回主容器再开
+              // 磁盘推理页；needsBase=true 让 App 消费端先 navigate 回 MainTabs。
+              uiStore.requestMoreSub('diskInfer', true);
+              resolve(false);
+            },
+          },
+        ]);
+      });
+    }
+
     let hasMemory = true;
     try {
       hasMemory = await hasEnoughMemory(model, projectionModel, draftModel);
@@ -2384,7 +2670,10 @@ class ModelStore {
       return true; // No warning needed
     }
 
-    console.warn(
+    // 这条属于「预期内的性能提醒」，用户已经收到 Alert 提示；
+    // 用 warn 会让开发版额外弹一个黄色 LogBox 小窗，形成「莫名报错」，
+    // 因此降级为 log（不影响排查，也不遮挡界面）。
+    console.log(
       `Device performance warning for model: ${model.name} - Memory: ${hasMemoryIssue}, Capability: ${hasCapabilityIssue}`,
     );
 
@@ -3396,6 +3685,11 @@ class ModelStore {
       modelType: projByName ? ModelType.PROJECTION : undefined,
       supportsMultimodal: visionByName,
       capabilities: visionByName ? ['vision'] : undefined,
+      // 显式声明：绑定字段必须在对象创建时就是自有属性，之后靠 Proxy
+      // 动态加属性虽然当前能进 toJS 快照，但换运行时/换注解方式会静默丢。
+      defaultProjectionModel: undefined,
+      compatibleProjectionModels: undefined,
+      visionEnabled: undefined,
     };
 
     runInAction(() => {
@@ -3465,17 +3759,52 @@ class ModelStore {
       stopWords: [...(defaultSettings?.completionParams?.stop || [])],
       defaultCompletionSettings: defaultSettings.completionParams,
       completionSettings: {...defaultSettings.completionParams},
+      // 视觉绑定字段显式初始化（同上，保证是自有属性、可持久化）
+      defaultProjectionModel: undefined,
+      compatibleProjectionModels: undefined,
+      visionEnabled: undefined,
     };
 
     runInAction(() => {
       this.models.push(model);
-      this.refreshDownloadStatuses();
+      // 2026-11-20 修复「导入了没反应」：原本这里 fire-and-forget 调用
+      // refreshDownloadStatuses()，它会立刻对刚 push 的模型跑 checkFileExists。
+      // 此刻 fullPath 还是临时路径（无「所有文件访问」时是 /proc/self/fd/N），
+      // RNFS.exists 在部分 ROM 上判它不存在 → isDownloaded 被翻 false，
+      // 之后调用方复制成真实路径也不会纠正回来，模型就被磁盘推理列表的
+      // isDownloaded 过滤吞掉 = 用户看到「导入了没反应」。
+      // 新导入的文件确定存在，不需要这次全量刷新；全量校验仍由
+      // initializeStore 等在其他时机统一执行。
     });
 
     const observableModel = this.models.find(m => m.id === model.id);
     if (observableModel) {
       await this.fetchAndPersistGGUFMetadata(observableModel);
     }
+  };
+
+  /**
+   * 2026-11-20「导入了没反应」修复的落定步骤。
+   *
+   * 调用方（磁盘推理 importLocal）把 content:// 解析/复制成子进程可读的
+   * 真实路径后，用它一次性把 fullPath / size / isDownloaded 写回 observable。
+   * 放在 action 里保证 MobX 立即刷新列表；isDownloaded 必须为 true，
+   * 否则会被 DiskInferScreen 的 localModels 过滤吞掉（表现为导入无反应）。
+   */
+  confirmLocalModelReady = (
+    id: string,
+    fullPath: string,
+    size?: number,
+  ) => {
+    runInAction(() => {
+      const model = this.models.find(m => m.id === id);
+      if (!model) return;
+      model.fullPath = fullPath;
+      if (typeof size === 'number' && size > 0) {
+        model.size = size;
+      }
+      model.isDownloaded = true;
+    });
   };
 
   /**
@@ -3521,6 +3850,10 @@ class ModelStore {
       stopWords: [...(defaultSettings?.completionParams?.stop || [])],
       defaultCompletionSettings: defaultSettings.completionParams,
       completionSettings: {...defaultSettings.completionParams},
+      // 视觉绑定字段显式初始化（同上，保证是自有属性、可持久化）
+      defaultProjectionModel: undefined,
+      compatibleProjectionModels: undefined,
+      visionEnabled: undefined,
     };
 
     runInAction(() => {
@@ -4500,13 +4833,17 @@ class ModelStore {
     //   · llama.cpp 的 mtmd 也打不开 → Failed to initialize multimodal context
     // 结果是「校验：不是投影模型」「加载：视觉初始化失败」两头都挂。
     //
-    // 用 keepLocalCopy 在原生层流式复制到 cachesDirectory，拿到真实路径后再
-    // 探测 GGUF 头、再入库。代价是多占一份 mmproj 的空间，但这是唯一能用的路。
+    // 用 keepLocalCopy 在原生层流式复制到 **documentDirectory**（App 私有
+    // files 目录，持久），拿到真实路径后再探测 GGUF 头、再入库。
+    // ⚠️ 以前用 cachesDirectory：系统清理缓存 / 重启后文件没了，
+    // removeInvalidLocalModels 会把这条 mmproj 记录删掉，主模型的
+    // defaultProjectionModel 就变成悬空 id —— 表现为「绑定又没了」。
+    // 代价是多占一份 mmproj 的空间，但这是唯一能用的路。
     let localPath: string | undefined;
     try {
       const [copy] = await keepLocalCopy({
         files: [{uri: file.uri, fileName: `mmproj-${Date.now()}.gguf`}],
-        destination: 'cachesDirectory',
+        destination: 'documentDirectory',
       });
       if (copy.status === 'success' && copy.localUri) {
         localPath = copy.localUri.startsWith('file://')

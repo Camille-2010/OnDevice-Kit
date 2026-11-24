@@ -22,6 +22,14 @@ const config = {
     blockList: [
       /\.tmpdir([\\/]|$)/,
       /[\\/]\.[^\\/]+\.\d+\.[0-9a-fA-F-]+\.tmp$/,
+      // PoC 工具链：poc/rvc-export 里有 python venv（几千个文件）与
+      // 几百 MB 模型，Metro 全量爬取会超时/崩溃，与 RN 代码无关
+      /poc[\\/]rvc-export[\\/]venv([\\/]|$)/,
+      /poc[\\/]rvc-export[\\/]models([\\/]|$)/,
+      /poc[\\/]rvc-export[\\/]RVC-WebUI([\\/]|$)/,
+      /poc[\\/]rvc-export[\\/]checkpoints([\\/]|$)/,
+      // gradle 中间产物目录会被构建创建/删除，watch 到会 ENOENT
+      /android[\\/]app[\\/]build([\\/]|$)/,
     ],
   },
   transformer: {

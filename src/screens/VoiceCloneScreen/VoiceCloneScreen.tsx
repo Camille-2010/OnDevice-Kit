@@ -7,7 +7,7 @@ import {observer} from 'mobx-react';
 import {useTheme} from '../../hooks';
 import {Entrance} from '../../components/Entrance';
 import {SectionLabel} from '../../components/SectionLabel';
-import {cardRadius, glassButton, buttonRing} from '../../theme/cards';
+import {cardRadius, glassButton} from '../../theme/cards';
 import {ttsStore} from '../../store/TTSStore';
 import {uiStore} from '../../store';
 import {gptSovitsStore} from '../../store/GptSovitsStore';
@@ -53,19 +53,6 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
     const glassBtnFilled = glassButton(theme, 'filled');
     // 玻璃底上的主操作用主色文字（Paper contained 的实底被玻璃底覆盖）
     const glassBtnText = theme.colors.primary;
-    // 选中的选项 = 蓝色玻璃底 + 白字（非玻璃风格下回落成 Paper 默认蓝实底 + 白字）
-    const isGlass = uiStore.themeStyle === 'liquid-glass';
-    const glassBtnActive = isGlass
-      ? {
-          backgroundColor: theme.dark
-            ? 'rgba(59, 130, 246, 0.55)'
-            : 'rgba(59, 130, 246, 0.62)',
-          borderWidth: 1,
-          borderColor: buttonRing(theme),
-        }
-      : {};
-    const activeText = isGlass ? '#FFFFFF' : undefined;
-
     const [text, setText] = useState('');
     const [mode, setMode] = useState<Mode>('cloud');
 
@@ -151,22 +138,33 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
               ).map(([key, label]) => {
                 const active = mode === key;
                 return (
-                  <Button
+                  <SurfaceCard
                     key={key}
-                    mode={active ? 'contained' : 'outlined'}
-                    compact
-                    style={[
-                      styles.modeBtn,
-                      active ? glassBtnActive : glassBtnOutlined,
-                    ]}
-                    labelStyle={styles.modeBtnLabel}
-                    textColor={active ? activeText : undefined}
+                    forceFrosted
+                    blur
+                    blurAmount={12}
+                    blurRounds={2}
+                    radius={18}
+                    rimWidth={active ? 1.6 : 0.8}
+                    tint={active ? theme.colors.secondary : undefined}
+                    tintOpacity={active ? 0.42 : undefined}
+                    style={styles.modeBtn}
+                    contentStyle={styles.modeBtnInner}
                     onPress={() => {
                       onStop();
                       setMode(key);
                     }}>
-                    {label}
-                  </Button>
+                    <Text
+                      style={[
+                        styles.modeBtnLabel,
+                        active && {
+                          color: '#000000',
+                          fontWeight: '700',
+                        },
+                      ]}>
+                      {label}
+                    </Text>
+                  </SurfaceCard>
                 );
               })}
             </View>
@@ -362,8 +360,8 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
                 <SectionLabel title="音色" style={styles.sectionLabel} />
                 <SurfaceCard paper elevation={0} style={styles.card}>
                   <Card.Content>
-                    <View style={styles.rowBetween}>
-                      <View style={styles.flex1}>
+                    <View style={styles.voiceRow}>
+                      <View style={styles.voiceInfo}>
                         <Text style={styles.valueName} numberOfLines={1}>
                           {voice ? voice.name : '还没有选择音色'}
                         </Text>
@@ -375,40 +373,42 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
                                   : voice.engine.charAt(0).toUpperCase() +
                                     voice.engine.slice(1)
                               }${voice.language ? ` · ${voice.language}` : ''}`
-                            : '点右边「更换」挑一个，系统音色开箱即用'}
+                            : '点「更换」挑一个，系统音色开箱即用'}
                         </Text>
                       </View>
-                      <Button
-                        mode="outlined"
-                        compact
-                        style={[styles.smallBtn, glassBtnOutlined]}
-                        labelStyle={styles.smallBtnLabel}
-                        onPress={() => ttsStore.openSetupSheet()}>
-                        更换
-                      </Button>
+                      <View style={styles.voiceActions}>
+                        {voice ? (
+                          <Button
+                            mode="outlined"
+                            compact
+                            loading={previewing && previewPreparing}
+                            icon={previewing ? 'stop' : 'play'}
+                            style={[styles.smallBtn, glassBtnOutlined]}
+                            labelStyle={styles.smallBtnLabel}
+                            onPress={() => {
+                              if (previewing) {
+                                onStop();
+                              } else {
+                                ttsStore.preview(voice).catch(() => {});
+                              }
+                            }}>
+                            {previewing
+                              ? previewPreparing
+                                ? '加载中…'
+                                : '停止'
+                              : '试听'}
+                          </Button>
+                        ) : null}
+                        <Button
+                          mode="outlined"
+                          compact
+                          style={[styles.smallBtn, glassBtnOutlined]}
+                          labelStyle={styles.smallBtnLabel}
+                          onPress={() => ttsStore.openSetupSheet()}>
+                          更换
+                        </Button>
+                      </View>
                     </View>
-                    {voice ? (
-                      <Button
-                        mode="text"
-                        compact
-                        loading={previewing && previewPreparing}
-                        icon={previewing ? 'stop' : 'play'}
-                        style={[styles.previewBtn, glassBtnOutlined]}
-                        labelStyle={styles.previewBtnLabel}
-                        onPress={() => {
-                          if (previewing) {
-                            onStop();
-                          } else {
-                            ttsStore.preview(voice).catch(() => {});
-                          }
-                        }}>
-                        {previewing
-                          ? previewPreparing
-                            ? '正在加载音色…'
-                            : '停止试听'
-                          : '试听这个音色'}
-                      </Button>
-                    ) : null}
                   </Card.Content>
                 </SurfaceCard>
               </Entrance>
@@ -567,7 +567,13 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onSurfaceVariant,
     },
     chipWrap: {flexDirection: 'row', gap: 10},
-    modeBtn: {borderRadius: 999},
+    modeBtn: {borderRadius: 17},
+    modeBtnInner: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     modeBtnLabel: {fontSize: 13},
     card: {borderRadius: cardRadius(), backgroundColor: theme.colors.surface},
     rowBetween: {flexDirection: 'row', alignItems: 'center', gap: 10},
@@ -589,6 +595,10 @@ const createStyles = (theme: Theme) =>
       marginBottom: 8,
     },
     flex1: {flex: 1, flexShrink: 1},
+    voiceRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
+    voiceInfo: {flex: 1, minWidth: 0},
+    voiceActions: {flexDirection: 'row', alignItems: 'center', gap: 6},
+    voiceHeader: {marginBottom: 4},
     valueName: {fontSize: 15, fontWeight: '700', color: theme.colors.onSurface},
     valueMeta: {
       fontSize: 12,
@@ -622,7 +632,7 @@ const createStyles = (theme: Theme) =>
     textAreaText: {fontSize: 13, color: theme.colors.onSurface},
     smallBtn: {borderRadius: 999},
     smallBtnLabel: {fontSize: 13},
-    previewBtn: {alignSelf: 'flex-start', marginTop: 6, marginLeft: -8},
+    previewBtn: {alignSelf: 'flex-start', marginTop: 6, marginBottom: 2},
     previewBtnLabel: {fontSize: 13},
     statusText: {
       fontSize: 13,

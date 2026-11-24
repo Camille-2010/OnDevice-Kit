@@ -23,11 +23,27 @@ export class CalculateEngine implements TalentEngine {
           'expression argument is required and must be a non-empty string',
       };
     }
+    // evaluate 是同步求值,跑在 JS 线程上——模型给出
+    // 超长/深嵌套表达式会长时间阻塞 JS 线程(App 级 DoS,LLM10)。
+    // 300 字符足够任何合理算式;深层括号的解析递归也随之受限。
+    if (expression.length > 300) {
+      return {
+        type: 'error',
+        summary: 'calculate: expression too long (max 300 chars)',
+        errorMessage: 'expression too long (max 300 chars)',
+      };
+    }
 
     try {
       const result = this.parser.evaluate(expression);
-      const precision =
-        typeof args.precision === 'number' ? args.precision : 10;
+      // toPrecision 的入参必须在 1..100 之间，否则直接 RangeError。
+      // precision 来自模型输出，必须夹紧——否则一个瞎填的值就会把
+      // 一次正常的计算变成报错。
+      const rawPrecision =
+        typeof args.precision === 'number' && Number.isFinite(args.precision)
+          ? args.precision
+          : 10;
+      const precision = Math.min(21, Math.max(1, Math.trunc(rawPrecision)));
       const formatted =
         typeof result === 'number'
           ? parseFloat(result.toPrecision(precision)).toString()

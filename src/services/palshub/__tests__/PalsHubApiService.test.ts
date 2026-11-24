@@ -11,6 +11,7 @@ describe('PalsHubApiService', () => {
   it('throws when PALSHUB_API_BASE_URL is not configured', async () => {
     jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: undefined}));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       getAuthHeaders: jest.fn().mockResolvedValue({}),
     }));
 
@@ -25,6 +26,7 @@ describe('PalsHubApiService', () => {
   it('builds correct URL and maps response in getPals', async () => {
     jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: 'https://api.test'}));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       getAuthHeaders: jest.fn().mockResolvedValue({}),
     }));
 
@@ -67,6 +69,7 @@ describe('PalsHubApiService', () => {
   it('enforces auth guards for getLibrary', async () => {
     jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: 'https://api.test'}));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       getAuthHeaders: jest.fn().mockResolvedValue({}),
     }));
 
@@ -83,6 +86,7 @@ describe('PalsHubApiService', () => {
     jest.resetModules();
     jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: 'https://api.test'}));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       getAuthHeaders: jest.fn().mockResolvedValue({}),
     }));
     jest.doMock('../AuthService', () => ({
@@ -106,6 +110,7 @@ describe('PalsHubApiService', () => {
         authService: {user: null, session: null},
       }));
       jest.doMock('../supabase', () => ({
+        pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
         getAuthHeaders: jest.fn().mockResolvedValue({}),
       }));
       const {palsHubApiService} = require('../PalsHubApiService');
@@ -440,6 +445,7 @@ describe('PalsHubApiService', () => {
       jest.resetModules();
       jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: 'https://api.test'}));
       jest.doMock('../supabase', () => ({
+        pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
         getAuthHeaders: jest.fn().mockResolvedValue({}),
       }));
       return require('../PalsHubApiService').palsHubApiService;
@@ -482,6 +488,7 @@ describe('PalsHubApiService', () => {
     jest.resetModules();
     jest.doMock('@env', () => ({PALSHUB_API_BASE_URL: 'https://api.test'}));
     jest.doMock('../supabase', () => ({
+      pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
       getAuthHeaders: jest.fn().mockResolvedValue({Authorization: 'Bearer t'}),
     }));
     // @ts-ignore

@@ -102,6 +102,17 @@ export interface Engine {
     waitFor?: Promise<void>,
     opts?: StreamingOptions,
   ): StreamingHandle;
+  /**
+   * 静音合成：完整合成但不播放，返回 PCM —— 供自定义音色生成
+   * （文字 → 中间语音 → RVC 换音色）取中间音频。
+   * 只有无播放能力的神经引擎实现（kokoro/supertonic，OnDevKit patch）；
+   * 未实现的引擎（system/kitten）不声明此方法。
+   */
+  synthesizeSilent?(
+    input: string | {phonemes: string},
+    voice: Voice,
+    opts?: {speed?: number},
+  ): Promise<{samples: Float32Array; sampleRate: number}>;
   /** Stop any in-flight playback. Safe to call when idle. */
   stop(): Promise<void>;
 }

@@ -52,7 +52,7 @@ describe('BenchmarkScreen', () => {
       modelStore.isContextLoading = true;
       modelStore.loadingModel = modelStore.models[0];
 
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Verify loading indicator is shown
       expect(getByTestId('loading-indicator-model-init')).toBeDefined();
@@ -66,7 +66,7 @@ describe('BenchmarkScreen', () => {
       modelStore.isContextLoading = true;
       modelStore.loadingModel = modelStore.models[0];
 
-      const {getByTestId, queryByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId, queryByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
       expect(getByTestId('loading-indicator-model-init')).toBeDefined();
 
       // Complete loading
@@ -85,7 +85,7 @@ describe('BenchmarkScreen', () => {
     });
 
     it('should show model selector with available models', () => {
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Open model selector
       fireEvent.press(getByText('Select Model'));
@@ -100,7 +100,7 @@ describe('BenchmarkScreen', () => {
       const originalModels = modelStore.models;
       modelStore.models = [];
 
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Open model selector
       fireEvent.press(getByText('Select Model'));
@@ -113,7 +113,7 @@ describe('BenchmarkScreen', () => {
     });
 
     it('should initialize model when selected', async () => {
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
       const modelToSelect = modelStore.availableModels[0];
 
       // Open model selector and select a model
@@ -127,7 +127,7 @@ describe('BenchmarkScreen', () => {
 
   describe('Benchmark Execution', () => {
     it('handles submission of benchmark results', async () => {
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       const submitButton = getByTestId('submit-benchmark-button');
       fireEvent.press(submitButton);
@@ -150,7 +150,7 @@ describe('BenchmarkScreen', () => {
       modelStore.activeModelId = modelStore.models[0].id;
       modelStore.context = new LlamaContext(mockLlamaContextParams);
 
-      const {getByText, getByTestId} = render(<BenchmarkScreen />);
+      const {getByText, getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Start benchmark
       fireEvent.press(getByTestId('start-test-button'));
@@ -162,7 +162,7 @@ describe('BenchmarkScreen', () => {
     it('should disable start button during benchmark execution', async () => {
       modelStore.activeModelId = modelStore.models[0].id;
       modelStore.context = new LlamaContext(mockLlamaContextParams);
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
       const startButton = getByTestId('start-test-button');
 
       // Start benchmark
@@ -189,7 +189,7 @@ describe('BenchmarkScreen', () => {
       };
       benchmarkStore.results = [result];
 
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Verify memory usage display
       expect(getByText('Peak Memory')).toBeDefined();
@@ -203,7 +203,7 @@ describe('BenchmarkScreen', () => {
       modelStore.activeModelId = modelStore.models[0].id;
       modelStore.context = new LlamaContext(mockLlamaContextParams);
 
-      const {getByText, getByTestId} = render(<BenchmarkScreen />);
+      const {getByText, getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Open advanced settings
       fireEvent.press(getByTestId('advanced-settings-button'));
@@ -226,12 +226,12 @@ describe('BenchmarkScreen', () => {
 
   describe('Device Info Integration', () => {
     it('renders device info card', () => {
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
       expect(getByText('Device Information')).toBeDefined();
     });
 
     it('should include device info in benchmark submission', async () => {
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Wait for device info to be collected
       await waitFor(() => {
@@ -271,9 +271,7 @@ describe('BenchmarkScreen', () => {
       // Force to show confirm dialog
       uiStore.benchmarkShareDialog.shouldShow = true;
 
-      const {getByTestId, queryByTestId, getAllByTestId} = render(
-        <BenchmarkScreen />,
-      );
+      const {getByTestId, queryByTestId, getAllByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Trigger share
       const submitButton = getAllByTestId('submit-benchmark-button')[0];
@@ -336,9 +334,7 @@ describe('BenchmarkScreen', () => {
         cloneDeep(mockResult),
       ];
       uiStore.benchmarkShareDialog.shouldShow = true;
-      const {getByTestId, queryByTestId, getAllByTestId} = render(
-        <BenchmarkScreen />,
-      );
+      const {getByTestId, queryByTestId, getAllByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Trigger share
       const submitButton = getAllByTestId('submit-benchmark-button')[0];
@@ -383,7 +379,7 @@ describe('BenchmarkScreen', () => {
     });
 
     it('should show raw data in share dialog', async () => {
-      const {getByTestId, getByText} = render(<BenchmarkScreen />);
+      const {getByTestId, getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Trigger share
       const submitButton = getByTestId('submit-benchmark-button');
@@ -409,7 +405,7 @@ describe('BenchmarkScreen', () => {
   describe('Result Management', () => {
     it('renders benchmark results when available', async () => {
       benchmarkStore.results = [mockResult];
-      const {getByText} = render(<BenchmarkScreen />);
+      const {getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       await waitFor(() => {
         expect(getByText('Test Results')).toBeDefined();
@@ -421,7 +417,7 @@ describe('BenchmarkScreen', () => {
       // Add results to store
       benchmarkStore.results = [mockResult, mockSubmittedResult];
 
-      const {getAllByTestId, getAllByText} = render(<BenchmarkScreen />);
+      const {getAllByTestId, getAllByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Delete first result
       const deleteButtons = getAllByTestId('delete-result-button');
@@ -441,7 +437,7 @@ describe('BenchmarkScreen', () => {
       // Add results to store
       benchmarkStore.results = [mockResult];
 
-      const {getAllByTestId, getByText} = render(<BenchmarkScreen />);
+      const {getAllByTestId, getByText} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Attempt to delete result
       const deleteButtons = getAllByTestId('delete-result-button');
@@ -456,7 +452,7 @@ describe('BenchmarkScreen', () => {
 
     it('allows clearing all results after confirmation', async () => {
       benchmarkStore.results = [mockResult];
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Click clear all button
       const clearButton = getByTestId('clear-all-button');
@@ -473,7 +469,7 @@ describe('BenchmarkScreen', () => {
       // Add results to store
       benchmarkStore.results = [mockResult, mockSubmittedResult];
 
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Clear all results
       const clearAllButton = getByTestId('clear-all-button');
@@ -489,7 +485,7 @@ describe('BenchmarkScreen', () => {
 
     it('keeps results if clear all is cancelled', async () => {
       benchmarkStore.results = [mockResult];
-      const {getByTestId} = render(<BenchmarkScreen />);
+      const {getByTestId} = render(<BenchmarkScreen />, {withNavigation: true});
 
       // Click clear all button
       const clearButton = getByTestId('clear-all-button');

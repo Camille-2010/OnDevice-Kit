@@ -8,8 +8,10 @@ import {
   Alert,
   ScrollView,
   Image,
+  StyleSheet,
 } from 'react-native';
 import {launchCamera, launchImageLibrary} from 'react-native-image-picker';
+import {ensurePhotoPermission} from '../../utils/androidPermission';
 import {useCameraPermission} from 'react-native-vision-camera';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 
@@ -18,14 +20,25 @@ import {IconButton, Text, Snackbar} from 'react-native-paper';
 
 import {hasVideoCapability} from '../../utils/pal-capabilities';
 
-import {VideoRecorderIcon, PlusIcon, AtomIcon} from '../../assets/icons';
+import {
+  VideoRecorderIcon,
+  PlusIcon,
+  AtomIcon,
+  GlobeIcon,
+} from '../../assets/icons';
 
 import {useTheme} from '../../hooks';
+import {solidCardMode, solidInsetBg, solidOutline} from '../../theme/cards';
 import {SurfaceCard} from '../GlassSurface';
 
 import {createStyles} from './styles';
 
-import {chatSessionStore, modelStore, palStore} from '../../store';
+import {
+  chatSessionStore,
+  modelStore,
+  palStore,
+  searchProviderStore,
+} from '../../store';
 
 import {MessageType} from '../../utils/types';
 import {L10nContext, UserContext} from '../../utils';
@@ -36,6 +49,9 @@ import {
 } from '../../utils/imageStorage';
 
 import {SendButton, StopButton, Menu, VoiceChip} from '..';
+// 直接从模块文件引入 Dialog：经 components 桶文件转一圈在单测环境会解析成
+// undefined（桶内 ChatInput ↔ Dialog 的加载顺序问题），真机与测试都受影响。
+import {Dialog} from '../Dialog';
 import {motionSpring} from '../../utils/disableMotion';
 
 export interface ChatInputTopLevelProps {
@@ -146,6 +162,19 @@ export const ChatInput = observer(
     const user = React.useContext(UserContext);
     const inputRef = React.useRef<TextInput>(null);
     const editBarHeight = React.useRef(new Animated.Value(0)).current;
+    // 「模型未加载」提示的自动隐藏定时器：卸载时清掉，避免在已卸载的
+    // 组件上 setState。
+    const modelWarningTimer = React.useRef<ReturnType<
+      typeof setTimeout
+    > | null>(null);
+    React.useEffect(
+      () => () => {
+        if (modelWarningTimer.current) {
+          clearTimeout(modelWarningTimer.current);
+        }
+      },
+      [],
+    );
     const activePalId = chatSessionStore.activePalId;
     const currentActivePal = palStore.pals.find(pal => pal.id === activePalId);
 
@@ -168,9 +197,20 @@ export const ChatInput = observer(
     const [noVisionVisible, setNoVisionVisible] = React.useState(false);
     // State for showing "model not loaded" helper text
     const [showModelWarning, setShowModelWarning] = React.useState(false);
+    // 联网搜索不可靠声明弹窗：每次从关到开都会先弹一次，确认后才真正开启
+    const [webSearchDialogVisible, setWebSearchDialogVisible] =
+      React.useState(false);
     const isEditMode = chatSessionStore.isEditMode;
 
     const styles = createStyles({theme, isEditMode});
+
+    /**
+     * 实底模式（MIUIX 关磨砂，浅色深色通用）：输入框不再走玻璃。
+     * tintOpacity 会被 SurfaceCard 当成「显式玻璃标记」，若继续传，
+     * 半透明输入框压在纯白卡片 / 近白页面底上就糊成一片。
+     * 改成内嵌色实底 + 发丝描边，和卡片拉开一档层次。
+     */
+    const solidInput = solidCardMode();
 
     // For camera input, use promptText if provided
     const isVideoCapable =
@@ -209,6 +249,24 @@ export const ChatInput = observer(
       }
     };
 
+    // 联网搜索胶囊：关闭 → 直接开；开启 → 每次都先弹「不可靠」声明，
+    // 用户确认后才真正打开（声明同时承担联网知情同意，见 searchProviderStore）。
+    const handleWebSearchTogglePress = () => {
+      if (chatSessionStore.chatWebSearchEnabled) {
+        chatSessionStore.setChatWebSearchEnabled(false);
+        return;
+      }
+      setWebSearchDialogVisible(true);
+    };
+
+    const handleWebSearchConfirm = () => {
+      setWebSearchDialogVisible(false);
+      // 同意声明 = 联网知情同意（DuckDuckGo 免密钥即可用；需要 Key 的
+      // 供应商在 设置 → 联网搜索 里配置）。
+      searchProviderStore.setConsent(true);
+      chatSessionStore.setChatWebSearchEnabled(true);
+    };
+
     const handleSend = () => {
       const trimmedValue = value.trim();
       if (trimmedValue) {
@@ -221,8 +279,14 @@ export const ChatInput = observer(
           );
           // Show warning helper text
           setShowModelWarning(true);
-          // Auto-hide after 3 seconds
-          setTimeout(() => setShowModelWarning(false), 3000);
+          // Auto-hide after 3 seconds（重复触发时先清掉上一个定时器）
+          if (modelWarningTimer.current) {
+            clearTimeout(modelWarningTimer.current);
+          }
+          modelWarningTimer.current = setTimeout(
+            () => setShowModelWarning(false),
+            3000,
+          );
           return;
         }
 
@@ -267,7 +331,7 @@ export const ChatInput = observer(
         const result = await launchCamera({
           mediaType: 'photo',
           quality: 0.8,
-          // ⚠️ 必须限边长：相机原图动辄 4000×3000（旗舰机甚至 5000 万像素），
+          // 必须限边长：相机原图动辄 4000×3000（旗舰机甚至 5000 万像素），
           // mtmd 在手机上编码这么大的图要几十秒到几分钟，而预填充期间一个 token
           // 都不会产出 → 触发 AgentRunner 的看门狗，用户看到的就是「生成失败: 识别超时」。
           // 768 与主流聊天应用一致：识别内容够用，视觉编码量比 1024 少约 44%。
@@ -287,7 +351,7 @@ export const ChatInput = observer(
           result.assets.length > 0 &&
           result.assets[0].uri
         ) {
-          // ⚠️ 必须转存：相机返回的 content:// 原生层（mtmd / llama.rn）读不了，
+          // 必须转存：相机返回的 content:// 原生层（mtmd / llama.rn）读不了，
           // 直接透传的结果就是「图选了但识别不了」。转存到私有目录后返回
           // file:// 路径，原生层和 RNFS 都能正常读取。
           const localUri = await persistPickedImage(result.assets[0].uri);
@@ -309,6 +373,9 @@ export const ChatInput = observer(
 
     // Handle selecting images from the gallery
     const handleSelectImages = async () => {
+      if (!(await ensurePhotoPermission())) {
+        return;
+      }
       try {
         // Disable auto-release during gallery operation
         // this is only needed on Android.
@@ -318,7 +385,7 @@ export const ChatInput = observer(
           mediaType: 'photo',
           selectionLimit: 5, // Allow multiple images
           quality: 0.8,
-          // ⚠️ 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
+          // 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
           // 在手机上要几十秒到几分钟 → 触发看门狗。768 与主流应用一致，
           // 识别内容够用，编码量比 1024 少约 44%；多选时 5 张也可控。
           maxWidth: 768,
@@ -331,7 +398,7 @@ export const ChatInput = observer(
             .map(asset => asset.uri as string);
 
           if (rawUris.length > 0) {
-            // ⚠️ 相册返回的同样是 content://，必须转存成 file:// 才能被
+            // 相册返回的同样是 content://，必须转存成 file:// 才能被
             // mtmd 读取。转存失败会抛错，由下面的 catch 给出明确提示，
             // 不会把坏路径静默塞进消息里。
             const localUris = await persistPickedImages(rawUris);
@@ -407,8 +474,19 @@ export const ChatInput = observer(
           输入框本体走玻璃：原本只有 borderRadius + overflow，没有底色，
           在玻璃风格下几乎看不出质感。SurfaceCard 会剥掉 backgroundColor
           换成真玻璃（带边缘高光），非玻璃风格仍渲染成原来的普通 View。
+          实底模式例外：撤掉 tintOpacity 让它回落成实底，用内嵌色 + 描边
+          和卡片分层（见上方 solidInput）。
         */}
-        <SurfaceCard style={styles.inputContainer} tintOpacity={0.55}>
+        <SurfaceCard
+          style={[
+            styles.inputContainer,
+            solidInput && {
+              backgroundColor: solidInsetBg(theme),
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: solidOutline(theme),
+            },
+          ]}
+          tintOpacity={solidInput ? undefined : 0.55}>
           {/* 模型无视觉能力时点 + 的提示。比把按钮置灰友好得多。 */}
           <Snackbar
             testID="no-vision-hint"
@@ -627,6 +705,44 @@ export const ChatInput = observer(
                   </Text>
                 </TouchableOpacity>
               )}
+
+              {/* 联网搜索胶囊：开启后本会话的消息允许 web_search / read_url
+                  工具（本地模型走 agent 工具循环；云端模型先搜后答）。
+                  每次从关到开都会先弹不可靠声明。样式与「思考」胶囊同款。 */}
+              {!isCameraActive && (
+                <TouchableOpacity
+                  testID="web-search-toggle"
+                  style={[
+                    styles.thinkingToggleLeft,
+                    chatSessionStore.chatWebSearchEnabled && {
+                      backgroundColor: onSurfaceColor,
+                    },
+                    {borderColor: onSurfaceColorVariant},
+                  ]}
+                  onPress={handleWebSearchTogglePress}
+                  accessibilityRole="button"
+                  accessibilityLabel="联网搜索">
+                  <GlobeIcon
+                    width={14}
+                    height={14}
+                    stroke={
+                      chatSessionStore.chatWebSearchEnabled
+                        ? inputBackgroundColor
+                        : onSurfaceColorVariant
+                    }
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.thinkingToggleText,
+                      chatSessionStore.chatWebSearchEnabled
+                        ? {color: inputBackgroundColor}
+                        : {color: onSurfaceColorVariant},
+                    ]}>
+                    联网
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Right Controls */}
@@ -680,6 +796,28 @@ export const ChatInput = observer(
             </View>
           </View>
         </SurfaceCard>
+
+        {/* 联网搜索不可靠声明：每次从关到开都会弹出（强提示） */}
+        <Dialog
+          testID="web-search-disclaimer"
+          visible={webSearchDialogVisible}
+          onDismiss={() => setWebSearchDialogVisible(false)}
+          title="联网搜索（实验性）"
+          actions={[
+            {
+              label: '取消',
+              onPress: () => setWebSearchDialogVisible(false),
+            },
+            {
+              label: '仍要开启',
+              mode: 'contained',
+              onPress: handleWebSearchConfirm,
+            },
+          ]}>
+          <Text style={styles.webSearchDisclaimerText}>
+            联网搜索并不可靠，结果经常过时或错误，回答基本上给不出正确答案，仅供尝鲜。
+          </Text>
+        </Dialog>
       </View>
     );
   },

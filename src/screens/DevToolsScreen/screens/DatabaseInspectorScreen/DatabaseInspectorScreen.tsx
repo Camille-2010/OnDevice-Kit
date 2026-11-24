@@ -5,11 +5,14 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
 } from 'react-native';
+// edges 是 react-native-safe-area-context 的 API，RN 自带的 SafeAreaView
+// 不认这个 prop（TS2769）。这里只用来做底部让位，直接换正确来源。
+import {SafeAreaView} from 'react-native-safe-area-context';
 import {Card} from 'react-native-paper';
 import {GlassButton as Button} from '../../../../components/GlassButton';
+import {SubHeader} from '../../../../components/SubHeader';
 import {database} from '../../../../database';
 import {chatSessionRepository} from '../../../../repositories/ChatSessionRepository';
 import {palRepository} from '../../../../repositories/PalRepository';
@@ -363,15 +366,11 @@ const DatabaseInspectorScreen = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Database Inspector</Text>
-        <TouchableOpacity
-          style={styles.closeButton}
-          onPress={() => navigation.goBack()}>
-          <Text style={styles.closeButtonText}>Close</Text>
-        </TouchableOpacity>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      <SubHeader
+        title="数据库查看器"
+        onBack={() => navigation.goBack()}
+      />
       <ScrollView style={styles.content}>
         {selectedRecord
           ? renderRecordDetails()
@@ -386,7 +385,7 @@ const DatabaseInspectorScreen = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: 'transparent',
   },
   header: {
     flexDirection: 'row',

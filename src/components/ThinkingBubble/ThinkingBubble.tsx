@@ -20,6 +20,7 @@ import {SurfaceCard} from '../GlassSurface';
 import {L10nContext} from '../../utils';
 
 import {createStyles} from './styles';
+import {BEZIER, TRANSITION} from '../../theme/motion';
 
 // Enable LayoutAnimation for Android
 if (
@@ -94,24 +95,25 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
     setIsAnimating(true);
 
     if (isCollapsingTransition) {
-      // When collapsing, use a spring animation with bounce
+      /**
+       * 原来 create/update/delete 全是 Types.spring +
+       * springDamping 0.7（注释直写 "Less damping for more bounce"），
+       * 折叠时整块内容会弹过头再收回。按 BAVoice 的 DampingRatioNoBouncy
+       * 换成无过冲的标准曲线，时长用 M3 官方 Exit = 200ms。
+       */
       LayoutAnimation.configureNext(
         {
-          duration: 450, // Longer duration
+          duration: TRANSITION.exit,
           create: {
-            type: LayoutAnimation.Types.spring,
+            type: LayoutAnimation.Types.easeInEaseOut,
             property: LayoutAnimation.Properties.opacity,
-            springDamping: 0.7, // Less damping for more bounce
           },
           update: {
-            type: LayoutAnimation.Types.spring, // Bring back the spring for collapse
-            springDamping: 0.7, // Less damping for more bounce
-            initialVelocity: 0.5, // Higher initial velocity for more spring effect
+            type: LayoutAnimation.Types.easeInEaseOut,
           },
           delete: {
-            type: LayoutAnimation.Types.spring,
+            type: LayoutAnimation.Types.easeInEaseOut,
             property: LayoutAnimation.Properties.opacity,
-            springDamping: 0.7,
           },
         },
         () => {
@@ -123,19 +125,16 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
         },
       );
     } else {
-      // When expanding, use a slower, more gradual animation
+      // 展开：M3 EmphasizedDecelerate 档 400ms，无过冲
       LayoutAnimation.configureNext(
         {
-          duration: 500, // Much longer duration for smoother expansion
+          duration: TRANSITION.subPage,
           create: {
             type: LayoutAnimation.Types.easeInEaseOut,
             property: LayoutAnimation.Properties.opacity,
-            //delay: 100, // Delay creation slightly
           },
           update: {
-            type: LayoutAnimation.Types.spring,
-            springDamping: 0.85, // Higher damping for less bounce
-            initialVelocity: 0.3, // Lower initial velocity for gentler start
+            type: LayoutAnimation.Types.easeInEaseOut,
           },
         },
         // Add completion callback
@@ -171,11 +170,14 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
     const isCollapsingRotation = toValue === 0;
 
     if (isCollapsingRotation) {
-      // Use spring animation for collapsing to match the layout spring
-      Animated.spring(chevronRotation, {
+      // 原来是 friction:8 / tension:40 的欠阻尼 spring
+      //（注释直写 "Lower friction for more bounce"），收尾必弹一下。
+      // 按 BAVoice 的 DampingRatioNoBouncy 换成 M3 EmphasizedAccelerate
+      // 固定时长 timing，到位即止。
+      Animated.timing(chevronRotation, {
         toValue,
-        friction: 8, // Lower friction for more bounce
-        tension: 40, // Lower tension for more natural spring
+        duration: TRANSITION.exit,
+        easing: Easing.bezier(...BEZIER.emphasizedAccelerate),
         // 必须 false：自动折叠时上面会 setValue(0)，混用原生驱动会抛
         // "has been moved to native"，箭头就不转了。
         useNativeDriver: false,
@@ -214,12 +216,15 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
   // Auto-scroll to the bottom when content changes
   useEffect(() => {
     // Only auto-scroll if we're in the partial state (scrollable)
-    if (isScrollable && scrollViewRef.current) {
-      // Use setTimeout to ensure the content has been rendered
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({animated: true});
-      }, 100);
+    if (!(isScrollable && scrollViewRef.current)) {
+      return;
     }
+    // Use setTimeout to ensure the content has been rendered
+    const timer = setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({animated: true});
+    }, 100);
+    // 卸载 / 依赖变化时清掉，避免在已卸载的 ref 上调用 scrollToEnd
+    return () => clearTimeout(timer);
   }, [children, isScrollable]); // Re-run when children or scrollable state changes
 
   // Animate chevron scale on state change
@@ -238,10 +243,10 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
           easing: Easing.out(Easing.cubic), // Cubic easing for quick expansion
           useNativeDriver: true,
         }),
-        Animated.spring(chevronScale, {
+        Animated.timing(chevronScale, {
           toValue: 1,
-          friction: 7,
-          tension: 40,
+          duration: TRANSITION.exit,
+          easing: Easing.bezier(...BEZIER.emphasizedDecelerate),
           useNativeDriver: true,
         }),
       ]).start();

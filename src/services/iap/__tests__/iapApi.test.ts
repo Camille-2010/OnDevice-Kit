@@ -18,6 +18,8 @@ import {
 
 jest.mock('../../palshub/supabase', () => ({
   getAuthHeaders: jest.fn().mockResolvedValue({Authorization: 'Bearer t'}),
+  // AuthService 构造时会调 pingSupabase 做连通性自检（模块级副作用）
+  pingSupabase: jest.fn().mockResolvedValue({ok: true, status: 200}),
 }));
 
 const fetchMock = jest.fn();

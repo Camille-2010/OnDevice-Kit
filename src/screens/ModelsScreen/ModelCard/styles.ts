@@ -236,10 +236,10 @@ export const createStyles = (theme: Theme) =>
       // 参考 App：加载按钮占满剩余宽度、浅灰药丸底 + 深色字（不是主色实心）。
       // 玻璃模式下这条 backgroundColor 会被 SurfaceCard 剥掉、改用玻璃；
       // 非玻璃模式仍作为浅灰底回退。
-      // ⚠️ 圆角必须是半高：999 会让原生 LiquidGlassView 的
+      // 圆角必须是半高：999 会让原生 LiquidGlassView 的
       // convertDpToPx(999)×3.5 远超半高，圆角弧互相重叠成椭圆。
-      // 2026-10-29：高度 36 → 44、加 1px 描边，让「加载/卸载」这枚可点选的
-      // 按键更醒目、点击区更大（用户要求「按键卡片框加大、更方便点击」）。
+      // 高度 36 → 44、加 1px 描边，让「加载/卸载」这枚可点选的
+      // 按键更醒目、点击区更大（按键卡片框加大、更方便点击）。
       flexGrow: 1,
       flexShrink: 1,
       borderRadius: 22,
@@ -279,8 +279,8 @@ export const createStyles = (theme: Theme) =>
       fontSize: 15,
       fontWeight: '700',
     },
-    // ℹ️ / ⚙ / 🗑 统一：圆形浅灰底
-    // ⚠️ 圆角必须是尺寸的一半（36→18），不能用 999 —— 原生玻璃会把
+    // 信息 / 设置 / 删除图标统一：圆形浅灰底
+    // 圆角必须是尺寸的一半（36→18），不能用 999 —— 原生玻璃会把
     // 999 再乘一次屏幕密度，圆角爆炸成椭圆（见 primaryActionButton 注释）。
     titleInfoButton: {
       width: 32,
@@ -322,7 +322,7 @@ export const createStyles = (theme: Theme) =>
       color: theme.colors.onSurfaceVariant,
     },
     // 类型 chip 按类别上色：视觉=绿、文本=蓝、投影=琥珀、语音=青。
-    // 2026-10-22：背景色改由玻璃胶囊的 tint 提供（见 ModelCard.tsx 的
+    // 背景色改由玻璃胶囊的 tint 提供（见 ModelCard.tsx 的
     // chipTone），这里只保留文字色。
     metaChipVisionText: {
       color: theme.dark ? '#34D399' : '#047857',
@@ -344,7 +344,7 @@ export const createStyles = (theme: Theme) =>
     },
     iconButton: {
       // 圆形浅灰底，和加载按钮同一套语言
-      // ⚠️ 圆角必须是尺寸的一半（36→18），不能用 999 —— 原生玻璃会把
+      // 圆角必须是尺寸的一半（36→18），不能用 999 —— 原生玻璃会把
       // 999 再乘一次屏幕密度，圆角爆炸成椭圆（见 primaryActionButton 注释）。
       width: 36,
       height: 36,

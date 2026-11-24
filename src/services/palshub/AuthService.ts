@@ -1,7 +1,8 @@
 import {makeAutoObservable, runInAction} from 'mobx';
 import {makePersistable} from 'mobx-persist-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {supabase} from './supabase';
+import {supabase, pingSupabase} from './supabase';
+import {setJPushAlias, deleteJPushAlias} from '../push/jpush';
 import {
   SUPABASE_URL,
   SUPABASE_ANON_KEY,
@@ -54,6 +55,12 @@ class AuthService {
         storage: AsyncStorage,
       });
 
+      // 连通性自检：把「网络不通」与「key 不对」区分开，结果打到 logcat。
+      // 未配置 key 也照跑，用来单独验证网络链路（能拿到状态码即说明通）。
+      pingSupabase().then(result => {
+        console.log('[Supabase] health check:', result);
+      });
+
       // Check if Supabase is properly configured
       if (this.isSupabaseConfigured()) {
         console.log(
@@ -103,10 +110,14 @@ class AuthService {
 
       if (event === 'SIGNED_IN' && session?.user) {
         await this.loadUserProfile(session.user.id);
+        // 绑定极光别名：user.id 作为 Alias，便于按用户定向推送
+        setJPushAlias(session.user.id).catch(() => {});
       } else if (event === 'SIGNED_OUT') {
         runInAction(() => {
           this.profile = null;
         });
+        // 解绑别名，避免下一个人登录这台手机后收到上一个人的推送
+        deleteJPushAlias().catch(() => {});
       }
     });
   }
@@ -144,6 +155,8 @@ class AuthService {
 
         if (session.user) {
           await this.loadUserProfile(session.user.id);
+          // 冷启动恢复会话时也补绑一次别名
+          setJPushAlias(session.user.id).catch(() => {});
         }
       } else {
         runInAction(() => {

@@ -153,28 +153,25 @@ describe('PalStore', () => {
       consoleSpy.mockRestore();
     });
 
-    it('creates the Lookie pal from the offline constant without a network resolve', async () => {
+    it('no longer auto-seeds the Lookie pal (removed by design)', async () => {
+      // 2026-11 起 PalStore 不再自动播种默认助手（「每次默认有
+      // 两个没用的助手」）：initialize() 里 initializeLookiePal 已注释。
+      // 反向断言：空库初始化后不应出现任何 Lookie 的 createPal 调用。
+      const AsyncStorage = require('@react-native-async-storage/async-storage');
+      await AsyncStorage.clear();
       (palRepository.getAllPals as jest.Mock).mockResolvedValue([]);
-      (palRepository.createPal as jest.Mock).mockImplementation(
-        async (palData: any) => ({
-          ...palData,
-          id: 'lookie-id',
-          created_at: 'now',
-          updated_at: 'now',
-        }),
-      );
 
       // eslint-disable-next-line no-new
       new (palStore.constructor as any)();
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // 给初始化异步链足够时间走完（负载下固定短等会抖动）
+      for (let i = 0; i < 40; i++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
 
-      const lookieCall = (palRepository.createPal as jest.Mock).mock.calls.find(
-        call => call[0]?.name === 'Lookie',
-      );
-
-      expect(lookieCall).toBeDefined();
-      expect(lookieCall![0].defaultModel).toBe(LOOKIE_DEFAULT_MODEL);
-      // No HF resolve / network call at pal init.
+      const lookieCreate = (
+        palRepository.createPal as jest.Mock
+      ).mock.calls.find(call => call[0]?.name === 'Lookie');
+      expect(lookieCreate).toBeUndefined();
       expect(resolveHFModelForDownload).not.toHaveBeenCalled();
     });
 

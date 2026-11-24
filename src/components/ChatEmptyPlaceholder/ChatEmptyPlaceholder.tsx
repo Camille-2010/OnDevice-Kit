@@ -1,8 +1,12 @@
 import React, {useContext} from 'react';
-import {TouchableOpacity, View} from 'react-native';
+import {Image, TouchableOpacity, View} from 'react-native';
 import {Text} from 'react-native-paper';
 import {AppIcon} from '../AppIcon';
 import {observer} from 'mobx-react';
+
+// 对话页空状态吉祥物（女仆形象，白底已抠除的透明 PNG）
+
+const mascotSource = require('../../assets/chat-empty-mascot.png');
 
 import {useTheme} from '../../hooks';
 import {createStyles} from './styles';
@@ -11,7 +15,7 @@ import {useNavigation} from '@react-navigation/native';
 import {NavigationProp} from '@react-navigation/native';
 import {L10nContext} from '../../utils';
 import {SurfaceCard} from '../GlassSurface';
-import {PillLabel} from '../PillLabel';
+import {miuixMaterialMode} from '../../theme/frosted';
 
 interface ChatEmptyPlaceholderProps {
   onSelectModel: () => void;
@@ -89,9 +93,10 @@ export const ChatEmptyPlaceholder = observer(
       ? () => navigation.navigate('Models')
       : () => chatSessionStore.resetActiveSession();
 
-    // 液态玻璃模式：玻璃壳自带底色，壳内文字/图标换深色（onSurface），
-    // 否则反白字压在浅玻璃上看不清。
-    const glassOn = uiStore.themeStyle === 'liquid-glass';
+    // 液态玻璃 / MIUIX 材质壳会剥掉按钮的彩色实底，壳内文字/图标
+    // 必须换深色（onSurface），否则反白字压在浅色材质板上看不清。
+    const glassOn =
+      uiStore.themeStyle === 'liquid-glass' || miuixMaterialMode();
 
     if (hasActiveModel) {
       return <View />;
@@ -99,21 +104,16 @@ export const ChatEmptyPlaceholder = observer(
     return (
       <View
         style={[styles.container, {marginBottom: bottomComponentHeight + 60}]}>
-        {/* 玻璃圆角方块 + 立方体图标 */}
-        <SurfaceCard style={styles.iconBox} backdrop="wallpaper" radius={18}>
-          <AppIcon
-            name="models"
-            size={30}
-            color={glassOn ? theme.colors.onSurface : theme.colors.onPrimary}
-            strokeWidth={2}
-          />
-        </SurfaceCard>
+        {/* 吉祥物立绘：放在空状态文字上方，大小适中（≈132px 高） */}
+        <Image
+          source={mascotSource}
+          style={styles.mascot}
+          resizeMode="contain"
+        />
 
         <Text style={styles.title}>{title}</Text>
-        {/* 未加载模型时的说明小字：扁平液态玻璃胶囊（浮在壁纸上的小字底衬） */}
-        <PillLabel style={styles.descPill} radius={14}>
-          <Text style={styles.description}>{description}</Text>
-        </PillLabel>
+        {/* 未加载模型时的说明小字：直接浮在壁纸上，不再套玻璃胶囊 */}
+        <Text style={styles.description}>{description}</Text>
 
         {/* 主按钮：玻璃胶囊（无模型 → 下载模型；有模型未激活 → 加载模型） */}
         <SurfaceCard style={styles.primaryBtn} backdrop="wallpaper" radius={25}>

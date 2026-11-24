@@ -34,6 +34,12 @@ export const createStyles = (theme: Theme) => {
     input: {
       marginBottom: 8,
     },
+    /* 输入框下方的「粘贴」行：右对齐的小按钮，不占主操作区 */
+    pasteRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      marginBottom: 8,
+    },
     buttonsContainer: {
       flexDirection: 'row',
       justifyContent: 'space-between',

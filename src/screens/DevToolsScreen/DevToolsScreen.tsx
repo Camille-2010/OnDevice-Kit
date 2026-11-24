@@ -1,241 +1,205 @@
 import React from 'react';
-import {View, ScrollView, Alert} from 'react-native';
+import {View, ScrollView, ToastAndroid, Platform, Alert} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
-import {Card, Text, IconButton} from 'react-native-paper';
-import {GlassButton as Button} from '../../components/GlassButton';
-import {createStackNavigator} from '@react-navigation/stack';
-import type {StackNavigationOptions} from '@react-navigation/stack';
-import {useNavigation, ParamListBase} from '@react-navigation/native';
-import {DrawerNavigationProp} from '@react-navigation/drawer';
+import {Text, IconButton} from 'react-native-paper';
+import {observer} from 'mobx-react';
+// DrawerActions 在 v7 里改由 @react-navigation/native 转发（native -> core ->
+// routers），@react-navigation/drawer 已不再导出它。从这里导入否则运行时是
+// undefined，点顶栏菜单按钮会抛 "Cannot read property 'openDrawer' of
+// undefined"（与 BenchmarkScreen 的写法保持一致）。
+import {DrawerActions, useNavigation} from '@react-navigation/native';
+import Clipboard from '@react-native-clipboard/clipboard';
 
 import {useTheme} from '../../hooks';
+import {uiStore} from '../../store';
+import {cardRadius} from '../../theme/cards';
 import {createStyles} from './styles';
-import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
-import {TestCompletionScreen, DatabaseInspectorScreen} from './screens';
 import {SurfaceCard} from '../../components/GlassSurface';
+import {SubHeader} from '../../components/SubHeader';
+import {GlassButton as Button} from '../../components/GlassButton';
+import {QQGroupModal} from '../../components/QQGroupModal';
+import {
+  buildDiagnosticReport,
+  clearDiagnosticLog,
+  getDiagnosticEntries,
+  setDiagnosticContext,
+} from '../../utils/diagnosticLog';
 
-// Define the stack navigator param list
-type DevToolsStackParamList = {
-  DevToolsHome: undefined;
-  TestCompletion: undefined;
-  DatabaseInspector: undefined;
-};
-
-const Stack = createStackNavigator<DevToolsStackParamList>();
-
-// Define the navigation type
-type DevToolsScreenNavigationProp = DrawerNavigationProp<ParamListBase>;
-
-// Header button components
-const BackButton = ({
-  canGoBack,
-  onPress,
-  navigation,
-}: {
-  canGoBack?: boolean;
-  onPress?: () => void;
-  navigation: DevToolsScreenNavigationProp;
-}) => (
-  <IconButton
-    icon="arrow-left"
-    onPress={() => {
-      if (canGoBack && onPress) {
-        onPress();
-      } else {
-        navigation.goBack();
-      }
-    }}
-  />
-);
-
-const MenuButton = ({
-  navigation,
-}: {
-  navigation: DevToolsScreenNavigationProp;
-}) => <IconButton icon="menu" onPress={() => navigation.openDrawer()} />;
-
-// Main DevTools Home Screen
-const DevToolsHomeScreen: React.FC = () => {
+/**
+ * 「问题反馈」页（面向用户）。
+ *
+ * 安全边界（改动前必读）：
+ *   · 这里只提供「生成 / 复制 / 清空」诊断报告的能力；
+ *   · 报告内容由 `utils/diagnosticLog` 的白名单与净化规则产出，
+ *     本页不读取 store、模型、文件系统或网络配置，也不做任何 dump；
+ *   · 原来的数据库查看器 / 补全测试 / 重置迁移属于内部调试能力，
+ *     已从本页移除，不对用户暴露。
+ */
+const FeedbackScreen: React.FC = () => {
   const navigation = useNavigation();
   const theme = useTheme();
-  const styles = createStyles(theme);
+  // themeStyle 不进 useTheme 缓存键，显式传，切风格才会重算样式
+  const styles = createStyles(theme, uiStore.themeStyle);
+  const radius = cardRadius();
+  const words = uiStore.l10n.components.feedback;
 
-  const resetMigration = async () => {
-    try {
-      await chatSessionRepository.resetMigration();
-      Alert.alert(
-        'Success',
-        'Migration reset successful. Please restart the app.',
-      );
-    } catch (error) {
-      console.error('Failed to reset migration:', error);
-      Alert.alert(
-        'Error',
-        'Failed to reset migration: ' + (error as Error).message,
-      );
+  const [report, setReport] = React.useState('');
+  const [counts, setCounts] = React.useState({total: 0, errors: 0, warnings: 0});
+  const [qqVisible, setQqVisible] = React.useState(false);
+
+  const refreshCounts = React.useCallback(() => {
+    const entries = getDiagnosticEntries();
+    const errors = entries.filter(e => e.level === 'error').length;
+    setCounts({total: entries.length, errors, warnings: entries.length - errors});
+  }, []);
+
+  React.useEffect(() => {
+    refreshCounts();
+    // 先记录环境信息，再生成，避免报告里界面风格为未知
+    setDiagnosticContext('theme', String(uiStore.themeStyle));
+    // 进入页面立即生成一次，避免用户看到空预览以为「没有问题」
+    setReport(buildDiagnosticReport());
+
+    // 从其它页返回时刷新，保证抓到最新日志
+    const unsubscribe = navigation.addListener('focus', () => {
+      refreshCounts();
+      setDiagnosticContext('theme', String(uiStore.themeStyle));
+      setReport(buildDiagnosticReport());
+    });
+    return unsubscribe;
+  }, [navigation, refreshCounts]);
+
+  const generate = () => {
+    setDiagnosticContext('theme', String(uiStore.themeStyle));
+    setReport(buildDiagnosticReport());
+    refreshCounts();
+  };
+
+  const copy = () => {
+    const text = report || buildDiagnosticReport();
+    if (!report) {
+      setReport(text);
+    }
+    Clipboard.setString(text);
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(words.copied, ToastAndroid.SHORT);
+    } else {
+      Alert.alert(words.copied);
+    }
+  };
+
+  const clear = () => {
+    clearDiagnosticLog();
+    setReport('');
+    refreshCounts();
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(words.cleared, ToastAndroid.SHORT);
+    } else {
+      Alert.alert(words.cleared);
     }
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView style={styles.scrollView}>
-        <SurfaceCard paper elevation={1} style={styles.card}>
-          <Card.Title title="Developer Tools" />
-          <Card.Content>
-            <Text variant="bodyMedium" style={styles.description}>
-              These tools are for development and debugging purposes only. They
-              will not be available in the release version of the app.
+      <SubHeader
+        title={words.title}
+        right={
+          <IconButton
+            icon="menu"
+            size={22}
+            iconColor={theme.colors.onSurface}
+            onPress={() => navigation.dispatch(DrawerActions.openDrawer())}
+            accessibilityLabel="打开侧边栏"
+          />
+        }
+      />
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.content}>
+        {/* 说明 */}
+        <SurfaceCard elevation={1} radius={radius} style={styles.card}>
+          <View style={styles.cardInner}>
+            <Text variant="titleMedium" style={styles.cardTitle}>
+              {words.introTitle}
             </Text>
-          </Card.Content>
+            <Text variant="bodyMedium" style={styles.description}>
+              {words.intro}
+            </Text>
+          </View>
         </SurfaceCard>
 
-        {/* Test Completion Card */}
-        <SurfaceCard paper elevation={1} style={styles.card}>
-          <Card.Title title="Test Completion" />
-          <Card.Content>
-            <Text variant="bodyMedium" style={styles.description}>
-              Test the completion API with various parameters and see the
-              results. Useful for debugging model behavior and testing different
-              completion settings.
+        {/* 收集范围：明示会收什么、绝不收什么 */}
+        <SurfaceCard elevation={1} radius={radius} style={styles.card}>
+          <View style={styles.cardInner}>
+            <Text variant="titleSmall" style={styles.cardTitle}>
+              {words.privacyTitle}
             </Text>
-            <View style={styles.buttonContainer}>
-              <Button
-                mode="contained"
-                onPress={() => navigation.navigate('TestCompletion' as never)}
-                style={styles.button}>
-                Open Test Completion
-              </Button>
-            </View>
-          </Card.Content>
+            <Text variant="bodySmall" style={styles.description}>
+              {words.privacyCollected}
+            </Text>
+            <Text variant="bodySmall" style={styles.excludedText}>
+              {words.privacyExcluded}
+            </Text>
+          </View>
         </SurfaceCard>
 
-        {/* Database Inspector Card */}
-        <SurfaceCard paper elevation={1} style={styles.card}>
-          <Card.Title title="Database Inspector" />
-          <Card.Content>
-            <Text variant="bodyMedium" style={styles.description}>
-              View and inspect the contents of the database tables. Useful for
-              debugging data persistence issues and verifying database
-              structure.
+        {/* 报告预览 */}
+        <SurfaceCard elevation={1} radius={radius} style={styles.card}>
+          <View style={styles.cardInner}>
+            <Text variant="titleSmall" style={styles.cardTitle}>
+              {words.previewTitle}
             </Text>
-            <View style={styles.buttonContainer}>
-              <Button
-                mode="contained"
-                onPress={() =>
-                  navigation.navigate('DatabaseInspector' as never)
-                }
-                style={styles.button}>
-                Open Database Inspector
+            <Text variant="bodySmall" style={styles.description}>
+              {words.count
+                .replace('{{total}}', String(counts.total))
+                .replace('{{errors}}', String(counts.errors))
+                .replace('{{warnings}}', String(counts.warnings))}
+            </Text>
+            <View style={styles.previewBox}>
+              <ScrollView nestedScrollEnabled>
+                <Text selectable style={styles.previewText}>
+                  {report || words.emptyPreview}
+                </Text>
+              </ScrollView>
+            </View>
+            <View style={styles.actionRow}>
+              <Button mode="contained" onPress={generate} style={styles.action}>
+                {words.generate}
+              </Button>
+              <Button mode="outlined" onPress={copy} style={styles.action}>
+                {words.copy}
+              </Button>
+              <Button mode="text" onPress={clear} style={styles.action}>
+                {words.clear}
               </Button>
             </View>
-          </Card.Content>
+          </View>
         </SurfaceCard>
 
-        {/* Database Migration Card */}
-        <SurfaceCard paper elevation={1} style={styles.card}>
-          <Card.Title title="Database Migration" />
-          <Card.Content>
-            <Text variant="bodyMedium" style={styles.description}>
-              Reset the database migration flag and clear the database. This is
-              useful for testing the migration process from JSON to database
-              storage.
+        {/* 反馈渠道 */}
+        <SurfaceCard elevation={1} radius={radius} style={styles.card}>
+          <View style={styles.cardInner}>
+            <Text variant="titleSmall" style={styles.cardTitle}>
+              {words.channelTitle}
             </Text>
-            <Text variant="bodyMedium" style={styles.warningText}>
-              Warning: This will delete all data in the database!
+            <Text variant="bodySmall" style={styles.description}>
+              {words.channelHint}
             </Text>
-            <View style={styles.buttonContainer}>
+            <View style={styles.actionRow}>
               <Button
                 mode="contained"
-                onPress={() => {
-                  Alert.alert(
-                    'Reset Database Migration',
-                    'This will delete all data in the database. Are you sure you want to continue?',
-                    [
-                      {
-                        text: 'Cancel',
-                        style: 'cancel',
-                      },
-                      {
-                        text: 'Reset',
-                        style: 'destructive',
-                        onPress: resetMigration,
-                      },
-                    ],
-                  );
-                }}
-                style={styles.button}>
-                Reset Migration
+                onPress={() => setQqVisible(true)}
+                style={styles.action}>
+                {words.joinGroup}
               </Button>
             </View>
-          </Card.Content>
+          </View>
         </SurfaceCard>
       </ScrollView>
+
+      <QQGroupModal visible={qqVisible} onClose={() => setQqVisible(false)} />
     </SafeAreaView>
   );
 };
 
-// Stack Navigator for DevTools
-export const DevToolsScreen: React.FC = () => {
-  const theme = useTheme();
-  const drawerNavigation = useNavigation<DevToolsScreenNavigationProp>();
-
-  // Create header left component function
-  const createHeaderLeft = (props: any) => (
-    <BackButton
-      navigation={drawerNavigation}
-      canGoBack={props.canGoBack}
-      onPress={props.onPress}
-    />
-  );
-
-  // Create header options
-  //
-  // 转场对齐 BAVoice 的 slideHorizontal：
-  //   前进 —— 新页自右侧滑入（100%），旧页左移 1/4 并淡出
-  //   返回 —— 反向
-  // 时长用 Fast(220) + EmphasizedDecelerate：进二级页是高频操作，
-  // Standard(320) 实测略拖，220 配合 Decelerate 仍然「快起慢落」。
-  const screenOptions: StackNavigationOptions = {
-    headerStyle: {
-      backgroundColor: theme.colors.background,
-    },
-    headerTintColor: theme.colors.onBackground,
-    headerLeft: createHeaderLeft,
-    animation: 'slide_from_right',
-  };
-
-  // Create header menu component function
-  const createHeaderMenu = () => <MenuButton navigation={drawerNavigation} />;
-
-  // Create home screen options
-  const homeScreenOptions = {
-    title: 'Dev Tools',
-    headerLeft: createHeaderMenu,
-  };
-
-  return (
-    <Stack.Navigator
-      initialRouteName="DevToolsHome"
-      screenOptions={screenOptions}>
-      <Stack.Screen
-        name="DevToolsHome"
-        component={DevToolsHomeScreen}
-        options={homeScreenOptions}
-      />
-      <Stack.Screen
-        name="TestCompletion"
-        component={TestCompletionScreen}
-        options={{
-          title: 'Test Completion',
-        }}
-      />
-      <Stack.Screen
-        name="DatabaseInspector"
-        component={DatabaseInspectorScreen}
-        options={{
-          title: 'Database Inspector',
-        }}
-      />
-    </Stack.Navigator>
-  );
-};
+export const DevToolsScreen = observer(FeedbackScreen);

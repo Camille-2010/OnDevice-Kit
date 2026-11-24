@@ -30,10 +30,22 @@ export interface Spec extends TurboModule {
    * 含 USB OTG 卷）。需要「所有文件访问」权限；失败/不可读返回空串。
    */
   resolveRealPath(uri: string): Promise<string>;
+  /**
+   * 把 content:// 文件复制到应用可写的真实路径（2026-11-15 磁盘推理用）：
+   * 无「所有文件访问」权限时，SAF 导入的模型子进程读不到（/proc/self/fd
+   * 只在本进程有效）——复制成真实文件后子进程才能 open。
+   * 目录不存在会自动创建；成功 resolve 目标绝对路径。
+   */
+  copyContentUriToFile(uri: string, destPath: string): Promise<string>;
   /** 是否已拥有「所有文件访问」权限。 */
   isAllFilesAccessGranted(): Promise<boolean>;
   /** 跳转系统「所有文件访问」授权页，无法得知勾选结果。 */
   requestAllFilesAccess(): Promise<boolean>;
+  /**
+   * 把本地图片写入系统相册（MediaStore，Pictures/OnDeviceKit）。
+   * 免存储权限，返回 content:// URI。
+   */
+  saveImageToGallery(path: string): Promise<string>;
 }
 
 /**

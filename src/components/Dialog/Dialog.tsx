@@ -36,6 +36,7 @@ interface CustomDialogProps {
   children: ReactNode;
   actions?: DialogAction[];
   style?: ViewStyle;
+  actionButtonStyle?: ViewStyle;
   contentStyle?: ViewStyle;
   scrollAreaStyle?: ViewStyle;
   scrollable?: boolean;
@@ -53,6 +54,7 @@ export const Dialog: React.FC<CustomDialogProps> = ({
   children,
   actions = [],
   style,
+  actionButtonStyle,
   contentStyle,
   scrollAreaStyle,
   scrollable = false,
@@ -63,10 +65,13 @@ export const Dialog: React.FC<CustomDialogProps> = ({
 }) => {
   const theme = useTheme();
   const styles = createStyles(theme, scrollableBorderShown);
-  // 液态玻璃：PaperDialog 的实底与内容底色都让位，垫一层绝对定位的
-  // 磨砂 SurfaceCard（与 Sheet/ImportMethodDialog 同一套弹窗底色）。
+  // 所有「玻璃风格」（液态玻璃 / MIUIX / 实底磨砂）都垫一层绝对定位的
+  // 磨砂 SurfaceCard（与 Sheet/ImportMethodDialog 同一套弹窗底色）；
+  // 仅「标准」(Material 扁平) 保持 PaperDialog 原样。
+  // 之前只在 liquid-glass 下磨砂，导致 MIUIX / 实底磨砂下弹窗是裸的
+  // 实底 PaperDialog，亮主题下是一块很亮的白板（用户反馈）。
   // Portal 覆盖层采不到壁纸，必须 forceFrosted + blur，任何 ROM 都稳定。
-  const glassOn = uiStore?.themeStyle === 'liquid-glass';
+  const glassOn = uiStore?.themeStyle !== 'standard';
   const glassContentStyle = glassOn
     ? [{backgroundColor: 'transparent'}]
     : undefined;
@@ -147,7 +152,7 @@ export const Dialog: React.FC<CustomDialogProps> = ({
                   onPress={action.onPress}
                   loading={action.loading}
                   disabled={action.disabled}
-                  style={styles.dialogActionButton}>
+                  style={[styles.dialogActionButton, actionButtonStyle]}>
                   {action.label}
                 </Button>
               ))}

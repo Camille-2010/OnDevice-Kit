@@ -9,6 +9,8 @@ import {
   type AvailableLanguage,
 } from '../locales';
 import {ErrorState} from '../utils/errors';
+import {LEGAL_VERSION} from '../content/legal';
+import {freshInstallThemeStyle} from '../utils/deviceThemeDefault';
 import {
   INITIAL_ONBOARDING_STATE,
   type OnboardingState,
@@ -38,9 +40,11 @@ export class UIStore {
   // 设置页里仍可手动打开。
   autoNavigatetoChat = false;
 
-  // 出厂默认（全新安装就是这个）：浅色主题 + 液态玻璃页面风格。
+  // 出厂默认（全新安装）：浅色主题 + MIUIX 磨砂页面风格（2026-11-15 用户定稿）。
+  // 全新安装还会由 applyDeviceThemeDefaultOnce() 再确认一次，结果仍是 MIUIX + 磨砂；
+  // 液态玻璃只由用户在「设置 → 界面风格」手动选择，切换时先弹风险提醒。
   // 注意 themeStyle 的取值：'rounded' = MIUIX，'standard' = 标准（Material），
-  // 'liquid-glass' = 液态玻璃（默认），全项目的圆角/形态判断都按这个约定走（见 theme/cards.ts）。
+  // 'liquid-glass' = 液态玻璃，全项目的圆角/形态判断都按这个约定走（见 theme/cards.ts）。
   colorScheme: 'system' | 'light' | 'dark' = 'light';
 
   // Current selected language (default to Chinese)
@@ -63,6 +67,13 @@ export class UIStore {
   pendingMoreSub: string | null = null;
 
   /**
+   * 伴随 pendingMoreSub：请求方若身处 Drawer 的独立页（如模型页），
+   * 需要先 navigate 回承载 MainTabs 的 ROUTES.CHAT，否则 more 子页会被盖住。
+   * 默认 false——home 容器内发起的请求无需回切，保持原有行为。
+   */
+  pendingMoreSubNeedsBase = false;
+
+  /**
    * 首次安装的「用户协议与免责声明」是否已同意。
    *
    * 默认 false：全新安装 / 清除数据后首次启动必须先看完声明并同意，
@@ -70,6 +81,18 @@ export class UIStore {
    * 同意后持久化，之后不再弹出。
    */
   disclaimerAccepted = false;
+
+  /**
+   * 已同意的协议版本号。
+   *
+   * 只存布尔值不够：协议涉及新增个人信息处理、新增收费等重大变更时，
+   * 需要对老用户重新征求明确同意。App.tsx 判断
+   * `disclaimerAcceptedVersion === LEGAL_VERSION`，版本不一致就重新展示。
+   * 注意 MobX loose class-properties：写成 `foo?: string`（无初始值）
+   * 不会成为实例自有属性，makeAutoObservable 收集不到、也不会被持久化，
+   * 因此这里必须显式 `= undefined`。
+   */
+  disclaimerAcceptedVersion: string | undefined = undefined;
 
   /**
    * 页面重入计数：每次切 Tab / 进二级页 +1。
@@ -87,7 +110,7 @@ export class UIStore {
    * 只在「目标页面」这一棵子树里重播，不再全局广播。
    *
    * 旧实现是 screenEpoch += 1，而 Entrance 订阅的正是这个全局值 ——
-   * 于是任何一处调 replayScreenEnter()（App.tsx 有 3 处，设置页 1 处），
+   * 于是任何一处调 replayScreenEnter()，
    * 整个 App 所有页面的几十个 Entrance 区块会同时重播一遍：
    *   1) 一次性起几十个动画节点，切页/进二级页必卡；
    *   2) 用户看到「动画播了两遍」（翻页一遍 + 入场又一遍）。
@@ -103,31 +126,76 @@ export class UIStore {
    */
   screenEpochByKey = new Map<string, number>();
 
-  /** 通知某个页面的 Entrance 重播入场动画（只影响该页） */
+  /**
+   * 通知某个页面的 Entrance 重播入场动画（只影响该页）。
+   *
+   * ⚠️ 2026-11-05 起**没有任何调用点**：页面切换按 BAVoice 结构统一走
+   * 一层页面级转场，内容块不再随切页重播 —— 重播会让几十个区块集体
+   * 上浮，正是用户反馈「所有页面都回弹」的主因。保留方法供未来
+   * 「手动刷新某页入场」这类独立需求使用，**勿在页面切换路径里调用**。
+   */
   replayScreenEnter(key: string = 'home') {
     const n = (this.screenEpochByKey.get(key) ?? 0) + 1;
     this.screenEpochByKey.set(key, n);
   }
 
   // Visual treatment for the floating tab bar and shared app surfaces.
-  // 'rounded' = MIUIX，'standard' = 标准 Material，'liquid-glass' = 液态玻璃（默认）
-  themeStyle: 'standard' | 'rounded' | 'liquid-glass' = 'liquid-glass';
+  // 'rounded' = MIUIX（默认），'standard' = 标准 Material，'liquid-glass' = 液态玻璃
+  themeStyle: 'standard' | 'rounded' | 'liquid-glass' = 'rounded';
 
   /**
-   * 一次性迁移标记：把「浅色 + 液态玻璃」这套默认值也落实到**已经装过的实例**上。
+   * 一次性迁移标记：把「浅色 + MIUIX 磨砂」这套默认值也落实到**已经装过的实例**上。
    * 只执行一次，之后用户在设置里的选择不会被覆盖。
    */
   uiDefaultsApplied = false;
 
-  /** 把 UI 默认值（浅色 + 液态玻璃）应用一次；见 App.tsx 的 hydration 之后调用 */
+  /** 把 UI 默认值（浅色 + MIUIX + 磨砂）应用一次；见 App.tsx 的 hydration 之后调用 */
   applyUiDefaultsOnce() {
     if (this.uiDefaultsApplied) {
       return;
     }
     runInAction(() => {
-      this.themeStyle = 'liquid-glass';
+      this.themeStyle = 'rounded';
+      // 磨砂只在 MIUIX 下生效（theme/frosted.ts 的 frostedMode()），
+      // 这里显式置 true，不依赖字段出厂默认值。
+      this.frosted = true;
       this.colorScheme = 'light';
       this.uiDefaultsApplied = true;
+    });
+  }
+
+  /** 一次性标记：全新安装套用默认界面风格，只跑一次。 */
+  deviceThemeDefaultApplied = false;
+
+  /**
+   * 第一次安装时套用默认界面风格：MIUIX（rounded）+ 打开磨砂。
+   * 2026-11-15 起不再按 Android 版本分流，详见
+   * utils/deviceThemeDefault.ts 的文件头。
+   *
+   * 判定「第一次安装」用 `disclaimerAccepted`：全新安装/清数据后为 false，
+   * 同意协议之后（以及所有已装实例）为 true。老实例一律跳过，
+   * 绝不覆盖用户在设置里手动选过的风格（比如手动切到液态玻璃）。
+   *
+   * ⚠️ 必须在 App.tsx 的 hydration 完成后调用，且排在 applyUiDefaultsOnce()
+   * 之后 —— 两者现在都指向 MIUIX 磨砂，顺序仍保留以防将来默认值再调整。
+   * ⚠️ 磨砂只在 MIUIX 下生效（theme/frosted.ts 的 frostedMode()），所以
+   * 走 MIUIX 时显式置 frosted=true，不依赖字段出厂默认值。
+   */
+  applyDeviceThemeDefaultOnce() {
+    if (this.deviceThemeDefaultApplied) {
+      return;
+    }
+    const isFreshInstall = !this.disclaimerAccepted;
+    const style = isFreshInstall ? freshInstallThemeStyle() : null;
+    runInAction(() => {
+      this.deviceThemeDefaultApplied = true;
+      if (style === null) {
+        return;
+      }
+      this.themeStyle = style;
+      if (style === 'rounded') {
+        this.frosted = true;
+      }
     });
   }
 
@@ -149,6 +217,13 @@ export class UIStore {
    * 关闭时首页恢复纯白背景、卡片与顶栏改为不透明实底。
    */
   frosted = true;
+  /**
+   * 磨砂材质二选一（主题页「半透明 / 实底」按钮）：
+   *   · true（半透明，出厂默认）= 开磨砂的卡片走真磨砂（实时玻璃引擎，透出壁纸并跟随滚动）；
+   *   · false（实底）= 保留静态磨砂贴纸（零 GPU 开销、最稳，老机型/卡顿时用）。
+   * 只在 MIUIX + 开磨砂下生效，其余风格不读这个字段。
+   */
+  frostedTranslucent = true;
   /** 一次性迁移标记：让已装实例也默认开启磨砂 */
   frostedDefaultApplied = false;
 
@@ -169,6 +244,26 @@ export class UIStore {
   showDownloadEntry = true;
 
   iOSBackgroundDownloading = true;
+
+  /**
+   * 后台留存（静默前台服务保活）。
+   *
+   * 开启：退到后台就拉起一条 IMPORTANCE_MIN 的常驻通知，把进程钉在后台。
+   * 系统在内存吃紧时优先杀「没有前台服务」的进程，所以开着明显更难被杀。
+   * 关闭：完全不使用后台服务（通知栏也不会常驻一条通知）。
+   *
+   * 出厂默认开启（用户 2026-11-16 要求）。由 ModelStore 在 AppState 变化时
+   * 读取，设置项在「设置 → 模型加载 → 后台留存」。
+   */
+  backgroundKeepAlive = true;
+
+  /**
+   * 一次性标记：首次进入 App 已弹过系统通知权限。
+   *
+   * Android 13+ 的 POST_NOTIFICATIONS 只在第一次进入时请求一次；用户拒绝后
+   * 不再反复打扰（可在系统设置里自行开启）。持久化，重装才重置。
+   */
+  notificationPermissionPrompted = false;
 
   benchmarkShareDialog = {
     shouldShow: true,
@@ -228,23 +323,26 @@ export class UIStore {
     });
   }
 
-  /** 同意首次安装的免责声明（持久化，之后不再弹出）。 */
+  /** 同意当前版本的用户协议与免责声明（版本号一起持久化）。 */
   acceptDisclaimer() {
     runInAction(() => {
       this.disclaimerAccepted = true;
+      this.disclaimerAcceptedVersion = LEGAL_VERSION;
     });
   }
 
   /** 请求跳进「更多」tab 的某个子页（见 pendingMoreSub 注释）。 */
-  requestMoreSub(key: string) {
+  requestMoreSub(key: string, needsBase = false) {
     runInAction(() => {
       this.pendingMoreSub = key;
+      this.pendingMoreSubNeedsBase = needsBase;
     });
   }
 
   clearPendingMoreSub() {
     runInAction(() => {
       this.pendingMoreSub = null;
+      this.pendingMoreSubNeedsBase = false;
     });
   }
 
@@ -259,20 +357,25 @@ export class UIStore {
         'displayMemUsage',
         'themeStyle',
         'uiDefaultsApplied',
+        'deviceThemeDefaultApplied',
         'keyColor',
         'sheenEffect',
         'frosted',
+        'frostedTranslucent',
         'frostedDefaultApplied',
         'homeBgIndex',
         'randomHomeBg',
         'randomBgDefaultApplied',
         'showDownloadEntry',
+        'backgroundKeepAlive',
+        'notificationPermissionPrompted',
         'benchmarkShareDialog',
         '_language',
         'toolCompatWarnedModels',
         'hasCompletedOnboarding',
         'onboardingTopicsSnapshot',
         'disclaimerAccepted',
+        'disclaimerAcceptedVersion',
       ],
       storage: AsyncStorage,
     });
@@ -369,6 +472,24 @@ export class UIStore {
     });
   }
 
+  /** 后台留存开关（设置 → 模型加载）。生效逻辑见 ModelStore.handleAppStateChange */
+  setBackgroundKeepAlive(v: boolean) {
+    runInAction(() => {
+      this.backgroundKeepAlive = v;
+    });
+  }
+
+  /**
+   * 标记「首次进入的通知权限已请求过」。
+   * ⚠️ 必须在真正弹系统框**之前**调用：即使请求过程被系统打断/抛错，
+   * 也不会在下次冷启动又弹一次（用户要求只在第一次进入时出现）。
+   */
+  markNotificationPermissionPrompted() {
+    runInAction(() => {
+      this.notificationPermissionPrompted = true;
+    });
+  }
+
   /** 关键色：传 null 恢复主题默认 */
   setKeyColor(color: string | null) {
     runInAction(() => {
@@ -386,6 +507,13 @@ export class UIStore {
   setFrosted(v: boolean) {
     runInAction(() => {
       this.frosted = v;
+    });
+  }
+
+  /** 磨砂材质：半透明（真磨砂实时玻璃）/ 实底（静态磨砂贴纸） */
+  setFrostedTranslucent(v: boolean) {
+    runInAction(() => {
+      this.frostedTranslucent = v;
     });
   }
 

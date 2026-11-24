@@ -28,7 +28,8 @@ export default class CachedPal extends Model {
   // Helper methods to parse JSON fields
   get categoriesArray(): string[] {
     try {
-      return JSON.parse(this.categories || '[]');
+      const parsed = JSON.parse(this.categories || '[]');
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
     } catch {
       return [];
     }
@@ -36,7 +37,8 @@ export default class CachedPal extends Model {
 
   get tagsArray(): string[] {
     try {
-      return JSON.parse(this.tags || '[]');
+      const parsed = JSON.parse(this.tags || '[]');
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
     } catch {
       return [];
     }
@@ -44,7 +46,10 @@ export default class CachedPal extends Model {
 
   get modelSettingsObject(): Record<string, unknown> {
     try {
-      return JSON.parse(this.modelSettings || '{}');
+      const parsed = JSON.parse(this.modelSettings || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
     } catch {
       return {};
     }

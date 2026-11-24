@@ -1988,25 +1988,32 @@ describe('ModelStore', () => {
       try {
         // Setup
         modelStore.useAutoRelease = true;
+        // isAutoReleaseEnabled = useAutoRelease && 无禁用原因；
+        // 前面用例可能往 autoReleaseDisabledReasons 里塞过原因，清掉
+        (modelStore as any).autoReleaseDisabledReasons.clear();
         const mockRelease = jest.fn();
         modelStore.context = {
           release: mockRelease, // Create the mock function first
+          // releaseContext 会先 stopCompletion 再 release，缺了会中断释放链
+          stopCompletion: jest.fn(async () => {}),
         } as any;
         modelStore.activeModelId = 'test-id';
         modelStore.appState = 'active'; // Set initial app state to 'active'
 
         // Simulate going to background
         //
-        // ⚠️ 2026-10-19：自动释放改成**延迟** 30 秒（打开系统相册选图这类
+        // 自动释放改成**延迟** 30 秒（打开系统相册选图这类
         // 秒级后台不值得卸载几 GB 模型再装回来），所以这里要用 fake timers
         // 推进 30 秒才等到真正的 release。切后台那一刻**不应该**释放。
         await modelStore.handleAppStateChange('background');
         expect(mockRelease).not.toHaveBeenCalled();
 
         jest.advanceTimersByTime(31_000);
-        // 让 release 的 promise 跑完
-        await Promise.resolve();
-        await Promise.resolve();
+        // 释放链有多层 await（互斥锁 → stopCompletion → runInAction），
+        // 微任务要多冲刷几轮才走完
+        for (let i = 0; i < 30; i++) {
+          await Promise.resolve();
+        }
 
         // 超时后确实释放了
         expect(mockRelease).toHaveBeenCalled();

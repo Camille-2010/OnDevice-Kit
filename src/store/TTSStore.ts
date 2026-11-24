@@ -35,7 +35,25 @@ import {
 } from '../services/tts/textLang';
 import {getSystemVoicesCached} from '../services/tts/engines/system/voices';
 import {chineseToIPA, containsHan} from '../services/tts/chineseG2P';
+import {
+  peekVoiceResultTemp,
+  saveVoiceResultTemp,
+  readVoiceResultWav,
+  downloadVoiceResultToPublic,
+} from '../services/audio/voiceResultCache';
+import {encodeWav16, floatPcmToInt16} from '../services/gsv/onnx/wavOut';
+import {
+  bytesToBase64,
+  playPcmBase64,
+  stopPcmPlayback,
+} from '../services/tts/cloudPlayer';
+import {
+  noteIdleSlotActivity,
+  registerIdleReleaser,
+  scheduleIdleRelease,
+} from '../services/modelMemory/idleRelease';
 import {chatSessionStore} from './ChatSessionStore';
+import {notifyVoiceError} from '../utils/voiceErrorNotify';
 
 /** Supertonic 语言选择器里可以选的值（比引擎的 SupertonicLanguage 多一个 zh） */
 export type SupertonicLanguageOption = SupertonicLanguage | 'zh';
@@ -103,6 +121,14 @@ const DEFAULT_SUPERTONIC_LANGUAGE: SupertonicLanguage = 'na';
 
 const previewMessageId = (voice: Voice): string =>
   `preview:${voice.engine}:${voice.id}`;
+
+/**
+ * 神经引擎缓存复用路径的文本长度上限（2026-11-22 全语音功能接入）。
+ * 缓存路径 = 全量合成完才出声；原生 speak 对长文本是分块边合成边播。
+ * ≤200 字走缓存（生成语音页/聊天重播的典型长度），更长维持原生流式不缓存，
+ * 避免长文本首声延迟劣化。
+ */
+const NEURAL_CACHE_MAX_TEXT_LEN = 200;
 
 /** 音色的全局唯一键，跨「试听」和「生成语音」共用。 */
 const voiceKey = (voice: Voice): string => `${voice.engine}:${voice.id}`;
@@ -203,6 +229,9 @@ export class TTSStore {
    * 和 speechError 分开：错误用红色、提示用普通色。播放开始时被清空。
    */
   speechHint: string | null = null;
+
+  /** 下载本机 TTS 上一次合成结果到 Download 目录（2026-11-22 全语音功能接入） */
+  downloadingTts: boolean = false;
 
   /**
    * 当前 speechError 是否来自聊天链路（消息朗读按钮 / VoiceChip / 自动朗读
@@ -422,6 +451,46 @@ export class TTSStore {
   }
 
   /**
+   * 把上一次本机 TTS 合成结果复制到公共 Download 目录（文件管理刷新可见）。
+   * 手动下载的副本不在缓存槽里，永不被自动清理。
+   * 2026-11-22 全语音功能接入（生成语音页按钮）。
+   */
+  async downloadTtsResult(): Promise<string | null> {
+    if (this.downloadingTts) {
+      return null;
+    }
+    runInAction(() => {
+      this.downloadingTts = true;
+      this.speechError = null;
+    });
+    try {
+      const dest = await downloadVoiceResultToPublic(
+        'tts-local',
+        'OnDeviceKit-TTS',
+      );
+      runInAction(() => {
+        this.speechHint = dest
+          ? `已下载到 Download 目录：${dest.split('/').pop()}`
+          : '还没有可下载的合成结果，先播放一次';
+      });
+      if (!dest) {
+        notifyVoiceError('语音下载失败', '还没有可下载的合成结果，先播放一次');
+      }
+      return dest;
+    } catch (err) {
+      runInAction(() => {
+        this.speechError = describeSpeechError(err);
+      });
+      notifyVoiceError('语音下载失败', describeSpeechError(err));
+      return null;
+    } finally {
+      runInAction(() => {
+        this.downloadingTts = false;
+      });
+    }
+  }
+
+  /**
    * 这个音色此刻是否处在「正在加载」阶段。
    *
    * 试听按钮 / 音色行用它来显示转圈 + 「正在加载音色…」—— 直接显示
@@ -621,6 +690,20 @@ export class TTSStore {
   }
 
   /**
+   * 内部：开始播放 → 取消可能已排队的「闲置释放」。
+   * 少了这一步，上一次播放排下的计时器会在这次朗读中途把引擎收走，
+   * 表现就是「播到一半突然没声音 / 下一句重新加载卡几秒」。
+   */
+  private notePlaybackActive() {
+    noteIdleSlotActivity('tts');
+  }
+
+  /** 内部：回到空闲 → 按「闲置释放」设置排一次释放（设置为 0 时不做事）。 */
+  private notePlaybackIdle() {
+    scheduleIdleRelease('tts');
+  }
+
+  /**
    * Stop any in-flight playback and reset state to idle.
    */
   async stop(): Promise<void> {
@@ -629,6 +712,7 @@ export class TTSStore {
     runInAction(() => {
       this.playbackState = {mode: 'idle'};
     });
+    this.notePlaybackIdle();
     this.streamStripper = null;
     this.streamPlaceholderEmitted = false;
     if (state.mode === 'streaming') {
@@ -645,6 +729,13 @@ export class TTSStore {
       } catch (err) {
         console.warn('[TTSStore] stop failed:', err);
       }
+    }
+    // 2026-11-22 缓存复用路径直接走 PCM 播放器（不经引擎）——一并停掉。
+    // 对正在走的原生引擎播放是幂等空操作。
+    try {
+      await stopPcmPlayback();
+    } catch {
+      // 未在播 / 模块缺失：忽略
     }
   }
 
@@ -791,6 +882,44 @@ export class TTSStore {
   }
 
   /**
+   * 神经引擎（Kokoro / Supertonic）统一缓存播放（2026-11-22 全语音功能接入）。
+   *   · 命中（同 feature+key）→ 读缓存 WAV 直接播，**完全不加载引擎**（秒响）；
+   *   · 未命中 → 静音合成拿 PCM（不播放）→ 落一份缓存槽 → 同一原生播放器播。
+   * 与原 engine.play 的差别：合成完整结束后才出声（原生 speak 对长文本是
+   * 边合成边播）——所以 play/preview 只对 ≤ NEURAL_CACHE_MAX_TEXT_LEN 的
+   * 文本走这条路，更长文本维持原生流式路径（不缓存）。
+   * system / kitten 拿不到 PCM，不进这条路（维持原样）。
+   */
+  private async playNeuralCached(
+    feature: string,
+    cacheKey: string,
+    synth: () => Promise<{samples: Float32Array; sampleRate: number}>,
+  ): Promise<void> {
+    const cachedPath = peekVoiceResultTemp(feature, cacheKey);
+    if (cachedPath) {
+      try {
+        const {bytes, sampleRate, channels} =
+          await readVoiceResultWav(cachedPath);
+        await playPcmBase64(bytesToBase64(bytes), sampleRate, channels);
+        return;
+      } catch {
+        // 缓存读取失败 → 当未命中，正常合成
+      }
+    }
+    const buf = await synth();
+    const pcm16 = floatPcmToInt16(buf.samples);
+    const wavBytes = encodeWav16(pcm16, buf.sampleRate);
+    // 缓存写失败不拦播放主流程
+    await saveVoiceResultTemp(feature, cacheKey, wavBytes).catch(() => {});
+    const pcmU8 = new Uint8Array(
+      pcm16.buffer,
+      pcm16.byteOffset,
+      pcm16.byteLength,
+    );
+    await playPcmBase64(bytesToBase64(pcmU8), buf.sampleRate, 1);
+  }
+
+  /**
    * Speak `text` as a single utterance (replay path).
    */
   async play(
@@ -803,6 +932,10 @@ export class TTSStore {
         this.speechError = this.ttsBlockMessage;
         this.speechErrorFromChat = opts?.fromChat === true;
       });
+      // 聊天链路已有 TTSErrorDialog 全局弹窗，别重复弹
+      if (!opts?.fromChat) {
+        notifyVoiceError('语音播放失败', this.ttsBlockMessage);
+      }
       return;
     }
     const voice = opts?.voiceOverride ?? this.currentVoice;
@@ -811,6 +944,9 @@ export class TTSStore {
         this.speechError = '还没有选择音色，先挑一个再播放';
         this.speechErrorFromChat = opts?.fromChat === true;
       });
+      if (!opts?.fromChat) {
+        notifyVoiceError('语音播放失败', '还没有选择音色，先挑一个再播放');
+      }
       return;
     }
 
@@ -847,6 +983,7 @@ export class TTSStore {
     runInAction(() => {
       this.playbackState = {mode: 'playing', messageId};
     });
+    this.notePlaybackActive();
 
     try {
       const engine = getEngine(effectiveVoice.engine);
@@ -857,7 +994,42 @@ export class TTSStore {
         isChineseVoice(effectiveVoice) &&
         containsHan(spokenText) &&
         typeof engine.playPhonemes === 'function';
-      if (speakChinesePhonemes) {
+      // 2026-11-22 全语音功能接入：Kokoro / Supertonic 能经静音合成拿到
+      // PCM → 走「同文本复用 + 下载」的缓存路径；system / kitten 拿不到
+      // 字节，维持原原生播放。长文本维持原生流式（见 NEURAL_CACHE_MAX_TEXT_LEN）。
+      if (
+        (effectiveVoice.engine === 'kokoro' ||
+          effectiveVoice.engine === 'supertonic') &&
+        typeof engine.synthesizeSilent === 'function' &&
+        spokenText.length <= NEURAL_CACHE_MAX_TEXT_LEN
+      ) {
+        const cacheKey =
+          `tts-local|${effectiveVoice.engine}|${effectiveVoice.id}|` +
+          (effectiveVoice.engine === 'supertonic'
+            ? `${this.supertonicLanguageFor(spokenText)}|${this.supertonicSteps}|`
+            : '') +
+          spokenText;
+        await this.playNeuralCached('tts-local', cacheKey, async () => {
+          if (speakChinesePhonemes) {
+            return engine.synthesizeSilent!(
+              {phonemes: chineseToIPA(spokenText)},
+              effectiveVoice,
+            );
+          }
+          if (effectiveVoice.engine === 'supertonic') {
+            return (engine as SupertonicEngine).synthesizeSilent(
+              spokenText,
+              effectiveVoice,
+              {
+                language: this.supertonicLanguageFor(spokenText),
+                inferenceSteps: this.supertonicSteps,
+              },
+            );
+          }
+          return engine.synthesizeSilent!(spokenText, effectiveVoice);
+        });
+      } else if (speakChinesePhonemes) {
+        // 老引擎（无静音合成）/ 超长文本：维持原原生音素播放
         await engine.playPhonemes!(chineseToIPA(spokenText), effectiveVoice);
       } else if (effectiveVoice.engine === 'supertonic') {
         await (engine as SupertonicEngine).play(spokenText, effectiveVoice, {
@@ -875,6 +1047,10 @@ export class TTSStore {
         this.speechError = describeSpeechError(err);
         this.speechErrorFromChat = opts?.fromChat === true;
       });
+      // 聊天链路已有 TTSErrorDialog，别重复弹
+      if (!opts?.fromChat) {
+        notifyVoiceError('语音播放失败', describeSpeechError(err));
+      }
     } finally {
       this.endPreparing(messageId);
       runInAction(() => {
@@ -885,6 +1061,7 @@ export class TTSStore {
           this.playbackState = {mode: 'idle'};
         }
       });
+      this.notePlaybackIdle();
     }
   }
 
@@ -904,6 +1081,7 @@ export class TTSStore {
       runInAction(() => {
         this.speechError = this.ttsBlockMessage;
       });
+      notifyVoiceError('试听失败', this.ttsBlockMessage);
       return;
     }
     const messageId = previewMessageId(voice);
@@ -921,9 +1099,37 @@ export class TTSStore {
     runInAction(() => {
       this.playbackState = {mode: 'playing', messageId};
     });
+    this.notePlaybackActive();
     try {
       const engine = getEngine(voice.engine);
-      if (voice.engine === 'supertonic') {
+      // 2026-11-22 全语音功能接入：试听固定样例 → Kokoro/Supertonic 走缓存
+      // （重复试听秒响）；system/kitten 维持原原生播放。
+      if (
+        (voice.engine === 'kokoro' || voice.engine === 'supertonic') &&
+        typeof engine.synthesizeSilent === 'function'
+      ) {
+        const cacheKey =
+          `tts-preview|${voice.engine}|${voice.id}|` +
+          (voice.engine === 'supertonic'
+            ? `${this.toEngineSupertonicLanguage(this.supertonicLanguage)}|${this.supertonicSteps}|`
+            : '');
+        await this.playNeuralCached('tts-preview', cacheKey, async () => {
+          if (voice.engine === 'supertonic') {
+            return (engine as SupertonicEngine).synthesizeSilent(
+              TTS_PREVIEW_SAMPLE,
+              voice,
+              {
+                language: this.toEngineSupertonicLanguage(
+                  this.supertonicLanguage,
+                ),
+                inferenceSteps: this.supertonicSteps,
+              },
+            );
+          }
+          return engine.synthesizeSilent!(TTS_PREVIEW_SAMPLE, voice);
+        });
+      } else if (voice.engine === 'supertonic') {
+        // 老引擎（无静音合成）：维持原原生播放（带语言与步数）
         await (engine as SupertonicEngine).play(TTS_PREVIEW_SAMPLE, voice, {
           language: this.toEngineSupertonicLanguage(this.supertonicLanguage),
           inferenceSteps: this.supertonicSteps,
@@ -938,6 +1144,7 @@ export class TTSStore {
         this.speechError = describeSpeechError(err);
         this.speechErrorFromChat = false;
       });
+      notifyVoiceError('试听失败', describeSpeechError(err));
     } finally {
       this.endPreparing(messageId);
       runInAction(() => {
@@ -948,6 +1155,7 @@ export class TTSStore {
           this.playbackState = {mode: 'idle'};
         }
       });
+      this.notePlaybackIdle();
     }
   }
 
@@ -1010,6 +1218,7 @@ export class TTSStore {
     runInAction(() => {
       this.playbackState = {mode: 'streaming', messageId, handle};
     });
+    this.notePlaybackActive();
   }
 
   /** Delta chunk from the LLM stream. */
@@ -1096,6 +1305,7 @@ export class TTSStore {
               this.streamPlaceholderEmitted = false;
             }
           });
+          this.notePlaybackIdle();
         });
       return;
     }
@@ -1283,3 +1493,22 @@ export class TTSStore {
 }
 
 export const ttsStore = new TTSStore();
+
+/**
+ * 把「释放语音引擎」注册给统一的闲置调度器。
+ *
+ * 只释放**确实空闲**的引擎：正在播放 / 流式合成中途被计时器打断的话，
+ * 用户会听到声音突然断掉；返回 false 让「立即释放」也能如实反馈。
+ * 系统 TTS 没有神经资源，`getActiveEngineId()` 为 'system' 时不必释放。
+ */
+registerIdleReleaser('tts', async () => {
+  if (ttsStore.playbackState.mode !== 'idle') {
+    return false;
+  }
+  const active = ttsRuntime.getActiveEngineId();
+  if (active === null || active === 'system') {
+    return false;
+  }
+  await ttsRuntime.release();
+  return true;
+});

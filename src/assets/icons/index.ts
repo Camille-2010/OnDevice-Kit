@@ -146,3 +146,4 @@ export {default as UploadSmIcon} from './upload-sm.svg';
 export {default as XLgIcon} from './x-lg.svg';
 export {default as XMdIcon} from './x-md.svg';
 export {default as XSmIcon} from './x-sm.svg';
+export {default as QQIcon} from './qq.svg';

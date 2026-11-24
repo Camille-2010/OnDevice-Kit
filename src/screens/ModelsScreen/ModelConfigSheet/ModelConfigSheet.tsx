@@ -60,7 +60,7 @@ export const ModelConfigSheet: React.FC<{
       <Pressable style={st.backdrop} onPress={onClose} />
       <View style={st.center} pointerEvents="box-none">
         {/*
-        ⚠️ card 必须自带底色 + 圆角。
+        card 必须自带底色 + 圆角。
         原来是 `backgroundColor: 'transparent'`，而 LoadConfigSection /
         SessionConfigSection / VisionConfigSection 三个 tab 内部**都只有
         文字和滑块**，没有自己的卡片面 —— 于是弹窗内容直接浮在「被压暗的
@@ -76,7 +76,7 @@ export const ModelConfigSheet: React.FC<{
           glassType="regular"
           tint={dialogGlassTint(theme)}
           // 不透明度与其他弹窗统一为 0.34：真实模糊层透出来才是毛玻璃
-          // （见 SheetGlass 的统一注释），0.45 偏灰暗（用户反馈「磨砂太暗」）。
+          // （见 SheetGlass 的统一注释），0.45 偏灰暗（磨砂太暗）。
           // forceFrosted：强制磨砂路径，blur 才会真正生效（原生 AGSL 路径下
           // blur 被忽略），并避开小米 HyperOS 覆盖层采样透明的坑。
           tintOpacity={0.34}
@@ -98,7 +98,7 @@ export const ModelConfigSheet: React.FC<{
               // 解析不到父容器高度）。定高 + 内部 ScrollView flex:1 →
               // 内容超了就在剩余空间里滚动，底部操作条永远完整可见；
               // 配合外层 justifyContent:'center' + 上下留白，弹窗稳定
-              // 居中、不贴顶/底边（用户反馈「底部被挡住了」）。
+              // 居中、不贴顶/底边（底部被挡住了）。
               height: Math.round(windowHeight * 0.6),
             },
           ]}>
@@ -220,12 +220,12 @@ const st = StyleSheet.create({
   center: {
     flex: 1,
     // 垂直居中。之前改成 flex-start + paddingTop:64，在低端机（屏幕高、
-    // 弹层矮）上会顶到顶部，观感像"贴着头"，用户反馈太靠上 —— 改回居中。
+    // 弹层矮）上会顶到顶部，观感像"贴着头"，太靠上 —— 改回居中。
     justifyContent: 'center',
     // 28 → 18：窗口在「稍微变宽一点」，左右各多出 10px
     paddingHorizontal: 18,
     // 上下留白：让居中的卡片离屏幕顶/底各留一段，避免底部被手势栏/
-    // 屏幕边缘挡住（用户反馈「底部被挡住了」）。
+    // 屏幕边缘挡住（底部被挡住了）。
     paddingVertical: 36,
   },
   card: {
@@ -286,7 +286,7 @@ const st = StyleSheet.create({
     // 标签页/底部操作条」后的剩余空间，内容超出就在这块区域里滚动，
     // 底部操作条因此永远贴在卡片底部、完整可见。
     // （之前用 flexShrink:1，ScrollView 不收缩、把底部操作条顶出屏幕
-    //  → 用户反馈「底部被挡住了」。）
+    //  → 「底部被挡住了」。）
     flex: 1,
   },
   scrollContent: {

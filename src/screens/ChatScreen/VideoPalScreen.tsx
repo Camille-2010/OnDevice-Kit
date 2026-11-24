@@ -1,5 +1,5 @@
 import React, {useState, useCallback, useContext, useEffect} from 'react';
-import {View, StyleSheet} from 'react-native';
+import {View, StyleSheet, Alert} from 'react-native';
 import {observer} from 'mobx-react';
 import {ChatView, EmbeddedVideoView} from '../../components';
 import {PalSheet} from '../../components/PalsSheets';
@@ -83,24 +83,62 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
                   projectionModelPath,
                 );
                 // Initialize with both the main model and projection model
-                modelStore.initContext(palDefaultModel, projectionModelPath);
+                modelStore
+                  .initContext(palDefaultModel, projectionModelPath)
+                  .catch(error => {
+                    // 此前裸调:加载失败(取消/损坏)只在控制台,相机页
+                    // 永远空白无提示(审查遗漏类 P1)
+                    console.error('Failed to init context:', error);
+                    Alert.alert(
+                      '模型加载失败',
+                      String(
+                        (error as Error)?.message ?? '未知错误',
+                      ),
+                    );
+                  });
               })
               .catch(error => {
                 console.error('Failed to get projection model path:', error);
                 // Fall back to initializing without projection model
-                modelStore.initContext(palDefaultModel);
+                modelStore
+                  .initContext(palDefaultModel)
+                  .catch(loadError => {
+                    console.error('Failed to init context:', loadError);
+                    Alert.alert(
+                      '模型加载失败',
+                      String(
+                        (loadError as Error)?.message ?? '未知错误',
+                      ),
+                    );
+                  });
               });
           } else {
             console.warn(
               'Default projection model not found, initializing without it',
             );
-            modelStore.initContext(palDefaultModel);
+            modelStore
+              .initContext(palDefaultModel)
+              .catch(error => {
+                console.error('Failed to init context:', error);
+                Alert.alert(
+                  '模型加载失败',
+                  String((error as Error)?.message ?? '未知错误'),
+                );
+              });
           }
         } else {
           console.log(
             'Model does not support multimodal or has no default projection model',
           );
-          modelStore.initContext(palDefaultModel);
+          modelStore
+            .initContext(palDefaultModel)
+            .catch(error => {
+              console.error('Failed to init context:', error);
+              Alert.alert(
+                '模型加载失败',
+                String((error as Error)?.message ?? '未知错误'),
+              );
+            });
         }
       }
     }

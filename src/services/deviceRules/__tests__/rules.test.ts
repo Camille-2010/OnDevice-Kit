@@ -120,6 +120,24 @@ describe('fetchRules', () => {
     expect(await fetchRules('1.17.3', 'android')).toBeNull();
   });
 
+  it('falls back to the next jsDelivr mirror when the primary CDN fails', async () => {
+    // 国内 cdn.jsdelivr.net 的 TLS 握手会被重置，此时必须轮到备用域名
+    const fetchMock = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('TLS handshake reset'))
+      .mockImplementationOnce(async () => ({
+        ok: true,
+        json: async () => newSchemaDoc,
+      }));
+    (global as unknown as {fetch: jest.Mock}).fetch = fetchMock;
+
+    const rules = await fetchRules('1.17.3', 'android');
+
+    expect(rules).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain('fastly.jsdelivr.net');
+  });
+
   it('returns null on a platform mismatch', async () => {
     mockFetch(() => ({
       ok: true,

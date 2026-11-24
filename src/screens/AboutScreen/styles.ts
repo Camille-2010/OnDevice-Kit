@@ -134,7 +134,7 @@ export const createStyles = (theme: Theme, insets: EdgeInsets) =>
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
-      paddingVertical: theme.spacing.default * 1.5,
+      paddingVertical: 8,
       gap: theme.spacing.default / 2,
     },
     legalLink: {
@@ -156,6 +156,89 @@ export const createStyles = (theme: Theme, insets: EdgeInsets) =>
     pillGap: {
       marginBottom: 10,
     },
+    // 独立小节标题（本应用 / 上游项目）：和上方内容拉开距离，
+    // 避免和卡片贴在一起；蓝色竖杠由 SectionLabel 自带
+    groupTitle: {
+      alignSelf: 'flex-start',
+      marginTop: 22,
+      marginBottom: 10,
+    },
+    // 每个模块独立成一张卡：标题在卡外（带蓝杠），卡内留内边距
+    moduleTitle: {
+      alignSelf: 'flex-start',
+      marginTop: 16,
+      marginBottom: 8,
+    },
+    // 仓库模块：整块只有一层玻璃（卡片本身），内部按钮透明不叠加
+    moduleCard: {
+      padding: theme.spacing.default,
+    },
+    // 开发者资料卡：与「设置 → 关于我们」页的开发者卡完全一致
+    // （64dp 圆形头像 + 18 加粗名字 + 12 两行灰色简介）。
+    developerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 74,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    developerAvatar: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      backgroundColor: '#E8C547',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 3,
+      borderColor: theme.colors.background,
+      overflow: 'hidden',
+    },
+    developerAvatarImg: {
+      width: 58,
+      height: 58,
+      borderRadius: 29,
+    },
+    developerText: {
+      flex: 1,
+      minWidth: 0,
+      marginLeft: 12,
+    },
+    developerName: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: theme.colors.onSurface,
+    },
+    developerBio: {
+      marginTop: 3,
+      fontSize: 12,
+      lineHeight: 17,
+      color: theme.colors.onSurfaceVariant,
+    },
+    // 纯文字链接按钮：无玻璃底、无边框，只有图标 + 文字。
+    // 占满卡片宽度 + 44 高，整行可点（原来只有图标+文字那一小块，不好点）。
+    linkButton: {
+      alignSelf: 'stretch',
+      borderRadius: 12,
+      backgroundColor: 'transparent',
+      minHeight: 44,
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      justifyContent: 'center',
+    },
+    // 按钮内容（图标 + 文字）靠左，与下方网址左对齐
+    linkButtonContent: {justifyContent: 'flex-start'},
+    // 仓库地址小胶囊：紧跟按钮，间距收一点
+    repoUrlPill: {
+      alignSelf: 'stretch',
+      justifyContent: 'center',
+      marginTop: 2,
+      marginBottom: 6,
+      paddingVertical: 4,
+    },
+    // 反馈按钮与上方分组拉开
+    feedbackBlock: {
+      marginTop: 22,
+    },
     // 胶囊内的说明正文（flex:1 才会在胶囊宽度内换行）
     pillText: {
       flex: 1,
@@ -167,7 +250,8 @@ export const createStyles = (theme: Theme, insets: EdgeInsets) =>
       flex: 1,
       color: theme.colors.onSurfaceVariant,
       fontSize: 12,
-      opacity: 0.75,
+      // 浅色不透明磨砂板上小字别再降透明度，否则发白读不清
+      opacity: 0.9,
     },
     // 小节标题做成小 chip
     chipPill: {
@@ -191,10 +275,76 @@ export const createStyles = (theme: Theme, insets: EdgeInsets) =>
       fontSize: 14,
       opacity: 0.7,
     },
-    // 底部隐私/条款：整行居中
+    // 仓库地址 / 官网地址（小号灰字，左对齐），让用户一眼看清链到哪
+    repoUrlText: {
+      color: theme.colors.onSurfaceVariant,
+      fontSize: 11,
+      opacity: 0.8,
+      textAlign: 'left',
+      alignSelf: 'stretch',
+      marginTop: 6,
+      paddingHorizontal: 6,
+    },
+    // 「上游原始项目」模块底部：设计灵感致谢（与设置页致谢卡同一句文案）
+    creditNote: {
+      color: theme.colors.onSurfaceVariant,
+      fontSize: 12.5,
+      lineHeight: 19,
+      opacity: 0.9,
+      alignSelf: 'stretch',
+      paddingHorizontal: 6,
+      marginTop: 10,
+    },
+    // 「联系我们」卡片顶部的说明文字
+    contactHint: {
+      ...theme.fonts.bodySmall,
+      color: theme.colors.onSurfaceVariant,
+      lineHeight: 20,
+      opacity: 0.9,
+      alignSelf: 'stretch',
+      paddingHorizontal: 6,
+      marginTop: 2,
+      marginBottom: 6,
+    },
+    // 两个入口之间的极细分隔线（纯 View，不加 elevation / overflow，避免 Android 合成层白块）
+    contactDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: theme.colors.surfaceVariant,
+      opacity: 0.8,
+      marginHorizontal: 6,
+      marginVertical: 2,
+    },
+    // 底部隐私/条款：一整条磨砂玻璃胶囊
     legalPill: {
       alignSelf: 'stretch',
       justifyContent: 'center',
-      paddingVertical: 8,
+      marginTop: 18,
+      borderRadius: 999,
+      paddingVertical: 4,
+    },
+    // 协议与清单：两张独立卡片，整行可点
+    legalCard: {
+      marginTop: 8,
+    },
+    legalCardRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: theme.spacing.default,
+      paddingVertical: 14,
+      gap: 12,
+    },
+    legalCardText: {
+      flex: 1,
+    },
+    legalCardTitle: {
+      color: theme.colors.onSurface,
+      fontSize: 15,
+      fontWeight: '600',
+    },
+    legalCardHint: {
+      marginTop: 4,
+      color: theme.colors.onSurfaceVariant,
+      fontSize: 12,
+      lineHeight: 18,
     },
   });

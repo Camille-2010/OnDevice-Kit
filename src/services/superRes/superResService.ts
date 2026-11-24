@@ -2,7 +2,8 @@
  * 本地 ONNX 超分推理服务。
  *
  * 流程：
- *   1. ensureModel  —— 首次使用时把 .onnx 下载到 App 私有目录（带完整性校验 + 镜像重试）
+ *   1. ensureModel  —— 把 .onnx 备好到 App 私有目录：**魔搭直连下载优先**
+ *      （国内快且稳，GitHub 镜像链兜底），assets 复制仅保留机制、最后手动导入兜底
  *   2. runSuperRes —— 用 onnxruntime-react-native 在端侧推理（CPU，稳定优先）
  *   3. 在 RN 侧完成「后处理」（反归一化 + NCHW→RGBA），输出以 base64 回传 WebView
  *
@@ -17,6 +18,12 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import {InferenceSession, Tensor} from 'onnxruntime-react-native';
 
 import {SRModel, SRNormalization, SR_MODEL_DIR, modelUrls} from './models';
+import {withDownloadLock} from '../downloads/downloadGuard';
+import {
+  noteIdleSlotActivity,
+  registerIdleReleaser,
+  scheduleIdleRelease,
+} from '../modelMemory/idleRelease';
 
 /** 模型目录绝对路径（App 私有，离线可用）。 */
 export const modelDir = () => `${RNFS.DocumentDirectoryPath}/${SR_MODEL_DIR}`;
@@ -94,10 +101,11 @@ async function looksLikeOnnx(path: string): Promise<boolean> {
 }
 
 /**
- * 确保模型文件在本地可用（三级兜底）：
+ * 确保模型文件在本地可用（按可靠性排序的三级兜底）：
  *   1. 已存在且体积精确匹配 → 直接返回
- *   2. 网络可连 → 走镜像下载（不占安装包体积）
- *   3. 下载失败（镜像全挂 / 无网络）→ 用安装包内置的 assets 模型兜底，离线也能用
+ *   2. 魔搭直连下载（第一候选，国内快且稳；GitHub 镜像链在候选链后半段兜底）
+ *   3. assets 复制兜底（APK 已不再内置模型，此路径仅保留机制，
+ *      未来若有小模型重新内置时无需改代码）
  *   4. 仍失败 → 提示从「下载」目录手动导入
  */
 export async function ensureModel(
@@ -116,27 +124,43 @@ export async function ensureModel(
     await RNFS.unlink(dest).catch(() => undefined);
   }
 
-  // ① 网络下载优先（镜像可连时不占用安装包体积）
+  // ① 魔搭直连（第一候选）+ GitHub 镜像链兜底
   if (await tryDownloadModel(model, dest, onProgress)) {
     return dest;
   }
 
-  // ② 下载失败 → 安装包内置模型兜底（离线也能用）
+  // ② 安装包内置 assets（当前 APK 不内置任何模型，此步会快速失败跳过）
   try {
     await copyBundledModel(model, dest, onProgress);
     return dest;
-  } catch (bundleErr) {
-    // ③ 仍失败 → 尝试「下载」目录手动导入，最后给出可读错误
-    const manualErr = await tryManualImport(model, dest, onProgress);
-    if (manualErr) {
-      throw new Error(
-        `模型「${model.label}」获取失败：${String(
-          (bundleErr as Error)?.message ?? bundleErr,
-        )}。${manualErr}`,
-      );
-    }
-    return dest;
+  } catch {
+    // APK 未打包该模型 → 走手动导入
   }
+
+  // ③ 下载也失败 → 尝试「下载」目录手动导入，最后给出可读错误
+  const manualErr = await tryManualImport(model, dest, onProgress);
+  if (manualErr) {
+    throw new Error(
+      `模型「${model.label}」获取失败（下载/导入均不可用）。${manualErr}`,
+    );
+  }
+  return dest;
+}
+
+/**
+ * 「准备模型」按钮用的预下载入口。
+ *
+ * 必须和推理路径共用同一把**按目标文件路径**的锁：两个 model.id 可能指向
+ * 同一个 .onnx（如 anime-fast 与 animevideo-v3），只按 id 去重拦不住，
+ * 两边同时 unlink + download 会把文件互相截断。
+ */
+export function preloadModel(
+  model: SRModel,
+  onProgress?: (fraction: number) => void,
+): Promise<string> {
+  return withDownloadLock(`superres:${localPathOf(model)}`, () =>
+    ensureModel(model, onProgress),
+  );
 }
 
 /** 从镜像下载模型；成功返回 true，失败（含全部重试耗尽 / 无下载地址）返回 false。 */
@@ -332,7 +356,36 @@ async function getSession(
     return cached;
   }
 
-  let path = await ensureModel(model, onProgress);
+  // WebView 会并发发多个 tile，每个 tile 都调 runTile → getSession。以前
+  // sessionCache 只在**创建成功后**写入，并发调用会全部 miss，进而并发跑
+  // ensureModel → 对同一个 .onnx 反复 unlink + downloadFile 互相踩踏。
+  //
+  // 现在分两层加锁，且**两层返回类型不同**（文件层是路径、会话层是
+  // InferenceSession），不能共用同一个 key —— withDownloadLock 的
+  // singleflight 会把在途 Promise 直接返回给第二个调用方，类型与语义都错。
+  //   ① 文件层：与 UI 的「准备模型」共用 `superres:<path>`，返回路径
+  //   ② 会话层：按 model.id 用 `superres-session:<id>`，返回 session
+  const path = await preloadModel(model, onProgress);
+
+  return withDownloadLock(`superres-session:${model.id}`, async () => {
+    // 等锁期间可能已被前一个调用创建好
+    const raced = sessionCache.get(model.id);
+    if (raced) {
+      return raced;
+    }
+    const session = await createSession(model, path, onProgress);
+    sessionCache.set(model.id, session);
+    return session;
+  });
+}
+
+/** 真正下载模型并创建推理会话（由 getSession 在会话锁内调用一次）。 */
+async function createSession(
+  model: SRModel,
+  initialPath: string,
+  onProgress?: (fraction: number) => void,
+): Promise<InferenceSession> {
+  let path = initialPath;
   const providers = USE_NNAPI ? ['nnapi', 'cpu'] : ['cpu'];
 
   const tryCreate = async (p: string) => {
@@ -354,9 +407,11 @@ async function getSession(
   }
 
   if (!session) {
-    // 修不动：删掉重下一次再试，仍失败就把原因抛给用户
+    // 修不动：删掉重下一次再试，仍失败就把原因抛给用户。
+    // 走 preloadModel 而不是 ensureModel：文件删除 + 重下同样要拿文件层锁，
+    // 否则可能和 UI 的「准备模型」撞在同一路径上。
     await RNFS.unlink(path).catch(() => undefined);
-    path = await ensureModel(model, onProgress);
+    path = await preloadModel(model, onProgress);
     await tryDowngradeOpset(path);
     try {
       session = await tryCreate(path);
@@ -367,7 +422,6 @@ async function getSession(
     }
   }
 
-  sessionCache.set(model.id, session);
   return session;
 }
 
@@ -458,6 +512,8 @@ export async function runTile(
   tile: SRTile,
   onProgress?: (fraction: number) => void,
 ): Promise<SRTileOut> {
+  // 有新的推理进来说明用户还在用，取消可能已排队的闲置释放
+  noteIdleSlotActivity('superres');
   const session = await getSession(model, onProgress);
   const {w, h, rgb} = tile;
 
@@ -498,6 +554,9 @@ export async function runTile(
   }
 
   const rgba = postprocess(outData, outDims, model.norm);
+  // 每块推理结束都重置一次计时：WebView 是逐块调用的，重置才能保证
+  // 计的是「最后一块之后」的闲置时间，而不是第一块的。
+  scheduleIdleRelease('superres');
   return {
     idx: tile.idx,
     b64: bytesToBase64(rgba),
@@ -514,3 +573,41 @@ export function releaseSession(modelId: string): void {
     sessionCache.delete(modelId);
   }
 }
+
+/**
+ * 检查某超分模型是否已下载且完整（文件存在 + 体积校验通过）。
+ * 供 SuperResStore 启动时一次性扫描、以及「下载管理」页判定已下载状态。
+ */
+export async function isSRModelDownloaded(model: SRModel): Promise<boolean> {
+  const dest = localPathOf(model);
+  if (!(await RNFS.exists(dest))) {
+    return false;
+  }
+  return isSizeOk(model, dest);
+}
+
+/** 删除某超分模型的本地文件（无论下载中还是已下载）。 */
+export async function deleteSRModel(model: SRModel): Promise<void> {
+  // 先释放会话：文件删了但 sessionCache 里还留着 InferenceSession，
+  // 下次推理会拿着一个指向已删除文件的会话跑，报错还很难懂。
+  releaseSession(model.id);
+  const dest = localPathOf(model);
+  if (await RNFS.exists(dest)) {
+    await RNFS.unlink(dest);
+  }
+}
+
+/** 释放所有已缓存的超分会话，返回释放了几个（供「闲置释放 / 立即释放」用）。 */
+export function releaseAllSessions(): number {
+  const ids = Array.from(sessionCache.keys());
+  for (const id of ids) {
+    releaseSession(id);
+  }
+  return ids.length;
+}
+
+registerIdleReleaser('superres', () => {
+  noteIdleSlotActivity('superres');
+  const released = releaseAllSessions();
+  return released > 0;
+});
