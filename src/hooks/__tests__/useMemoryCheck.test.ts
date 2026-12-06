@@ -157,7 +157,7 @@ describe('useMemoryCheck', () => {
     // localModel.size = 2GB, requirement = 2.4GB
     // ceiling = 2GB → 2.4GB > 2GB → fails (tight or wont_fit)
     //
-    // 现在 ceiling = max(校准值, total*0.75)，光压校准值压不下去，
+    // ⚠️ 现在 ceiling = max(校准值, total*0.75)，光压校准值压不下去，
     // 必须连 total 一起调小，否则系统信号会把它顶成 fits。
     (DeviceInfo.getTotalMemory as jest.Mock).mockResolvedValue(2.5 * 1e9);
     runInAction(() => {
@@ -237,7 +237,7 @@ describe('useMemoryCheck', () => {
     // total 取 2.8GB：系统信号 = 2.8 * 0.75 = 2.1GB，
     // 需求 2.4GB 落在 (2.1GB, 2.8GB] 这个 tight 区间里。
     //
-    // 以前用 8GB total —— 那时 available 只看校准值(2GB)；现在系统信号
+    // ⚠️ 以前用 8GB total —— 那时 available 只看校准值(2GB)；现在系统信号
     // 会参与（8GB * 0.75 = 6GB），2.4GB 直接 fits，tight 永远测不出来。
     (DeviceInfo.getTotalMemory as jest.Mock).mockResolvedValue(2.8 * 1e9); // 2.8GB total
 

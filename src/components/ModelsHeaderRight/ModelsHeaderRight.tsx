@@ -75,7 +75,7 @@ export const ModelsHeaderRight = observer(() => {
         anchorPosition="bottom">
         {/* 只保留真正有功能的条目：三个列表过滤开关 + 重置入口。
             原来的「Filters / View」两个分组标签是纯装饰文字，
-            点不了也没效果，按反馈删除。 */}
+            点不了也没效果，2026-10-23 按反馈删除。 */}
         <Menu.Item
           icon={({size}) => (
             <Image

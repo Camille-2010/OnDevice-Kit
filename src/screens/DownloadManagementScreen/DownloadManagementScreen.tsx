@@ -501,7 +501,7 @@ export const DownloadManagementScreen: React.FC = observer(() => {
   /** 通用行：标题 / 副标题 / 进度条 / 右侧操作 */
   return (
     <View style={styles.screen}>
-      <SubHeader title="下载管理" onBack={() => navigation.goBack()} />
+      <SubHeader title="下载管理" onBack={() => navigation.goBack()} pinned />
 
       <ScrollView
         style={styles.scroll}

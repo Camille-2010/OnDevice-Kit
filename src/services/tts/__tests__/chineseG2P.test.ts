@@ -2,7 +2,7 @@
  * 中文 G2P 回归测试。
  *
  * 基准不是拍脑袋的：期望值全部来自**官方 misaki**（Kokoro v1.0 中文音色
- * 的训练前端，misaki/zh.py + transcription.py，在 PC 上实跑
+ * 的训练前端，misaki/zh.py + transcription.py，2026-10-30 在 PC 上实跑
  * 所得）。之前 phonemize 自带的 IPA 记法和训练分布系统性不一致
  * （ʈʂ vs ꭧ、tɕ vs ʨ、ts vs ʦ、ʐ 不在词表直接丢声母、e→ə vs ɤ、
  * iɑʊ/aɪ vs jau/ai），所有中文音色一个腔的「怪口音」就是它造成的。

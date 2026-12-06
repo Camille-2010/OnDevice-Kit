@@ -18,6 +18,7 @@ describe('UIStore', () => {
     uiStore.setDisplayMemUsage(false);
     uiStore.setValue('modelsScreen', 'filters', []);
     uiStore.setLanguage('en');
+    uiStore.clearPendingChatRequest();
   });
 
   it('should initialize with default values', () => {
@@ -54,6 +55,30 @@ describe('UIStore', () => {
   it('should set auto navigate to chat', () => {
     uiStore.setAutoNavigateToChat(false);
     expect(uiStore.autoNavigatetoChat).toBe(false);
+  });
+
+  it('queues chat requests with an incrementing nonce', () => {
+    uiStore.clearPendingChatRequest();
+    uiStore.requestChat();
+    const first = uiStore.pendingChatRequest;
+    expect(first?.sessionId).toBeUndefined();
+
+    uiStore.requestChat('session-1');
+    const second = uiStore.pendingChatRequest;
+    expect(second?.sessionId).toBe('session-1');
+    expect(second!.nonce).toBe(first!.nonce + 1);
+  });
+
+  it('clears a chat request only for the matching nonce', () => {
+    uiStore.requestChat('session-1');
+    const staleNonce = uiStore.pendingChatRequest!.nonce;
+    uiStore.requestChat('session-2');
+
+    uiStore.clearPendingChatRequest(staleNonce);
+    expect(uiStore.pendingChatRequest?.sessionId).toBe('session-2');
+
+    uiStore.clearPendingChatRequest(uiStore.pendingChatRequest!.nonce);
+    expect(uiStore.pendingChatRequest).toBeNull();
   });
 
   it('should set display memory usage', () => {

@@ -15,7 +15,26 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyPLACEHOLDER_PLACEHOLDER_PLACEH0"
+          "current_key": "AIzaSyDUMMY_DUMMY_DUMMY_DUMMY_DUMMY_DUMMY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.pocketpalai.e2e"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDUMMY_DUMMY_DUMMY_DUMMY_DUMMY_DUMMY"
         }
       ],
       "services": {

@@ -44,10 +44,10 @@ export interface RvcBenchmarkResult {
 
 /** 合成人声样信号（基频+谐波+颤音+包络），与 PC ground truth 同款。
  *
- * 相位必须逐步积分（phase += 2πf/sr），不能用 sin(2π·f(t)·t) 直接写：
+ * ⚠️ 相位必须逐步积分（phase += 2πf/sr），不能用 sin(2π·f(t)·t) 直接写：
  * f0 随时间变化时后者的瞬时频率 = f0 + t·f0'(t)，会随时间线性漂移——
  * 信号本质是个滑音哨子，FCPE 忠实追踪后喂给 net_g 的就是 200→800Hz
- * 的扫频，产出「不是人的声音」（机型验证试听怪声的根因）。
+ * 的扫频，产出「不是人的声音」（2026-11-03 机型验证试听怪声的根因）。
  */
 export const makeSynthVoice = (sec: number, sr: number): Float32Array => {
   const n = Math.floor(sec * sr);

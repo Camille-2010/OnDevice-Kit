@@ -24,9 +24,9 @@ export type PhoneControlSnap = {
  *   · takeScreenshot()   —— Android 11+（API 30）直接截全屏
  *   · dispatchGesture()  —— 点按 / 长按 / 滑动（API 24+）
  *
- * 设备侧必须先在「系统设置 → 无障碍」里启用本应用的服务，
+ * ⚠️ 设备侧必须先在「系统设置 → 无障碍」里启用本应用的服务，
  *    否则所有方法都会 reject（E_NOT_ENABLED）。
- * takeScreenshot 在 Android 11 以下不可用（系统没有该 API），
+ * ⚠️ takeScreenshot 在 Android 11 以下不可用（系统没有该 API），
  *    会 reject（E_UNSUPPORTED）。
  */
 export interface Spec extends TurboModule {

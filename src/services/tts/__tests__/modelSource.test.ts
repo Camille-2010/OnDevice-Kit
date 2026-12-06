@@ -40,7 +40,7 @@ describe('downloadTtsFile 选源', () => {
   });
 
   it('小文本文件在主候选全挂时用 hf-mirror 的 /raw/ 兜底', async () => {
-    // 实测 魔搭 404、hf-mirror resolve 503、HF 官方不通，
+    // 实测 2026-11-09：魔搭 404、hf-mirror resolve 503、HF 官方不通，
     // 只有 /raw/main/ 能取到 Kitten 的 voices-manifest.json。
     const downloadFile = mockSources(url =>
       url.includes('/raw/main/') && url.startsWith('https://hf-mirror.com/')

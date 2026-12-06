@@ -13,6 +13,7 @@ let mockSilentImpl: (
   voice: Voice,
   opts?: {speed?: number},
 ) => Promise<any>;
+let mockAcquireCalls = 0;
 
 jest.mock('../../../tts', () => ({
   getEngine: () => ({
@@ -23,11 +24,15 @@ jest.mock('../../../tts', () => ({
 
 jest.mock('../../../tts/runtime', () => ({
   ttsRuntime: {
-    acquire: async (_engine: unknown, fn: () => Promise<void>) => fn(),
+    acquire: async (_engine: unknown, fn: () => Promise<void>) => {
+      mockAcquireCalls += 1;
+      return fn();
+    },
   },
 }));
 
 beforeEach(() => {
+  mockAcquireCalls = 0;
   mockSilentImpl = async () => ({
     samples: new Float32Array(24000).fill(0.1), // 1s @24k
     sampleRate: 24000,
@@ -86,5 +91,12 @@ describe('synthesizeTextTo16k', () => {
     };
     await synthesizeTextTo16k('hello', fakeVoice('kokoro'), {speed: 0.8});
     expect(seenOpts.speed).toBe(0.8);
+  });
+
+  // 回归护栏：这里若再套一层 ttsRuntime.acquire，会和引擎 synthesizeSilent
+  // 内部的 acquire 形成自等待死锁，导致「自定义音色生成」永久卡住。
+  it('不在外层重复 acquire（防死锁回归）', async () => {
+    await synthesizeTextTo16k('hello world', fakeVoice('kokoro'));
+    expect(mockAcquireCalls).toBe(0);
   });
 });

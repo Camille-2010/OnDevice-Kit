@@ -21,25 +21,49 @@ const KEY_PREFIX = 'apikey:';
 /** 旧版明文 MMKV 实例 id（仅用于一次性迁移读取，新数据绝不写入）。 */
 const LEGACY_MMKV_ID = 'model-dock';
 
-/** engineId → key 的内存镜像。preload 完成后视为与 Keychain 一致。 */
+/** engineId → key 的内存镜像，只属于当前账号。 */
 const cache = new Map<string, string>();
+const clearedEngines = new Set<string>();
+let activeUid: string | null = null;
+let scopeGeneration = 0;
 let preloadPromise: Promise<void> | null = null;
 let keychainBroken = false; // Keychain 异常时置位：只留会话级缓存并不再重试
 
+function serviceFor(uid: string): string {
+  return uid ? `${KEYCHAIN_SERVICE}:${uid}` : `${KEYCHAIN_SERVICE}:logged-out`;
+}
+
+function ensureScope(uid: string): void {
+  if (activeUid === uid) {
+    return;
+  }
+  activeUid = uid;
+  scopeGeneration += 1;
+  cache.clear();
+  clearedEngines.clear();
+  preloadPromise = null;
+  keychainBroken = false;
+}
+
 /**
- * 启动 Keychain → 内存镜像的预加载（幂等，返回同一个 Promise）。
+ * 启动当前账号的 Keychain → 内存镜像预加载（幂等，返回同一个 Promise）。
  * 返回 Promise 是为了让「云端备份」这类需要**完整**密钥表的调用方
  * 能等 preload 真正读完再取，避免只拿到本会话刚写的那一条。
  */
-function startPreload(): Promise<void> {
+function startPreload(uid: string): Promise<void> {
+  ensureScope(uid);
   if (preloadPromise) {
     return preloadPromise;
   }
+  const service = serviceFor(uid);
+  const generation = scopeGeneration;
+  let legacyGlobalToDelete = false;
   preloadPromise = (async () => {
     try {
-      const creds = await Keychain.getGenericPassword({
-        service: KEYCHAIN_SERVICE,
-      });
+      const creds = await Keychain.getGenericPassword({service});
+      if (generation !== scopeGeneration) {
+        return;
+      }
       if (creds !== false && creds.password) {
         // 条目内容损坏时只当作「没有旧密钥」，不能让它把后面的 MMKV
         // 迁移一起带崩（否则老用户升上来会丢 key）。
@@ -54,28 +78,66 @@ function startPreload(): Promise<void> {
         }
         // 只补缺：preload 期间用户可能已写入新 key（cache.has），别覆盖
         for (const [k, v] of Object.entries(parsed)) {
-          if (typeof v === 'string' && !cache.has(k)) {
+          if (typeof v === 'string' && !cache.has(k) && !clearedEngines.has(k)) {
             cache.set(k, v);
           }
         }
+      } else if (uid && creds === false) {
+        // 旧版本只有全局条目。首次以明确账号登录时迁移到该账号命名空间，
+        // 但必须等新条目持久化成功后再删除旧副本。
+        const legacy = await Keychain.getGenericPassword({
+          service: KEYCHAIN_SERVICE,
+        });
+        if (generation !== scopeGeneration) {
+          return;
+        }
+        if (legacy !== false && legacy.password) {
+          legacyGlobalToDelete = true;
+          try {
+            const decoded = JSON.parse(legacy.password);
+            if (decoded && typeof decoded === 'object') {
+              for (const [k, v] of Object.entries(decoded)) {
+                if (
+                  typeof v === 'string' &&
+                  !cache.has(k) &&
+                  !clearedEngines.has(k)
+                ) {
+                  cache.set(k, v);
+                }
+              }
+            }
+          } catch {
+            console.warn('[ModelDock] 旧 Keychain 密钥条目损坏，按空表处理');
+          }
+        }
       }
-      // 一次性迁移：明文 MMKV 里的旧密钥并入 Keychain 后删除明文
+      // 一次性迁移：明文 MMKV 里的旧密钥并入 Keychain，持久化成功后再删明文。
       let migrated = false;
-      const legacy = legacyMmkv();
-      if (legacy) {
-        const keys = legacy.getAllKeys().filter(k => k.startsWith(KEY_PREFIX));
+      const legacyMmkvStore = legacyMmkv();
+      const legacyMmkvKeys: string[] = [];
+      if (legacyMmkvStore) {
+        const keys = legacyMmkvStore
+          .getAllKeys()
+          .filter(k => k.startsWith(KEY_PREFIX));
         for (const k of keys) {
           const engineId = k.slice(KEY_PREFIX.length);
-          const v = legacy.getString(k);
-          if (v && !cache.has(engineId)) {
+          const v = legacyMmkvStore.getString(k);
+          if (v && !cache.has(engineId) && !clearedEngines.has(engineId)) {
             cache.set(engineId, v);
             migrated = true;
           }
-          legacy.delete(k);
+          legacyMmkvKeys.push(k);
         }
       }
-      if (migrated || creds === false || cache.size > 0) {
-        await persist();
+      if (generation !== scopeGeneration) {
+        return;
+      }
+      if (migrated || legacyGlobalToDelete || creds === false || cache.size > 0) {
+        await persist(uid);
+        if (legacyGlobalToDelete) {
+          await Keychain.resetGenericPassword({service: KEYCHAIN_SERVICE});
+        }
+        legacyMmkvKeys.forEach(k => legacyMmkvStore?.delete(k));
       }
     } catch (e) {
       console.warn('[ModelDock] Keychain 不可用，密钥仅本次会话有效:', e);
@@ -95,54 +157,58 @@ function legacyMmkv(): MMKV | null {
 }
 
 /** 把整张密钥表持久化到 Keychain（JSON 单条目）。 */
-async function persist(): Promise<void> {
+async function persist(uid: string): Promise<void> {
   const map: Record<string, string> = {};
   cache.forEach((v, k) => {
     map[k] = v;
   });
   await Keychain.setGenericPassword('keys', JSON.stringify(map), {
-    service: KEYCHAIN_SERVICE,
+    service: serviceFor(uid),
   });
 }
 
-function schedulePersist(): void {
+function schedulePersist(uid: string): void {
   if (keychainBroken) {
     return; // Keychain 已确认不可用：只保留会话级缓存，不再刷失败日志
   }
-  void persist().catch(e => {
+  void persist(uid).catch(e => {
     console.warn('[ModelDock] 密钥写入 Keychain 失败（仅本次会话有效）:', e);
   });
 }
 
 /** 读某引擎的 API Key（无则空串）。同步：读内存镜像。 */
-export function readEngineKey(engineId: string): string {
-  startPreload();
+export function readEngineKey(engineId: string, uid: string): string {
+  startPreload(uid);
   return cache.get(engineId) ?? '';
 }
 
 /** 写（或清空）某引擎的 API Key。空串视为删除。 */
-export function writeEngineKey(engineId: string, key: string): void {
-  startPreload();
+export function writeEngineKey(engineId: string, key: string, uid: string): void {
+  startPreload(uid);
   if (key) {
+    clearedEngines.delete(engineId);
     cache.set(engineId, key);
   } else {
+    clearedEngines.add(engineId);
     cache.delete(engineId);
   }
-  schedulePersist();
+  schedulePersist(uid);
 }
 
 /** 删除某引擎的 API Key。 */
-export function clearEngineKey(engineId: string): void {
-  writeEngineKey(engineId, '');
+export function clearEngineKey(engineId: string, uid: string): void {
+  writeEngineKey(engineId, '', uid);
 }
 
 /**
  * 读取**全部**已配置的密钥（{engineId: key}），供云端加密备份使用。
  * 会等 Keychain 预加载完成，保证拿到的是完整表而非本会话刚写入的子集。
  */
-export async function readAllEngineKeys(): Promise<Record<string, string>> {
+export async function readAllEngineKeys(
+  uid: string,
+): Promise<Record<string, string>> {
   try {
-    await startPreload();
+    await startPreload(uid);
   } catch {
     /* 预加载异常时退回当前内存镜像 */
   }

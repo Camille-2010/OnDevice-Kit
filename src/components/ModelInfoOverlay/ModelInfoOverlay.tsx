@@ -295,7 +295,7 @@ const createStyles = (theme: Theme) =>
     },
     scroll: {
       // 之前是 flexGrow:0：内容按自身高度撑开，超出 card 的 maxHeight 后被
-      // overflow:hidden 直接截掉、滚不动（底部被截）。
+      // overflow:hidden 直接截掉、滚不动（用户反馈底部被截）。
       // 改成可收缩后，内容超出时 ScrollView 收在卡片高度内、能向下翻。
       flexShrink: 1,
     },

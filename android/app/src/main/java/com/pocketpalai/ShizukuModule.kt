@@ -34,7 +34,7 @@ class ShizukuModule(private val reactContext: ReactApplicationContext) :
   override fun getName(): String = NAME
 
   // 监听授权结果:保存引用,模块销毁时移除——否则 RN reload 重建模块后
-  // 重复注册、事件重复 emit
+  // 重复注册、事件重复 emit(2026-11-11 审计 P3)
   private val permissionListener =
       Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == REQUEST_CODE) {
@@ -75,7 +75,7 @@ class ShizukuModule(private val reactContext: ReactApplicationContext) :
 
   /** 以 shell 权限执行一条命令，返回 exit code。
    *
-   * Shizuku 13.x 把 `Shizuku.newProcess(...)` 改成了 **private**
+   * ⚠️ 2026-11-06：Shizuku 13.x 把 `Shizuku.newProcess(...)` 改成了 **private**
    * （v12 时代它是 public 的便捷包装）。13.x 对外公开的入口在 AIDL 层：
    * `IShizukuService.newProcess(cmd, env, dir) -> IRemoteProcess`，
    * 语义与旧包装完全一致（进程以 shell 权限运行）。

@@ -24,7 +24,9 @@ export type MoreKey =
   | 'gptsovits'
   | 'modelDock'
   | 'cloudApi'
-  | 'diskInfer';
+  | 'diskInfer'
+  | 'qqbot'
+  | 'qqbotLite';
 
 interface MoreScreenProps {
   onOpen: (key: MoreKey) => void;
@@ -98,6 +100,18 @@ const MORE_ITEMS: {
     desc: '极限实验 · 权重留在磁盘，跑远超内存的大模型',
     icon3d: 'diskinfer',
   },
+  {
+    key: 'qqbot',
+    title: 'QQ 机器人·完整版',
+    desc: 'NapCat 环境 · 麦麦数字生命',
+    icon3d: 'qqbot',
+  },
+  {
+    key: 'qqbotLite',
+    title: 'QQ 机器人',
+    desc: '一体机 · 用本机模型或自己的 API 回答',
+    icon3d: 'qqbot',
+  },
 ];
 
 const MoreScreen: React.FC<MoreScreenProps> = ({
@@ -111,50 +125,56 @@ const MoreScreen: React.FC<MoreScreenProps> = ({
   const scroll = useScrollMemory('more');
 
   return (
-    <ScrollView
-      ref={scroll.ref}
-      style={styles.container}
-      contentContainerStyle={styles.scrollContent}
-      onScroll={scroll.onScroll}
-      scrollEventThrottle={16}
-      onContentSizeChange={scroll.onContentSizeChange}>
+    // 2026-12-04：顶栏固定不随滚动消失。此前 header 是 ScrollView 的首个
+    // 子节点，向下滑会跟着内容一起滚走；用户要求「模型/更多」两页的顶栏
+    // 钉在顶部（首页/我的保持跟随滚走）。把 header 提到滚动容器外，
+    // ScrollView 用 flex:1 占满剩余高度即可，内容本身不变。
+    <View style={styles.container}>
       {header}
-      <View style={styles.content}>
-        {/* 浮空小字：垫液态玻璃胶囊（margin 移到胶囊上，字体不变） */}
-        <PillLabel style={styles.subtitleWrap}>
-          <Text style={styles.subtitle}>
-            图像、语音与云端服务，全部工具入口
-          </Text>
-        </PillLabel>
-        {/* 一行一张卡：第一行 图标紧贴标题，第二行 小字+右箭头 */}
-        {MORE_ITEMS.map((item, idx) => (
-          <Entrance key={item.key} index={idx + 1} screenKey="more">
-            <SurfaceCard style={styles.card} onPress={() => onOpen(item.key)}>
-              {/* 左图标列 + 右文字列：图标列纵向居中（卡片中间），文字列起点
+      <ScrollView
+        ref={scroll.ref}
+        style={styles.scrollFlex}
+        contentContainerStyle={styles.scrollContent}
+        onScroll={scroll.onScroll}
+        scrollEventThrottle={16}
+        onContentSizeChange={scroll.onContentSizeChange}>
+        <View style={styles.content}>
+          {/* 浮空小字：垫液态玻璃胶囊（margin 移到胶囊上，字体不变） */}
+          <PillLabel style={styles.subtitleWrap}>
+            <Text style={styles.subtitle}>
+              图像、语音与云端服务，全部工具入口
+            </Text>
+          </PillLabel>
+          {/* 一行一张卡：第一行 图标紧贴标题，第二行 小字+右箭头 */}
+          {MORE_ITEMS.map((item, idx) => (
+            <Entrance key={item.key} index={idx + 1} screenKey="more">
+              <SurfaceCard style={styles.card} onPress={() => onOpen(item.key)}>
+                {/* 左图标列 + 右文字列：图标列纵向居中（卡片中间），文字列起点
                   仍是 42（34 占位 + 8 间距），所以文字位置完全不动。 */}
-              <View style={styles.row}>
-                <View style={styles.iconCol}>
-                  <Icon3D name={item.icon3d} size={40} />
-                </View>
-                <View style={styles.textCol}>
-                  <Text style={styles.title}>{item.title}</Text>
-                  <View style={styles.descRow}>
-                    <Text style={styles.desc} numberOfLines={1}>
-                      {item.desc}
-                    </Text>
-                    <AppIcon
-                      name="chevronRight"
-                      size={18}
-                      color={theme.colors.onSurfaceVariant}
-                    />
+                <View style={styles.row}>
+                  <View style={styles.iconCol}>
+                    <Icon3D name={item.icon3d} size={40} />
+                  </View>
+                  <View style={styles.textCol}>
+                    <Text style={styles.title}>{item.title}</Text>
+                    <View style={styles.descRow}>
+                      <Text style={styles.desc} numberOfLines={1}>
+                        {item.desc}
+                      </Text>
+                      <AppIcon
+                        name="chevronRight"
+                        size={18}
+                        color={theme.colors.onSurfaceVariant}
+                      />
+                    </View>
                   </View>
                 </View>
-              </View>
-            </SurfaceCard>
-          </Entrance>
-        ))}
-      </View>
-    </ScrollView>
+              </SurfaceCard>
+            </Entrance>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
   );
 };
 
@@ -163,6 +183,10 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     container: {
       flex: 1,
       backgroundColor: 'transparent',
+    },
+    // 顶栏在容器外层固定，滚动区占满剩余高度
+    scrollFlex: {
+      flex: 1,
     },
     content: {
       padding: 16,

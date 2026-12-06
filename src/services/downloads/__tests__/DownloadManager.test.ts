@@ -651,7 +651,7 @@ describe('DownloadManager', () => {
     const offHostModel = {
       ...basicModel,
       id: 'off-host-model',
-      // 现在下载目标有可信主机白名单，这里换成一个可信但非
+      // 2026-11-11 起下载目标有可信主机白名单，这里换成一个可信但非
       // huggingface.co 的镜像，才测得到「不转发 token」这一点。
       downloadUrl: 'https://hf-mirror.com/test/test-model-1',
     };

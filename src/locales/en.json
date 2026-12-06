@@ -565,9 +565,9 @@
     "privacyPolicy": "Privacy Policy",
     "termsOfService": "Terms of Service",
     "legalSectionLabel": "Terms & data",
-    "termsCardHint": "Includes the disclaimer and personal data rules",
+    "termsCardHint": "Includes the disclaimer, usage stats and personal data rules",
     "personalInfoTitle": "Personal information",
-    "personalInfoHint": "What this app actually collects and why",
+    "personalInfoHint": "What this app actually collects and syncs",
     "contactLabel": "Contact us",
     "contactHint": "Questions, ideas or bug reports? Reach us below — tap the website to open it, or long-press to copy the link.",
     "qqGroupButton": "Join the QQ group",
@@ -1695,7 +1695,7 @@
     "screen4": {
       "title": "Your privacy,\non your terms.",
       "titleAccent": "privacy,",
-      "body": "With on-device models, chats finish entirely on your phone — no account, nothing uploaded. You can also opt into cloud models when you like: whether to go online and which service to use is always your choice, never silent tracking.",
+      "body": "With on-device models, chats finish entirely on your phone — no account, nothing uploaded. You can also opt into cloud models when you like: whether to go online and which service to use is always your choice. The only thing logged automatically is request counts and durations — never your conversations, and never for ad tracking.",
       "highlight": "On-device first, cloud optional",
       "cta": "Get Started",
       "eyebrow": "Privacy promised"

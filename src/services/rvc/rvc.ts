@@ -16,7 +16,7 @@ import RNFS from '@dr.pogodin/react-native-fs';
  *   }
  *   响应: { audio: string }   // 变声后 WAV 的 base64
  *
- * 配套服务端脚本见 `rvc_server.py`（封装 RVC WebUI 推理）。
+ * 配套服务端脚本见 `F:\OnDevice Kit\rvc_server.py`（封装 RVC WebUI 推理）。
  */
 
 export interface RvcConvertOptions {

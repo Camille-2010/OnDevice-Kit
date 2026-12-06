@@ -9,10 +9,10 @@
  *   - 纯拉丁：kokoro / supertonic 均可；
  *   - kitten：语音库未提供静音合成入口，不支持；system：拿不到 PCM，不支持。
  *
- * 引擎互斥走 ttsRuntime（防止与正在播放的 TTS 互相换引擎）。
+ * 引擎互斥由各引擎 synthesizeSilent() 内部的 ttsRuntime.acquire 保证
+ * （防止与正在播放的 TTS 互相换引擎）；这里不要再套一层，否则死锁。
  */
 import {getEngine} from '../../tts';
-import {ttsRuntime} from '../../tts/runtime';
 import {chineseToIPA, containsHan} from '../../tts/chineseG2P';
 import {resampleLinear} from './resample';
 import type {Voice} from '../../tts/types';
@@ -69,33 +69,32 @@ export async function synthesizeTextTo16k(
     parts.push(text);
   }
 
-  let buffer: {samples: Float32Array; sampleRate: number} | null = null;
-  await ttsRuntime.acquire(engine, async () => {
-    const samples: Float32Array[] = [];
-    let sampleRate = 16000;
-    for (const input of parts) {
-      const r = await engine.synthesizeSilent!(input, voice, {
-        speed: opts?.speed ?? 1.0,
-      });
-      if (!r || r.samples.length === 0) {
-        throw new Error('中间音源合成被中断');
-      }
-      samples.push(r.samples);
-      sampleRate = r.sampleRate;
+  // 2026-11-26 修死锁：此处不要再套一层 ttsRuntime.acquire()。
+  // 两个引擎的 synthesizeSilent() 内部已经各自 acquire 过同一把串行锁，
+  // 外层再 acquire 会「外层任务等内层、内层任务排队等外层」互相等待，
+  // 导致自定义音色生成永久卡在「正在生成…」，既不返回也不报错。
+  // 直接调用即可：内部 acquire 已保证引擎互斥与串行，语义不变。
+  const samples: Float32Array[] = [];
+  let sampleRate = 16000;
+  for (const input of parts) {
+    const r = await engine.synthesizeSilent!(input, voice, {
+      speed: opts?.speed ?? 1.0,
+    });
+    if (!r || r.samples.length === 0) {
+      throw new Error('中间音源合成被中断');
     }
-    const total = samples.reduce((a, s) => a + s.length, 0);
-    const merged = new Float32Array(total);
-    let off = 0;
-    for (const s of samples) {
-      merged.set(s, off);
-      off += s.length;
-    }
-    buffer = {samples: merged, sampleRate};
-  });
-  // TS 不追踪闭包内的赋值：显式收窄
-  const done = buffer as {samples: Float32Array; sampleRate: number} | null;
-  if (!done || done.samples.length === 0) {
+    samples.push(r.samples);
+    sampleRate = r.sampleRate;
+  }
+  const total = samples.reduce((a, s) => a + s.length, 0);
+  const merged = new Float32Array(total);
+  let off = 0;
+  for (const s of samples) {
+    merged.set(s, off);
+    off += s.length;
+  }
+  if (merged.length === 0) {
     throw new Error('中间音源合成被中断');
   }
-  return resampleLinear(done.samples, done.sampleRate, 16000);
+  return resampleLinear(merged, sampleRate, 16000);
 }

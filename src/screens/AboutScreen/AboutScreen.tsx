@@ -220,6 +220,7 @@ export const AboutScreen: React.FC = () => {
       <SubHeader
         title={l10n.screenTitles.appInfo}
         onBack={() => navigation.goBack()}
+        pinned
       />
       <KeyboardAwareScrollView contentContainerStyle={styles.container}>
         <Entrance index={0}>

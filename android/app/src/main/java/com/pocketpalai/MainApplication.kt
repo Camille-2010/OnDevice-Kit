@@ -26,11 +26,26 @@ import com.pocketpalai.DiskInferPackage
 import cn.jpush.android.api.JPushInterface
 
 /**
+ * 界面是否可见（由 MainActivity 在 onStart / onStop 维护）。
+ *
+ * 为什么需要它（2026-12-02）：部分 ROM（HyperOS / ColorOS / EMUI 等）在
+ * App **仍然在前台**时也会发 TRIM_MEMORY_BACKGROUND(40) 这类「后台级别」
+ * 回调。原来只判断 `level >= TRIM_MEMORY_UI_HIDDEN(20)`，于是前台也会走到
+ * clearMemoryCaches()，把「刚解码好、还没画上屏」的位图清掉 —— Image 拿到
+ * 空 drawable 且不会自己重试，表现为「冷启动偶尔整页图标/头像全空，
+ * 切到别的页面再回来又好了」。现在只有界面真的不可见时才清。
+ */
+@Volatile
+var appUiVisible: Boolean = false
+
+/**
  * 清掉 Fresco 图片内存缓存（解码位图 + 编码缓存，几十 MB 级）。
- * 只在退到后台（UI_HIDDEN）或系统严重吃紧时由 onTrimMemory 调用；
- * 前台运行永不触发。缓存纯按需重建：回前台后图片重新解码即可，无功能影响。
+ * 只在退到后台（UI_HIDDEN 之后，或没有可见界面时）由 onTrimMemory 调用；
+ * 前台运行**永不触发**。缓存纯按需重建：回前台后图片重新解码即可，无功能影响。
  */
 fun clearFrescoMemoryCaches() {
+  // 前台直接跳过：宁可多占一点内存，也不能把正在用的位图清掉。
+  if (appUiVisible) return
   try {
     if (Fresco.hasBeenInitialized()) {
       Fresco.getImagePipeline().clearMemoryCaches()

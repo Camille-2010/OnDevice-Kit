@@ -83,8 +83,15 @@ export const ADD_BUTTON_GAP = 12;
 /** 顶部栏内容区基准高度（不含系统状态栏那一段） */
 export const HEADER_HEIGHT = 56;
 
-/** 顶部栏额外向下加长的部分：只加长下半段，文字与图标位置不变 */
-export const HEADER_EXTRA = 14;
+/**
+ * 顶部栏额外向下加长的部分：只加长下半段，文字与图标位置不变。
+ *
+ * 2026-12-04：14 → 11 → 9，全局顶栏累计缩小 5dp（用户要求「稍微往小缩」）。
+ * 所有页面的顶栏高度都是 `HEADER_HEIGHT + insets.top + HEADER_EXTRA`，
+ * paddingBottom 也用它，所以改这一处即可全体生效；内容区（56dp）和
+ * paddingTop（状态栏高度）都不变 → 标题/图标位置完全不变，只是底部留白变少。
+ */
+export const HEADER_EXTRA = 9;
 
 /**
  * 「实底模式」：MIUIX 风格 + 关闭「磨砂」。

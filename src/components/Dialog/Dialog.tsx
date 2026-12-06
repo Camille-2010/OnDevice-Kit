@@ -1,6 +1,7 @@
 import React, {ReactNode} from 'react';
 import {
   ViewStyle,
+  TextStyle,
   Keyboard,
   StyleSheet,
   TouchableWithoutFeedback,
@@ -36,6 +37,7 @@ interface CustomDialogProps {
   children: ReactNode;
   actions?: DialogAction[];
   style?: ViewStyle;
+  titleStyle?: TextStyle;
   actionButtonStyle?: ViewStyle;
   contentStyle?: ViewStyle;
   scrollAreaStyle?: ViewStyle;
@@ -54,6 +56,7 @@ export const Dialog: React.FC<CustomDialogProps> = ({
   children,
   actions = [],
   style,
+  titleStyle,
   actionButtonStyle,
   contentStyle,
   scrollAreaStyle,
@@ -137,7 +140,7 @@ export const Dialog: React.FC<CustomDialogProps> = ({
             />
           </View>
         ) : null}
-        <PaperDialog.Title style={styles.dialogTitle}>
+        <PaperDialog.Title style={[styles.dialogTitle, titleStyle]}>
           {title}
         </PaperDialog.Title>
         <View>

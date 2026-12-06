@@ -113,13 +113,14 @@ export const GsvOnnxLocalScreen: React.FC<{onBack: () => void}> = observer(
     };
 
     return (
+      // 2026-12-04：顶栏固定在滚动容器外（与模型/更多一致），不随滚动滚走。
       <View style={styles.root}>
+        <GsvPageTopBar title="端侧 ONNX（本机推理）" onBack={onBack} />
         <KeyboardAwareScrollView
-          style={styles.scroll}
+          style={styles.scrollFlex}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag">
-          <GsvPageTopBar title="端侧 ONNX（本机推理）" onBack={onBack} />
           <View style={styles.content}>
             <Entrance index={0} screenKey="gsv-onnx-local">
               <SurfaceCard style={styles.card}>
@@ -674,6 +675,7 @@ const createStyles = (theme: Theme) =>
     // 根容器必须透明：液态玻璃的壁纸背景层由 App 全局提供，
     // 这里刷不透明底色会把 SurfaceCard 的玻璃采样挡成死色块
     root: {flex: 1, backgroundColor: 'transparent'},
+    scrollFlex: {flex: 1},
     scroll: {flex: 1},
     scrollContent: {paddingBottom: 32},
     content: {paddingHorizontal: 16, gap: 12, marginTop: 4},

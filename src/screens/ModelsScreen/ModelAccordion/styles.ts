@@ -4,7 +4,7 @@ import {Theme} from '../../../utils';
 export const createStyles = (_theme: Theme) =>
   StyleSheet.create({
     // 分组标题条（"可使用" / "推荐模型"）。
-    // 不能写死 height —— 标题 + 描述两行文字放不下会被裁掉（Android
+    // ⚠️ 不能写死 height —— 标题 + 描述两行文字放不下会被裁掉（Android
     // 上 Text 的 lineHeight 约为 fontSize ×1.4，13+11 两行就已经 33px 了）。
     // 用 minHeight + padding 让它自适应：只有一行时矮一点，两行时自然撑开。
     //
@@ -21,7 +21,7 @@ export const createStyles = (_theme: Theme) =>
       marginBottom: 4,
     },
     accordion: {
-      // 「一整栏底部往下拉长一点」——把分组标题条整体
+      // 2026-10-22：用户要求「一整栏底部往下拉长一点」——把分组标题条整体
       // 加高（minHeight 32→42、上下内边距 2→6），标题胶囊更舒展、不挤。
       minHeight: 42,
       paddingVertical: 6,

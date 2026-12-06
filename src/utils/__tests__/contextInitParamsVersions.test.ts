@@ -290,7 +290,7 @@ describe('contextInitParamsVersions', () => {
       expect(defaultSettings.flash_attn_type).toBe('auto');
       expect(defaultSettings.cache_type_k).toBe('f16');
       expect(defaultSettings.cache_type_v).toBe('f16');
-      // 默认从 99（全部层）改为保守值 8，实际值由 deviceTier 决定
+      // 2026-10-19：默认从 99（全部层）改为保守值 8，实际值由 deviceTier 决定
       expect(defaultSettings.n_gpu_layers).toBe(8);
       expect(defaultSettings.use_mlock).toBe(false);
       expect(defaultSettings.use_mmap).toBe('true'); // Default for non-Android platforms

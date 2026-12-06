@@ -14,7 +14,7 @@ import {
 } from '../../theme/cards';
 
 /**
- * 侧边抽屉样式 —— 与设置页 / 通知页 / 使用说明页**同构**。
+ * 侧边抽屉样式 —— 2026-11-10：与设置页 / 通知页 / 使用说明页**同构**。
  *
  * 对齐来源：
  *   · 顶栏：SubHeader / SettingsScreen 内联顶栏（HEADER_* 常量 + 底部圆角）；
@@ -28,11 +28,11 @@ import {
  * 内部按 uiStore.themeStyle 切换 真玻璃 / MIUIX 材质面 / 标准纸卡，
  * 这里只负责几何与文字，不自己另造一套配色。
  *
- * 会话行高频重渲染，只渲染朴素 View（无 elevation / overflow 裁剪 /
+ * ⚠️ 会话行高频重渲染，只渲染朴素 View（无 elevation / overflow 裁剪 /
  * absolute 叠层 / 原生 Image / 动画层），避免 HyperOS 上刷成白块。
  */
 /**
- * 抽屉右边缘圆角（第五版）。
+ * 抽屉右边缘圆角（2026-11-10 第五版）。
  * 抽屉贴左屏幕边，只有右侧两个角可见 —— 只圆这两个角，做成"浮起的纸面"。
  */
 const DRAWER_EDGE_RADIUS = 24;
@@ -41,7 +41,7 @@ export const createStyles = (theme: Theme, themeStyle: string) => {
   const isRounded = themeStyle !== 'standard';
   const radius = cardRadius();
   /**
-   * 抽屉底色：纯色，不再铺壁纸（第五版）。
+   * 抽屉底色：纯色，不再铺壁纸（2026-11-10 第五版）。
    * 浅色主题给纯白 #FFFFFF；深色主题沿用背景色 —— 深色下强制白底会让
    * onBackground 的浅色文字直接消失，所以只跟随主题、不硬写死白。
    */

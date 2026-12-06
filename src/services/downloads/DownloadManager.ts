@@ -300,7 +300,7 @@ export class DownloadManager {
       authToken ?? null,
     );
 
-    // 下载目标必须 https + 可信主机(防上游数据
+    // 2026-11-11 审计:下载目标必须 https + 可信主机(防上游数据
     // 污染把下载引到任意外部主机)。镜像链自身包含第三方加速代理,
     // 也一并纳入白名单。
     const trustedHosts = [

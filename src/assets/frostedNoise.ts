@@ -5,7 +5,7 @@
  * 以 2~5% 的强度打散渐变色带（banding），并给玻璃一点真实磨砂板的颗粒感。
  * iOS / HyperOS 的 frosted material 都有这一层。不引入任何新原生模块。
  *
- * 刻意用 `resizeMode="stretch"` 而**不用 `repeat`**：RN 在 Android 上
+ * ⚠️ 刻意用 `resizeMode="stretch"` 而**不用 `repeat`**：RN 在 Android 上
  * 实现 repeat 的方式是给**每个 Image 实例**用 TilePostprocessor 重新画一张
  * View 尺寸的 Bitmap（见 ReactImageView.kt 的 TilePostprocessor）——
  * 一屏几十张卡就是几十次 bitmap 分配，正是我们要消掉的那类开销。

@@ -53,13 +53,13 @@ export interface AddAssistantSheetProps {
  *  - `list`  选模板（通用/翻译/写作/编程/学习/自定义）—— **整张卡片可点**
  *  - `edit`  自定义模式：填名字 + 系统提示词
  *
- * 去掉卡片上的「使用」按钮，改为点整张卡片；
+ * 2026-10-19：按用户要求去掉卡片上的「使用」按钮，改为点整张卡片；
  * 并且再次打开时要能看出哪个助手「正在使用中」。
  *
- * 点一下选中、**再点一下同一个助手即关闭**（取消绑定）。
+ * 2026-10-27：点一下选中、**再点一下同一个助手即关闭**（取消绑定）。
  * 关闭后会话回到无助手状态，用模型自身的默认系统提示词。
  *
- * gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
+ * 2026-10-22：gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
  * 采不到壁纸 → 弹窗内全部显白。改用 AnimatedSheet 的 inPage 模式
  * （页面内覆盖层，capture root 是页面 Screen），面板走 SheetGlass
  * 真玻璃，卡片/输入框/小字全部玻璃化。
@@ -255,7 +255,7 @@ export const AddAssistantSheet: React.FC<AddAssistantSheetProps> = ({
 
         {/* 一句话说清「助手」是什么：只在列表页展示。
             进入「自定义」编辑页时由下方合并后的提示胶囊统一说明，
-            避免两枚胶囊叠在顶部（两句话合并成一个胶囊）。 */}
+            避免两枚胶囊叠在顶部（用户反馈「两句话合并成一个胶囊」）。 */}
         {mode === 'list' ? (
           <PillLabel style={styles.introPill} radius={12} rimWidth={1.4}>
             <Text

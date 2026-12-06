@@ -469,7 +469,7 @@ export class GsvOnnxStore {
     noteIdleSlotActivity('gsv');
     const text = this.lastText;
     // 相同文本 + 相同语速 → 直接播放上一次的合成结果（不重复合成）
-    const hash = ttsCacheHash(text, this.speed);
+    const hash = ttsCacheHash(text, this.speed, this.activeRoleId);
     if (this.ttsCache && this.ttsCache.hash === hash) {
       this.log('相同文本，直接播放上一次的合成结果');
       playPcm32k(this.ttsCache.audio);
@@ -882,9 +882,12 @@ registerIdleReleaser('gsv', async () => {
 
 // ── 端侧合成临时缓存辅助（2026-11-15） ──
 
-/** 文本+语速的短摘要（相同 → 直接复用上一次合成）。 */
-function ttsCacheHash(text: string, speed: number): string {
+/** 角色+文本+语速的短摘要（相同 → 直接复用上一次合成）。 */
+function ttsCacheHash(text: string, speed: number, roleId: string): string {
   let h = 5381;
+  for (let i = 0; i < roleId.length; i++) {
+    h = (h * 33) ^ roleId.charCodeAt(i);
+  }
   for (let i = 0; i < text.length; i++) {
     h = (h * 33) ^ text.charCodeAt(i);
   }

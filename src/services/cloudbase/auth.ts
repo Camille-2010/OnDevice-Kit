@@ -152,12 +152,17 @@ const UPLOAD_NET_TIMEOUT = 25_000;
 const NET_SLOW_MSG = '网络不畅或无网络，请检查网络后重试（不影响本机功能使用）';
 
 function withNetTimeout<T>(p: T | Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    p,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(NET_SLOW_MSG)), ms),
-    ),
-  ]) as Promise<T>;
+  // 同上：请求先完成要清掉定时器，避免长驻 timer 累积。
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(NET_SLOW_MSG)), ms);
+  });
+  return Promise.race([Promise.resolve(p), timeout]).finally(() => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }) as Promise<T>;
 }
 
 /**
@@ -593,7 +598,15 @@ export async function syncCloudProfile(fields: {
       basic.avatar_url = blank(fields.picture)!;
     }
     if (Object.keys(basic).length > 0) {
-      await withNetTimeout(auth.updateUserBasicInfo(basic), SYNC_NET_TIMEOUT);
+      const basicRes = await withNetTimeout(
+        auth.updateUserBasicInfo(basic),
+        SYNC_NET_TIMEOUT,
+      );
+      // SDK 失败时不一定抛错，而是把错误放在返回值里 —— 不检查的话
+      // 「改名字/简介/头像失败」会被当成成功（界面显示已同步，实际没上去）。
+      if (basicRes?.error) {
+        return {ok: false, error: pickError(basicRes.error, '同步资料失败')};
+      }
     }
 
     // username 只能走 updateUser（实测这条是通的）

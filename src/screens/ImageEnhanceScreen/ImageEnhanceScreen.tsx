@@ -75,7 +75,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
   const glassBtnFilled = glassButton(theme, 'filled');
   const glassBtnText = theme.colors.primary;
   // 玻璃模式下分段容器透明：只留「选中项」的蓝色胶囊，避免整条容器渲染成
-  // 一块玻璃胶囊、未选中项底下露出一个「白色椭圆」。
+  // 一块玻璃胶囊、未选中项底下露出一个「白色椭圆」（用户反馈的问题）。
   const glassOn = uiStore.themeStyle === 'liquid-glass';
 
   const [engine, setEngine] = useState<Engine>('local');
@@ -109,7 +109,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
   // 没有记录或记录已失效时，回落到内置默认模型。
   const [selectedModelId, setSelectedModelId] = useState<string>(() => {
     // 一次性迁移：默认值改版后，老用户存着的旧选择作废一次。
-    // 这里只读、不写回 store：mobx-persist-store 的 hydrate 是异步的，
+    // ⚠️ 这里只读、不写回 store：mobx-persist-store 的 hydrate 是异步的，
     // 若在 hydrate 完成前就把版本号写回，磁盘上的旧选择随后覆盖回来，
     // 迁移会被「记为已完成」而实际没生效 —— 下次进来又变回旧默认。
     const ver = imageGenStore.enhanceSrDefaultVer ?? 0;
@@ -391,7 +391,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
         clearTimeout(timeoutRef.current);
         timeoutRef.current = null;
       }
-      // 不要在这里重置 cancelRef：用户点「停止」后 WebView 立刻回
+      // ⚠️ 不要在这里重置 cancelRef：用户点「停止」后 WebView 立刻回
       // 「已停止」，而此时可能还有一块 runTile 在途。若把取消位清掉，
       // 那块算完就会把 4MB 结果回灌给已经收尾的 WebView。
       // 取消位只在 runLocal 开头复位，足够覆盖下一次运行。
@@ -537,7 +537,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       //     这样同一强度下 ×2 和 ×4 模型拿到的输入一样大，不会「×4 特别糊」。
       //   输出硬上限 = 3840px 长边（防止 ×4 把手机内存/桥撑爆）。
       //     原来是 3000：×4 模型输入被压到 750px，1280 的原图先降采样到 750
-      //     再放大 → 发软（有点糊）。抬到 3840 后 ×4 输入可到
+      //     再放大 → 发软（用户反馈「有点糊」）。抬到 3840 后 ×4 输入可到
       //     ~960px，细节明显更多、更清晰。
       //   输入 = min(原图, 输入上限, 输出硬上限/倍率)
       // 上一版的坑：输入 = 输出上限/倍率 → ×4 模型被压到 486px，等于先糊再放大。
@@ -659,7 +659,7 @@ export const ImageEnhanceScreen: React.FC = observer(() => {
       'high quality, detailed, ' +
       modes.map(m => CLOUD_PROMPT_BY_MODE[m]).join(', ');
     // 接通「放大倍数」选择:目标尺寸 = 原图 × scale(A1111 img2img 的
-    // width/height 会把结果放大到该尺寸)。此前 scale 是死控件(审查 P1)
+    // width/height 会把结果放大到该尺寸)。此前 scale 是死控件(2026-11-05 审查 P1)
     const targetW = imageMeta?.w ? Math.round(imageMeta.w * scale) : undefined;
     const targetH = imageMeta?.h ? Math.round(imageMeta.h * scale) : undefined;
     const uri = await imageGenStore.enhanceImg2Img(
@@ -1206,7 +1206,7 @@ const createStyles = (theme: Theme) =>
         ? 'rgba(255,255,255,0.14)'
         : 'rgba(255,255,255,0.62)',
     },
-    // 原生 LiquidGlassView（FrameLayout，onLayout 为 no-op）无法排布多个直接
+    // ⚠️ 原生 LiquidGlassView（FrameLayout，onLayout 为 no-op）无法排布多个直接
     // 子视图；分段项必须包成**单个** View 再交给玻璃（与 chip / 增强项行一致），
     // 否则两个选项会被压成竖直窄条、整块塌掉。
     segmentRow: {flexDirection: 'row', alignItems: 'center'},

@@ -2002,7 +2002,7 @@ describe('ModelStore', () => {
 
         // Simulate going to background
         //
-        // 自动释放改成**延迟** 30 秒（打开系统相册选图这类
+        // ⚠️ 2026-10-19：自动释放改成**延迟** 30 秒（打开系统相册选图这类
         // 秒级后台不值得卸载几 GB 模型再装回来），所以这里要用 fake timers
         // 推进 30 秒才等到真正的 release。切后台那一刻**不应该**释放。
         await modelStore.handleAppStateChange('background');

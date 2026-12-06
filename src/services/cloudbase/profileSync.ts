@@ -168,14 +168,19 @@ export async function pushProfileToCloud(): Promise<boolean> {
 
   // 名字 / 用户名：本机还是默认值时**不传**，避免把云端已有的真实资料覆盖成
   // 「本地 AI 用户」/「local_user」（换设备登录时最容易被误伤）。
+  //
+  // 简介同理：本机为空时不传。否则「换设备后只改了头像」这一次 push 会把
+  // 云端已有的简介用空格占位清掉（用户下次登录发现简介没了）。
+  // 代价：用户无法通过清空简介来清云端 —— 这个场景极少，且比误删安全。
   const localName = userStore.name.trim();
   const localUsername = userStore.username.trim();
+  const localBio = userStore.bio.trim();
   const sync = await syncCloudProfile({
     ...(localName && localName !== DEFAULT_NAME ? {name: localName} : {}),
     ...(localUsername && localUsername !== DEFAULT_USERNAME
       ? {username: localUsername}
       : {}),
-    bio: userStore.bio,
+    ...(localBio ? {bio: userStore.bio} : {}),
     ...(picture !== undefined ? {picture} : {}),
   });
   if (sync.ok) {

@@ -8,7 +8,7 @@ import com.pocketpal.specs.NativeKeepAliveSpec
 /**
  * 后台保活的 JS 桥。
  *
- * 修复 MIUI 闪退（ForegroundServiceDidNotStartInTimeException）：
+ * ⚠️ 2026-11-05 修复 MIUI 闪退（ForegroundServiceDidNotStartInTimeException）：
  *
  * 旧链路：JS 在收到 AppState=background 之后才 startForegroundService ——
  * 此时进程已进后台，MIUI 冻结/延迟进程导致服务到不了 onStartCommand，

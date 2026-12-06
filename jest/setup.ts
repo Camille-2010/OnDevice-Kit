@@ -34,7 +34,7 @@ jest.mock('react-native-reanimated', () => {
   Reanimated.useAnimatedScrollHandler = jest.fn(() => ({}));
   Reanimated.useAnimatedProps = jest.fn(() => ({}));
   Reanimated.useAnimatedGestureHandler = jest.fn(() => ({}));
-  // withTiming/withSpring 必须触发完成回调：真实驱动在动画结束时
+  // ⚠️ withTiming/withSpring 必须触发完成回调：真实驱动在动画结束时
   // 调 callback(true)，页面级转场（PageFade）和二级页交接都依赖它换内容。
   // 旧 mock 从不调用 → 依赖交接回调的导航在测试里永远不发生。
   Reanimated.withTiming = jest.fn((toValue, _config, callback) => {

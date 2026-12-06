@@ -12,7 +12,7 @@ import {
   TTS_PARENT_SUBDIR,
 } from '../../constants';
 import {writeBundledDict} from '../../bundledDict';
-import {downloadTtsFile, resolveTtsUrl} from '../../modelSource';
+import {downloadTtsFile} from '../../modelSource';
 import {ttsRuntime} from '../../runtime';
 import {createEngineStreamingHandle} from '../../streamingHandle';
 import type {
@@ -168,15 +168,22 @@ export class KittenEngine implements Engine {
         return;
       }
       const manifest = JSON.parse(await RNFS.readFile(manifestPath, 'utf8'));
-      // 审计补强:manifest 是下载来的外部文件——
-      //   · baseUrl 必须按 constants.ts 约定经 resolveTtsUrl 改写为可达源
-      //     (此前直接用原始 baseUrl=huggingface.co,大陆网络挂起;
-      //      kokoro/supertonic 早已改写,唯独 kitten 漏)
+      // ⚠️ 2026-11-11 审计补强:manifest 是下载来的外部文件——
       //   · 音色 id 只允许安全字符,防 `${id}.json` 路径穿越与 URL 注入
-      const rawBase = String(manifest?.baseUrl ?? '');
-      const base: string = rawBase
-        ? resolveTtsUrl(rawBase).replace(/\/+$/, '')
-        : `${KITTEN_MODEL_BASE_URL}/voices`;
+      //   · baseUrl 只做「原样使用」，**不要**先经 resolveTtsUrl 折叠成单一源
+      //
+      // 🔴 2026-12-02 真机实测修正（Kitten 语音包整包装不上）：
+      //   上一版把 baseUrl 先 `resolveTtsUrl()` 折叠成 ModelScope 单源，
+      //   而 ModelScope 上并没有 Kitten 仓库（KittenML/ 和 palshub/ 两个
+      //   路径都 404，2026-12-02 复核）。折叠成单源后，`downloadTtsFile`
+      //   的「ModelScope → hf-mirror → HF」多源展开就失效了 ——
+      //   candidateUrls() 只认 huggingface.co 开头的链接，
+      //   传进去的已经是 modelscope.cn，展开结果只剩它自己一个候选，
+      //   于是每个音色文件都只试一次、全部 404，整个包装不上。
+      //   现在保留原始 HF baseUrl，让 downloadTtsFile 自己做多源展开；
+      //   hf-mirror 上同名仓库是通的（2026-12-02 实测 200）。
+      const rawBase = String(manifest?.baseUrl ?? '').replace(/\/+$/, '');
+      const base: string = rawBase || `${KITTEN_MODEL_BASE_URL}/voices`;
       const voiceIds: string[] = Array.isArray(manifest?.voices)
         ? manifest.voices
             .map((v: unknown) => String(v ?? ''))

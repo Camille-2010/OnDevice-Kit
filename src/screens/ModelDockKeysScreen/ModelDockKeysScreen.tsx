@@ -161,13 +161,9 @@ const EngineKeyCard: React.FC<{
                 hitSlop={4}
                 accessibilityRole="button"
                 accessibilityLabel="设为当前模型">
-                {/* 磨砂玻璃胶囊：真模糊 + 主色描边 */}
-                <GlassSurface
-                  forceFrosted
-                  blur
-                  blurAmount={22}
-                  glassType="regular"
-                  tintOpacity={0.6}
+                {/* 朴素描边按钮：不单独画玻璃背景，坐外层大卡片背景上，
+                    零模糊 / 零原生图片，观感随大卡片在四种风格下自动跟随 */}
+                <View
                   style={[
                     styles.actionBtn,
                     {borderColor: theme.colors.primary},
@@ -179,7 +175,7 @@ const EngineKeyCard: React.FC<{
                     ]}>
                     设为当前模型
                   </Text>
-                </GlassSurface>
+                </View>
               </Pressable>
             </View>
           ) : null}
@@ -199,13 +195,24 @@ const EngineKeyCard: React.FC<{
                   hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel={`选择模型 ${m.label}`}>
-                  <GlassSurface
+                  {/* 朴素 chip：每个模型名不再各自渲染一张玻璃卡（原来一页十几个
+                      GlassSurface，各带材质/描边/原生图片层，是展开后滑动卡顿的主因）。
+                      现在直接坐外层大卡片背景上，只靠淡底 + 描边 + 文字区分选中态，
+                      四种风格下观感随大卡片自动跟随，零额外合成层。 */}
+                  <View
                     style={[
                       styles.modelChip,
                       {
                         borderColor: active
                           ? theme.colors.primary
                           : theme.colors.outlineVariant,
+                        backgroundColor: active
+                          ? theme.dark
+                            ? 'rgba(41,124,242,0.20)'
+                            : 'rgba(41,124,242,0.10)'
+                          : theme.dark
+                            ? 'rgba(255,255,255,0.05)'
+                            : 'rgba(255,255,255,0.45)',
                       },
                     ]}>
                     <View style={styles.modelChipInner}>
@@ -232,7 +239,7 @@ const EngineKeyCard: React.FC<{
                         </Text>
                       )}
                     </View>
-                  </GlassSurface>
+                  </View>
                 </Pressable>
               );
             })}
@@ -266,7 +273,7 @@ const ModelDockKeysScreen: React.FC = observer(() => {
 
   return (
     <View style={styles.page}>
-      <SubHeader title="密钥管理" onBack={() => navigation.goBack()} />
+      <SubHeader title="密钥管理" onBack={() => navigation.goBack()} pinned />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
@@ -447,7 +454,7 @@ const createStyles = (theme: Theme) =>
       marginTop: 10,
       flexWrap: 'wrap',
     },
-    // 操作键磨砂胶囊：真模糊 + 1px 描边（GlassSurface 的描边层全局关闭）
+    // 操作键朴素描边胶囊：坐大卡片背景上，不单独渲染玻璃层
     actionBtn: {
       flexDirection: 'row',
       alignItems: 'center',

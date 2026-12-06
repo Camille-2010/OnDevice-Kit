@@ -1,10 +1,10 @@
 import React from 'react';
-import {ScrollView, Text, View, TouchableOpacity, Image} from 'react-native';
+import {ScrollView, Text, View, TouchableOpacity} from 'react-native';
 import {observer} from 'mobx-react';
 import {useNavigation} from '@react-navigation/native';
 import {NavigationProp} from '@react-navigation/native';
 
-import {AppIcon} from '../../components/AppIcon';
+import {UserAvatar} from '../../components/Avatar/UserAvatar';
 import {Icon3D} from '../../components/Icon3D';
 import {Entrance} from '../../components/Entrance';
 import {Icon3DName} from '../../assets/icons3d';
@@ -91,14 +91,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = observer(
               accessibilityRole="button"
               accessibilityLabel="查看个人资料">
               <View style={styles.avatar}>
-                {userStore.avatarUri ? (
-                  <Image
-                    source={{uri: userStore.avatarUri}}
-                    style={styles.avatarImg}
-                  />
-                ) : (
-                  <AppIcon name="spark" size={30} color="#7A5B00" />
-                )}
+                <UserAvatar size={30} imgStyle={styles.avatarImg} />
               </View>
               <View style={styles.identityText}>
                 <Text style={styles.name}>{userStore.displayName}</Text>

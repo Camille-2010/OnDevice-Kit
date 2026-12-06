@@ -22,3 +22,4 @@ export * from './SuperResStore';
 export * from './MemoryTuningStore';
 export * from './UserStore';
 export * from './NotificationsStore';
+export * from './QqBotStore';

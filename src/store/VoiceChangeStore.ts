@@ -242,7 +242,7 @@ export class VoiceChangeStore {
     });
     // 2026-11-22 全语音功能接入：同一段源音频 + 相同参数 → 直接复用上一次
     // 的变声结果（不再上传/不再让服务端重算）
-    const cacheKey = `rvc-cloud|${this.sourcePath}|${this.modelName}|${this.f0UpKey}|${this.indexRate}|${this.rmsMixRate}|${this.indexPath}`;
+    const cacheKey = `rvc-cloud|${this.rvcBaseUrl}|${this.sourcePath}|${this.modelName}|${this.f0UpKey}|${this.indexRate}|${this.rmsMixRate}|${this.indexPath}`;
     const cachedPath = peekVoiceResultTemp('rvc-cloud', cacheKey);
     if (cachedPath) {
       // 正在播（比如源音频预览）先停掉，否则 playResult 会走「停止」分支

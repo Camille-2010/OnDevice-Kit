@@ -154,7 +154,7 @@ describe('PalStore', () => {
     });
 
     it('no longer auto-seeds the Lookie pal (removed by design)', async () => {
-      // 2026-11 起 PalStore 不再自动播种默认助手（「每次默认有
+      // 2026-11 起 PalStore 不再自动播种默认助手（用户反馈「每次默认有
       // 两个没用的助手」）：initialize() 里 initializeLookiePal 已注释。
       // 反向断言：空库初始化后不应出现任何 Lookie 的 createPal 调用。
       const AsyncStorage = require('@react-native-async-storage/async-storage');

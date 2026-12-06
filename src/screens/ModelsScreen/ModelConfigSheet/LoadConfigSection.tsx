@@ -340,7 +340,7 @@ export const LoadConfigSection: React.FC<{model: Model}> = observer(
           </View>
 
           {/*
-            这里原来是 react-native-paper 的 <Menu>，点开没反应。
+            ⚠️ 这里原来是 react-native-paper 的 <Menu>，点开没反应。
             原因：Paper 的 Menu 用 Portal 渲染到 **PaperProvider 的根节点**，
             而本弹窗是 RN 原生 <Modal> —— Modal 是独立的一层原生视图，
             永远盖在 Portal 之上。于是菜单其实「打开了」，只是被压在弹窗

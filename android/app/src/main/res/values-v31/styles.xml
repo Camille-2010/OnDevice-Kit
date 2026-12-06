@@ -5,20 +5,32 @@
          因此基座主题固定为浅色（与出厂默认、与 majority 命中的浅色启动一致）。
          紧接着的应用窗口背景（windowBackground）仍由 MainActivity 按持久化
          主题切换 AppTheme.Light/Dark。 -->
+    <!--
+      2026-11-25：给系统开屏指定**透明图标**并去掉图标底色遮罩，让这一层
+      只剩纯色底，不再画那个小 launcher 图标（用户实测开屏「闪两次」）。
+      视觉全部交给 windowBackground 的「图标+应用名」启动底图，紧接着
+      JS HydrationHold 用同一张图无缝接管。三个变体保持一致。
+    -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
         <item name="android:windowBackground">@drawable/splash_launch_light</item>
         <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_system_icon_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
     </style>
 
     <style name="AppTheme.Light">
         <item name="android:windowBackground">@drawable/splash_launch_light</item>
         <item name="android:windowSplashScreenBackground">#FFFFFF</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_system_icon_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
     </style>
 
     <style name="AppTheme.Dark">
         <item name="android:windowBackground">@drawable/splash_launch_dark</item>
         <item name="android:windowSplashScreenBackground">#0F172A</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_system_icon_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
     </style>
 
 </resources>

@@ -1,6 +1,7 @@
 import {makeAutoObservable, runInAction} from 'mobx';
 import {makePersistable} from 'mobx-persist-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Keychain from 'react-native-keychain';
 import axios from 'axios';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 
@@ -289,6 +290,8 @@ export const DEFAULT_PARAMS = {
   denoise: 0.6,
 };
 
+const ENHANCE_KEYCHAIN_SERVICE = 'image-gen-enhance-cloud-key';
+
 export class ImageGenStore {
   /** 服务地址，例如 http://192.168.1.56:7860 */
   serverUrl = '';
@@ -412,12 +415,13 @@ export class ImageGenStore {
 
   constructor() {
     makeAutoObservable(this);
+    const legacyRawPromise = AsyncStorage.getItem('ImageGenStore');
+    void this.migrateAndLoadEnhanceKey(legacyRawPromise);
     makePersistable(this, {
       name: 'ImageGenStore',
       properties: [
         'serverUrl',
         'enhanceCloudUrl',
-        'enhanceCloudKey',
         'positivePrompt',
         'negativePrompt',
         'steps',
@@ -465,6 +469,63 @@ export class ImageGenStore {
     });
   }
 
+  private async migrateAndLoadEnhanceKey(
+    legacyRawPromise: Promise<string | null>,
+  ) {
+    let legacyKey = '';
+    let legacyKeySafe = false;
+    try {
+      const raw = await legacyRawPromise;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.enhanceCloudKey === 'string') {
+          legacyKey = parsed.enhanceCloudKey;
+        }
+      }
+    } catch {
+      /* 旧数据损坏时继续从 Keychain 读取 */
+    }
+
+    try {
+      const stored = await Keychain.getGenericPassword({
+        service: ENHANCE_KEYCHAIN_SERVICE,
+      });
+      if (stored !== false && stored.password) {
+        runInAction(() => {
+          this.enhanceCloudKey = stored.password;
+        });
+        legacyKeySafe = true;
+      } else if (legacyKey) {
+        await Keychain.setGenericPassword('key', legacyKey, {
+          service: ENHANCE_KEYCHAIN_SERVICE,
+        });
+        runInAction(() => {
+          this.enhanceCloudKey = legacyKey;
+        });
+        legacyKeySafe = true;
+      }
+    } catch (e) {
+      console.warn('[ImageGen] 增强密钥读取失败', e);
+    }
+
+    if (!legacyKeySafe) {
+      return;
+    }
+    try {
+      const raw = await AsyncStorage.getItem('ImageGenStore');
+      if (!raw) {
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && 'enhanceCloudKey' in parsed) {
+        delete parsed.enhanceCloudKey;
+        await AsyncStorage.setItem('ImageGenStore', JSON.stringify(parsed));
+      }
+    } catch {
+      /* Keychain 已是权威存储，清不掉旧值也不影响使用 */
+    }
+  }
+
   setServerUrl(v: string) {
     runInAction(() => {
       this.serverUrl = v.trim();
@@ -476,9 +537,19 @@ export class ImageGenStore {
     });
   }
   setEnhanceCloudKey(v: string) {
+    const key = v.trim();
     runInAction(() => {
-      this.enhanceCloudKey = v.trim();
+      this.enhanceCloudKey = key;
     });
+    if (key) {
+      void Keychain.setGenericPassword('key', key, {
+        service: ENHANCE_KEYCHAIN_SERVICE,
+      }).catch(e => console.warn('[ImageGen] 增强密钥保存失败', e));
+    } else {
+      void Keychain.resetGenericPassword({
+        service: ENHANCE_KEYCHAIN_SERVICE,
+      }).catch(e => console.warn('[ImageGen] 增强密钥清除失败', e));
+    }
   }
   /** 记住图像增强上次选中的超分模型（重开页面默认回到它） */
   setEnhanceSrModelId(id: string) {

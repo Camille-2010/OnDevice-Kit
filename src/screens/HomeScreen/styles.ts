@@ -166,7 +166,7 @@ export const createStyles = ({
       paddingVertical: 10,
       minHeight: 74,
       justifyContent: 'center',
-      // 不要 overflow:'hidden'。Android 上它会建一个裁剪层，
+      // ⚠️ 不要 overflow:'hidden'。Android 上它会建一个裁剪层，
       // 卡片里右下角那个 Icon3D 水印（尺寸大于卡片）会让触摸被这层吃掉 ——
       // 实测点宫格卡片完全没反应，去掉就正常了。
       // 圆角由 borderRadius 自己裁，观感不受影响。
@@ -221,8 +221,8 @@ export const createStyles = ({
       color: theme.colors.onSurface,
       // 明确压在右侧水印图标之上：3D 底板是实心块，不能盖住文字
       zIndex: 1,
-      // 不降透明度：MIUIX 关磨砂后卡片是浅色不透明磨砂板，
-      // 再叠 opacity 会让文字发白、读不清。
+      // ⚠️ 不降透明度：MIUIX 关磨砂后卡片是浅色不透明磨砂板，
+      // 再叠 opacity 会让文字发白、读不清（用户反馈）。
     },
     featureDesc: {
       fontSize: 11,
@@ -248,7 +248,7 @@ export const createStyles = ({
       opacity: 0.26,
     },
     // 「功能」宫格专用：图标垫在文字下层、偏右、淡化成水印。
-    // 横向 right 留出内缩：卡片是玻璃面板（GlassSurface 内部有
+    // ⚠️ 横向 right 留出内缩：卡片是玻璃面板（GlassSurface 内部有
     // overflow:'hidden'），图标贴边会被圆角裁掉一块。
     // 纵向用 top:0/bottom:0 + justifyContent:'center' 让图标居中于卡片。
     // 图标是 3D 实心底板：压低到水印强度即可，别再往下淡（会看不清）。

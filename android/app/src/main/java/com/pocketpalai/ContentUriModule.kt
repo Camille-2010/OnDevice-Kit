@@ -259,10 +259,14 @@ class ContentUriModule(reactContext: ReactApplicationContext) :
         promise.reject("E_NOT_FOUND", "图片不存在或为空：$path")
         return
       }
+      // 按扩展名选 MIME：二维码是 PNG，写死 image/jpeg 会让相册元数据与实际
+      // 字节不符（部分机型缩略图解析异常）。默认仍 jpeg，兼容原有 jpg 调用方。
+      val mime =
+          if (file.name.endsWith(".png", ignoreCase = true)) "image/png" else "image/jpeg"
       val values =
           ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
               put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/OnDeviceKit")
               put(MediaStore.Images.Media.IS_PENDING, 1)

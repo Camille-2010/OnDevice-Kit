@@ -144,7 +144,7 @@ const SHELL_DENY_RULES: DenyRule[] = [
     re: /\b(?:ssh|scp|sftp|rsync)\b/,
     reason: '拒绝通过远程 shell / 传输工具外发数据',
   },
-  // ── 审计补强(此前四条绕过路径,见 SECURITY_AUDIT.md)──
+  // ── 2026-11-11 审计补强(此前四条绕过路径,见 AI_HANDOFF §4b)──
   {
     // rm 的子目录递归删除:旧正则只匹配存储根目录本身,
     // rm -rf /sdcard/Download 会把用户下载目录整体清空而不被拦截
@@ -191,7 +191,7 @@ const DIRECT_SCRIPT_EXEC =
   /(?:^|[\s;&|(])(?:\.{1,2}\/|\/)(?:[^\s;&|("'<>]*\/)?[^\s;&|("'<>]*\.(?:sh|bash)(?=$|[\s;&|)])/i;
 
 /**
- * 脚本执行类绕过（实证）：
+ * 脚本执行类绕过（2026-11-11 红队复测实证）：
  * `write_file` 允许写 `/sdcard/Download`，而 `sh /sdcard/Download/x.sh`
  * 不匹配上面任何一条字符串规则——脚本内部的删除/外发命令完全绕过守卫。
  *

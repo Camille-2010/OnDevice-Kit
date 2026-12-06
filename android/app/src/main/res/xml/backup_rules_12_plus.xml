@@ -9,6 +9,13 @@
         <exclude domain="file" path="BridgeReactNativeDevBundle.js"/>
         <exclude domain="file" path="ReactNativeDevBundle.js"/>
         <exclude domain="root" path="code_cache/"/>
+        <!-- 2026-12-05：数据库 / MMKV / 偏好里有聊天记录、云端登录态、
+             本地 KPI 等隐私数据。allowBackup 目前为 false，这里只是纵深防御：
+             将来若有人打开备份，也不会把它们传到云端或迁到别的设备。 -->
+        <exclude domain="database"/>
+        <exclude domain="sharedpref"/>
+        <exclude domain="root" path="files/mmkv/"/>
+        <exclude domain="file" path="mmkv/"/>
     </cloud-backup>
 
     <device-transfer>
@@ -17,5 +24,9 @@
         <exclude domain="file" path="BridgeReactNativeDevBundle.js"/>
         <exclude domain="file" path="ReactNativeDevBundle.js"/>
         <exclude domain="root" path="code_cache/"/>
+        <exclude domain="database"/>
+        <exclude domain="sharedpref"/>
+        <exclude domain="root" path="files/mmkv/"/>
+        <exclude domain="file" path="mmkv/"/>
     </device-transfer>
 </data-extraction-rules>

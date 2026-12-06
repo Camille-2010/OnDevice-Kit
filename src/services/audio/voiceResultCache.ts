@@ -27,22 +27,25 @@ const keyHash = (key: string): string => {
   return (h >>> 0).toString(36);
 };
 
-/** Uint8Array → base64（分块拼接，避免 apply 参数上限）。 */
+/** Uint8Array → base64（分块攒数组再 join，避免字符串级联 O(n²)；
+ *  与 cloudPlayer.bytesToBase64 同一算法，输出逐字节一致）。 */
 const toBase64 = (bytes: Uint8Array): string => {
   const chars =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
+  const out: string[] = [];
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i];
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    out +=
-      chars[b0 >> 2] +
-      chars[((b0 & 3) << 4) | (b1 >> 4)] +
-      (i + 1 < bytes.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=') +
-      (i + 2 < bytes.length ? chars[b2 & 63] : '=');
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    out.push(chars[b0 >> 2]);
+    out.push(chars[((b0 & 3) << 4) | (b1 >> 4)]);
+    out.push(has1 ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=');
+    out.push(has2 ? chars[b2 & 63] : '=');
   }
-  return out;
+  return out.join('');
 };
 
 interface Slot {
@@ -51,8 +54,25 @@ interface Slot {
 }
 
 const slots = new Map<string, Slot>(); // feature → 当前临时文件
+const featureQueues = new Map<string, Promise<void>>();
 
 const slotDir = (feature: string): string => `${BASE_DIR}/${feature}`;
+
+function serializeFeature<T>(feature: string, task: () => Promise<T>): Promise<T> {
+  const previous = featureQueues.get(feature) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  featureQueues.set(feature, tail);
+  void tail.then(() => {
+    if (featureQueues.get(feature) === tail) {
+      featureQueues.delete(feature);
+    }
+  });
+  return next;
+}
 
 /** 清掉某 feature 除 keepPath 外的全部旧临时文件。失败绝不影响主流程。 */
 async function cleanupExcept(
@@ -76,18 +96,20 @@ async function cleanupExcept(
  * 保存一份临时结果 WAV（同名 key 覆盖写，不同 key = 上一份自动删除）。
  * 返回临时文件绝对路径。
  */
-export async function saveVoiceResultTemp(
+export function saveVoiceResultTemp(
   feature: string,
   key: string,
   wavBytes: Uint8Array,
 ): Promise<string> {
-  const dir = slotDir(feature);
-  await RNFS.mkdir(dir).catch(() => {});
-  const path = `${dir}/${feature}-${keyHash(key)}.wav`;
-  await RNFS.writeFile(path, toBase64(wavBytes), 'base64');
-  slots.set(feature, {key, path});
-  await cleanupExcept(feature, path);
-  return path;
+  return serializeFeature(feature, async () => {
+    const dir = slotDir(feature);
+    await RNFS.mkdir(dir).catch(() => {});
+    const path = `${dir}/${feature}-${keyHash(key)}.wav`;
+    await RNFS.writeFile(path, toBase64(wavBytes), 'base64');
+    slots.set(feature, {key, path});
+    await cleanupExcept(feature, path);
+    return path;
+  });
 }
 
 /** 16-bit 裸 PCM 包一层 WAV 头（CloudTTS /v1/audio/speech 返回 pcm 用）。 */
@@ -143,21 +165,23 @@ export async function saveVoiceResultPcmTemp(
  * 登记一份已在磁盘上的结果文件（端侧/云端 RVC 的变声输出本来就是文件，
  * 不必再经 base64 绕一圈）：复制进槽目录、注册、清旧。语义同上。
  */
-export async function registerVoiceResultFile(
+export function registerVoiceResultFile(
   feature: string,
   key: string,
   srcPath: string,
 ): Promise<string> {
-  const dir = slotDir(feature);
-  await RNFS.mkdir(dir).catch(() => {});
-  const path = `${dir}/${feature}-${keyHash(key)}.wav`;
-  // 目标同名（应用重启后同一 key 重新登记）先清，避免 copyFile 对已存在
-  // 目标报错（不同实现行为不一）
-  await RNFS.unlink(path).catch(() => {});
-  await RNFS.copyFile(srcPath, path);
-  slots.set(feature, {key, path});
-  await cleanupExcept(feature, path);
-  return path;
+  return serializeFeature(feature, async () => {
+    const dir = slotDir(feature);
+    await RNFS.mkdir(dir).catch(() => {});
+    const path = `${dir}/${feature}-${keyHash(key)}.wav`;
+    // 目标同名（应用重启后同一 key 重新登记）先清，避免 copyFile 对已存在
+    // 目标报错（不同实现行为不一）
+    await RNFS.unlink(path).catch(() => {});
+    await RNFS.copyFile(srcPath, path);
+    slots.set(feature, {key, path});
+    await cleanupExcept(feature, path);
+    return path;
+  });
 }
 
 /** 命中查询：同 feature+key 的临时文件路径（不存在/已被清理 → null）。 */

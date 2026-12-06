@@ -93,7 +93,7 @@ export const BenchmarkScreen: React.FC = observer(() => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const theme = useTheme();
-  // 界面风格不进 useTheme 的缓存键：必须显式取出 themeStyle 参与样式计算，
+  // ⚠️ 界面风格不进 useTheme 的缓存键：必须显式取出 themeStyle 参与样式计算，
   // 否则切换「液态玻璃 / MIUIX / 标准」时这一页会停在旧圆角、旧底色。
   const styles = createStyles(theme, uiStore.themeStyle);
   const l10n = useContext(L10nContext);
@@ -220,7 +220,7 @@ export const BenchmarkScreen: React.FC = observer(() => {
       benchmarkStore.addResult(result);
     } catch (error) {
       // 失败要有用户可见反馈(此前只 console.error,按钮静默恢复可点,
-      // 用户以为跑完了——审查 P1)
+      // 用户以为跑完了——2026-11-05 审查 P1)
       const msg = error instanceof Error ? error.message : String(error);
       console.error('Benchmark error:', error);
       Alert.alert('基准测试失败', msg || '未知错误');
@@ -573,6 +573,7 @@ export const BenchmarkScreen: React.FC = observer(() => {
             accessibilityLabel="打开侧边栏"
           />
         }
+        pinned
       />
       <ScrollView style={styles.scrollView}>
         <Entrance index={0}>

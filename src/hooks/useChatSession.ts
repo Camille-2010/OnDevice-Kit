@@ -8,6 +8,7 @@ import {chatSessionRepository} from '../repositories/ChatSessionRepository';
 
 import {randId} from '../utils';
 import {L10nContext} from '../utils';
+import {recordDockKpi} from '../services/modelDock/kpi';
 import {
   apiStore,
   chatSessionStore,
@@ -676,16 +677,16 @@ export const useChatSession = (
 
     try {
       const history = priorMessages
-        .slice(-24)
-        .map((m: MessageType.Any) =>
-          m.type === 'text' && !!m.text
-            ? {
-                role: m.author?.id === user.id ? 'user' : 'assistant',
-                content: m.text,
-              }
-            : null,
+        .filter(
+          (m: MessageType.Any) =>
+            m.type === 'text' && !!m.text && !m.metadata?.system,
         )
-        .filter(Boolean) as {role: string; content: string}[];
+        .slice(0, 24)
+        .reverse()
+        .map((m: MessageType.Any) => ({
+          role: m.author?.id === user.id ? 'user' : 'assistant',
+          content: m.type === 'text' ? m.text : '',
+        })) as {role: string; content: string}[];
 
       const activeSession = chatSessionStore.sessions.find(
         s => s.id === chatSessionStore.activeSessionId,
@@ -872,6 +873,8 @@ export const useChatSession = (
     abortRef.current = new AbortController();
     // 超时标记：与「用户手动停止」区分开，两者的报错文案不同
     let dockTimedOut = false;
+    // 扩展坞 KPI 计时（声明在 try 外，catch 里也要读）
+    const kpiStartedAt = Date.now();
 
     try {
       // BYOK + 多引擎路由：读当前厂家下选中模型的接入点；无 key 会抛拦截错误。
@@ -906,16 +909,16 @@ export const useChatSession = (
       const budget = historyBudgetChars;
       const kept: {role: string; content: string}[] = [];
       let used = 0;
-      for (let i = rawHistory.length - 1; i >= 0; i--) {
+      for (let i = 0; i < rawHistory.length; i++) {
         const len = rawHistory[i].content.length;
         if (kept.length > 0 && used + len > budget) {
           break;
         }
-        kept.unshift(rawHistory[i]);
+        kept.push(rawHistory[i]);
         used += len;
       }
       const droppedCount = rawHistory.length - kept.length;
-      const history = kept;
+      const history = kept.reverse();
 
       // 切换模型提示：同一条聊天里换了模型就明确告诉用户「上下文接续」——
       // 代码不清理历史，换了模型自然接着聊（需求的核心体验）。
@@ -1034,6 +1037,18 @@ export const useChatSession = (
       if (!content) {
         throw new Error('API 返回为空');
       }
+      // 扩展坞 KPI：成功一条（响应带 usage 就把 token 也记上）
+      recordDockKpi({
+        engineId: currentEngine?.id ?? '',
+        modelName,
+        source: 'chat',
+        ok: true,
+        elapsedMs: Date.now() - kpiStartedAt,
+        tokens:
+          typeof data?.usage?.total_tokens === 'number'
+            ? data.usage.total_tokens
+            : undefined,
+      });
       // 直接把返回的正文回传给调用方：图像识别页靠它保证「有答案就一定看得见」
       onRunTextRef.current?.(content, '');
 
@@ -1046,6 +1061,18 @@ export const useChatSession = (
         metadata: {copyable: true},
       });
     } catch (e: any) {
+      // 扩展坞 KPI：失败一条（用户主动停止不算失败不记；90 秒超时算失败）
+      if (e?.name !== 'AbortError' || dockTimedOut) {
+        recordDockKpi({
+          engineId: modelDockStore.currentModel?.id ?? '',
+          modelName:
+            modelDockStore.lastSentModelId?.split(':').slice(1).join(':') ??
+            '',
+          source: 'chat',
+          ok: false,
+          elapsedMs: Date.now() - kpiStartedAt,
+        });
+      }
       if (e?.name === 'AbortError') {
         await addSystemMessage(
           dockTimedOut
@@ -1096,9 +1123,9 @@ export const useChatSession = (
       return;
     }
 
-    // 并发守卫（只作用于本地推理路径）：正在推理/流式输出时忽略新请求。
+    // ⚠️ 并发守卫（只作用于本地推理路径）：正在推理/流式输出时忽略新请求。
     //
-    // 实测：识别图像页连点两下发送，第二个请求打到同一个
+    // 2026-10-18 实测：识别图像页连点两下发送，第二个请求打到同一个
     // LlamaContext，llama.rn 抛 "Context is busy" —— 用户看到的就是
     // 「弹个报错，而且不知道为什么」。
     //
@@ -1161,14 +1188,14 @@ export const useChatSession = (
       model: modelStore.activeModel,
     });
 
-    // prepareCompletion 抛异常必须清理 inferencing / isGenerating。
+    // ⚠️ prepareCompletion 抛异常必须清理 inferencing / isGenerating。
     //
     // 上面已经 setInferencing(true)、setIsGenerating(true)，真正的
     // try/finally 却在这段之后才开始。如果 prepareCompletion（读设置、
     // 拼消息、写 session）失败，两个 flag 就永远停在 true ——
     // 而 handleSendPress 开头的并发守卫会据此**静默 return**，
     // 用户看到的就是「点开始识别完全没反应」，而且没有任何报错。
-    // 实测踩到这个坑。
+    // 2026-10-18 实测踩到这个坑。
     let prepared: Awaited<ReturnType<typeof prepareCompletion>>;
     try {
       prepared = await prepareCompletion({

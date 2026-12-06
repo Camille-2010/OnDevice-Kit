@@ -1,0 +1,374 @@
+Starting a Gradle Daemon, 5 busy and 1 incompatible and 1 stopped Daemons could not be reused, use --status for details
+> Task :gradle-plugin:settings-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:shared:compileJava NO-SOURCE
+> Task :gradle-plugin:shared:processResources NO-SOURCE
+> Task :gradle-plugin:shared:classes UP-TO-DATE
+> Task :gradle-plugin:shared:jar UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:settings-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:jar UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:react-native-gradle-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:react-native-gradle-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:jar UP-TO-DATE
+
+> Configure project :app
+Reading env from: .env
+Warning: Release signing credentials not found, using debug keystore
+
+> Configure project :llama.rn
+? Hexagon SDK not found �� building CPU-only
+
+> Configure project :react-native-firebase_app
+:react-native-firebase_app package.json found at F:\pp\node_modules\@react-native-firebase\app\package.json
+:react-native-firebase_app:firebase.bom using default value: 34.4.0
+:react-native-firebase_app:play.play-services-auth using default value: 21.4.0
+:react-native-firebase_app package.json found at F:\pp\node_modules\@react-native-firebase\app\package.json
+:react-native-firebase_app:version set from package.json: 23.5.0 (23,5,0 - 23005000)
+:react-native-firebase_app:android.compileSdk using custom value: 36
+:react-native-firebase_app:android.targetSdk using custom value: 36
+:react-native-firebase_app:android.minSdk using custom value: 24
+:react-native-firebase_app:reactNativeAndroidDir F:\pp\node_modules\react-native
+
+> Configure project :react-native-firebase_app-check
+:react-native-firebase_app-check package.json found at F:\pp\node_modules\@react-native-firebase\app-check\package.json
+:react-native-firebase_app package.json found at F:\pp\node_modules\@react-native-firebase\app\package.json
+:react-native-firebase_app-check:firebase.bom using default value: 34.4.0
+:react-native-firebase_app-check package.json found at F:\pp\node_modules\@react-native-firebase\app-check\package.json
+:react-native-firebase_app-check:version set from package.json: 23.5.0 (23,5,0 - 23005000)
+:react-native-firebase_app-check:android.compileSdk using custom value: 36
+:react-native-firebase_app-check:android.targetSdk using custom value: 36
+:react-native-firebase_app-check:android.minSdk using custom value: 24
+:react-native-firebase_app-check:reactNativeAndroidDir F:\pp\node_modules\react-native
+
+> Configure project :react-native-iap
+[NitroModules] ? NitroIap is boosted by nitro!
+
+> Configure project :react-native-mmkv
+[react-native-mmkv] Thank you for using react-native-mmkv ??
+[react-native-mmkv] If you enjoy using react-native-mmkv, please consider sponsoring this project: https://github.com/sponsors/mrousavy
+
+> Configure project :react-native-nitro-modules
+[NitroModules] ? Your app is boosted by nitro modules!
+
+> Configure project :react-native-vision-camera
+[VisionCamera] Thank you for using VisionCamera ??
+[VisionCamera] If you enjoy using VisionCamera, please consider sponsoring this project: https://github.com/sponsors/mrousavy
+[VisionCamera] node_modules found at F:\pp\node_modules
+[VisionCamera] VisionCamera_enableFrameProcessors is set to true!
+[VisionCamera] react-native-worklets-core not found, Frame Processors are disabled!
+[VisionCamera] VisionCamera_enableCodeScanner is set to false!
+
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateAutolinkingNewArchitectureFiles UP-TO-DATE
+> Task :app:generateAutolinkingPackageList UP-TO-DATE
+> Task :app:generateCodegenSchemaFromJavaScript
+> Task :app:generateCodegenArtifactsFromSchema
+> Task :app:generateReactNativeEntryPoint UP-TO-DATE
+> Task :app:syncRNLlamaHtpAssets UP-TO-DATE
+> Task :dr.pogodin_react-native-fs:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :dr.pogodin_react-native-fs:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :dr.pogodin_react-native-fs:preBuild UP-TO-DATE
+> Task :llama.rn:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :llama.rn:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :llama.rn:preBuild UP-TO-DATE
+> Task :nozbe_watermelondb:preBuild UP-TO-DATE
+> Task :onnxruntime-react-native:preBuild UP-TO-DATE
+> Task :pocketpalai_react-native-speech:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :pocketpalai_react-native-speech:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :pocketpalai_react-native-speech:preBuild UP-TO-DATE
+> Task :react-native-async-storage_async-storage:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-async-storage_async-storage:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-async-storage_async-storage:preBuild UP-TO-DATE
+> Task :react-native-clipboard_clipboard:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-clipboard_clipboard:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-clipboard_clipboard:preBuild UP-TO-DATE
+> Task :react-native-community_slider:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-community_slider:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-community_slider:preBuild UP-TO-DATE
+> Task :react-native-config:preBuild UP-TO-DATE
+> Task :react-native-device-info:preBuild UP-TO-DATE
+> Task :react-native-documents_picker:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-documents_picker:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-documents_picker:preBuild UP-TO-DATE
+> Task :react-native-firebase_app:preBuild UP-TO-DATE
+> Task :react-native-firebase_app-check:preBuild UP-TO-DATE
+> Task :react-native-gesture-handler:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-gesture-handler:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-gesture-handler:preBuild UP-TO-DATE
+> Task :react-native-get-random-values:preBuild UP-TO-DATE
+> Task :react-native-google-signin_google-signin:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-google-signin_google-signin:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-google-signin_google-signin:preBuild UP-TO-DATE
+> Task :react-native-haptic-feedback:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-haptic-feedback:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-haptic-feedback:preBuild UP-TO-DATE
+> Task :react-native-iap:preBuild UP-TO-DATE
+> Task :react-native-image-crop-picker:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-image-crop-picker:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-image-crop-picker:preBuild UP-TO-DATE
+> Task :react-native-image-picker:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-image-picker:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-image-picker:preBuild UP-TO-DATE
+> Task :react-native-keyboard-controller:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-keyboard-controller:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-keyboard-controller:preBuild UP-TO-DATE
+> Task :react-native-keychain:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-keychain:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-keychain:preBuild UP-TO-DATE
+> Task :react-native-linear-gradient:preBuild UP-TO-DATE
+> Task :react-native-masked-view_masked-view:preBuild UP-TO-DATE
+> Task :react-native-mmkv:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-mmkv:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-mmkv:preBuild UP-TO-DATE
+> Task :react-native-nitro-modules:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-nitro-modules:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-nitro-modules:prepareHeaders UP-TO-DATE
+> Task :react-native-nitro-modules:preBuild UP-TO-DATE
+> Task :react-native-picker_picker:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-picker_picker:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-picker_picker:preBuild UP-TO-DATE
+> Task :react-native-reanimated:assertMinimalReactNativeVersionTask
+> Task :react-native-reanimated:assertNewArchitectureEnabledTask SKIPPED
+> Task :react-native-reanimated:assertWorkletsVersionTask
+> Task :react-native-reanimated:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-reanimated:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-reanimated:prepareReanimatedHeadersForPrefabs UP-TO-DATE
+> Task :react-native-reanimated:preBuild
+> Task :react-native-safe-area-context:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-safe-area-context:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-safe-area-context:preBuild UP-TO-DATE
+> Task :react-native-screens:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-screens:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-screens:preBuild UP-TO-DATE
+> Task :react-native-share:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-share:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-share:preBuild UP-TO-DATE
+> Task :react-native-svg:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-svg:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-svg:preBuild UP-TO-DATE
+> Task :react-native-vector-icons:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-vector-icons:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-vector-icons:preBuild UP-TO-DATE
+> Task :react-native-vision-camera:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-vision-camera:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-vision-camera:prepareHeaders UP-TO-DATE
+> Task :react-native-vision-camera:preBuild UP-TO-DATE
+> Task :react-native-webview:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-webview:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-webview:preBuild UP-TO-DATE
+> Task :react-native-worklets:assertMinimalReactNativeVersionTask
+> Task :react-native-worklets:assertNewArchitectureEnabledTask SKIPPED
+> Task :react-native-worklets:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :react-native-worklets:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :react-native-worklets:prepareWorkletsHeadersForPrefabs UP-TO-DATE
+> Task :react-native-worklets:preBuild
+> Task :sbaiahmed1_react-native-blur:generateCodegenSchemaFromJavaScript UP-TO-DATE
+> Task :sbaiahmed1_react-native-blur:generateCodegenArtifactsFromSchema UP-TO-DATE
+> Task :sbaiahmed1_react-native-blur:preBuild UP-TO-DATE
+> Task :app:preBuild
+> Task :app:preProdDebugBuild
+> Task :app:generateProdDebugBuildConfig
+> Task :dr.pogodin_react-native-fs:preDebugBuild UP-TO-DATE
+> Task :dr.pogodin_react-native-fs:writeDebugAarMetadata UP-TO-DATE
+> Task :llama.rn:preDebugBuild UP-TO-DATE
+> Task :llama.rn:writeDebugAarMetadata UP-TO-DATE
+> Task :nozbe_watermelondb:preDebugBuild UP-TO-DATE
+> Task :nozbe_watermelondb:writeDebugAarMetadata UP-TO-DATE
+> Task :onnxruntime-react-native:preDebugBuild UP-TO-DATE
+> Task :onnxruntime-react-native:writeDebugAarMetadata UP-TO-DATE
+> Task :pocketpalai_react-native-speech:preDebugBuild UP-TO-DATE
+> Task :pocketpalai_react-native-speech:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-async-storage_async-storage:preDebugBuild UP-TO-DATE
+> Task :react-native-async-storage_async-storage:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-clipboard_clipboard:preDebugBuild UP-TO-DATE
+> Task :react-native-clipboard_clipboard:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-community_slider:preDebugBuild UP-TO-DATE
+> Task :react-native-community_slider:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-config:preDebugBuild UP-TO-DATE
+> Task :react-native-config:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-device-info:preDebugBuild UP-TO-DATE
+> Task :react-native-device-info:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-documents_picker:preDebugBuild UP-TO-DATE
+> Task :react-native-documents_picker:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-firebase_app:preDebugBuild UP-TO-DATE
+> Task :react-native-firebase_app:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-firebase_app-check:preDebugBuild UP-TO-DATE
+> Task :react-native-firebase_app-check:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-gesture-handler:preDebugBuild UP-TO-DATE
+> Task :react-native-gesture-handler:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-get-random-values:preDebugBuild UP-TO-DATE
+> Task :react-native-get-random-values:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-google-signin_google-signin:preDebugBuild UP-TO-DATE
+> Task :react-native-google-signin_google-signin:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-haptic-feedback:preDebugBuild UP-TO-DATE
+> Task :react-native-haptic-feedback:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-iap:preDebugBuild UP-TO-DATE
+> Task :react-native-iap:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-image-crop-picker:preDebugBuild UP-TO-DATE
+> Task :react-native-image-crop-picker:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-image-picker:preDebugBuild UP-TO-DATE
+> Task :react-native-image-picker:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-keyboard-controller:preDebugBuild UP-TO-DATE
+> Task :react-native-keyboard-controller:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-keychain:preDebugBuild UP-TO-DATE
+> Task :react-native-keychain:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-linear-gradient:preDebugBuild UP-TO-DATE
+> Task :react-native-linear-gradient:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-masked-view_masked-view:preDebugBuild UP-TO-DATE
+> Task :react-native-masked-view_masked-view:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-mmkv:preDebugBuild UP-TO-DATE
+> Task :react-native-mmkv:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-nitro-modules:preDebugBuild UP-TO-DATE
+> Task :react-native-nitro-modules:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-picker_picker:preDebugBuild UP-TO-DATE
+> Task :react-native-picker_picker:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-reanimated:preDebugBuild
+> Task :react-native-reanimated:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-safe-area-context:preDebugBuild UP-TO-DATE
+> Task :react-native-safe-area-context:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-screens:preDebugBuild UP-TO-DATE
+> Task :react-native-screens:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-share:preDebugBuild UP-TO-DATE
+> Task :react-native-share:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-svg:preDebugBuild UP-TO-DATE
+> Task :react-native-svg:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-vector-icons:preDebugBuild UP-TO-DATE
+> Task :react-native-vector-icons:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-vision-camera:preDebugBuild UP-TO-DATE
+> Task :react-native-vision-camera:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-webview:preDebugBuild UP-TO-DATE
+> Task :react-native-webview:writeDebugAarMetadata UP-TO-DATE
+> Task :react-native-worklets:preDebugBuild
+> Task :react-native-worklets:writeDebugAarMetadata UP-TO-DATE
+> Task :sbaiahmed1_react-native-blur:preDebugBuild UP-TO-DATE
+> Task :sbaiahmed1_react-native-blur:writeDebugAarMetadata UP-TO-DATE
+> Task :app:checkProdDebugAarMetadata UP-TO-DATE
+
+> Task :app:createBundleProdDebugJsAndAssets
+
+                        ▒▒▓▓▓▓▒▒
+                     ▒▓▓▓▒▒░░▒▒▓▓▓▒
+                  ▒▓▓▓▓░░░▒▒▒▒░░░▓▓▓▓▒
+                 ▓▓▒▒▒▓▓▓▓▓▓▓▓▓▓▓▓▒▒▒▓▓
+                 ▓▓░░░░░▒▓▓▓▓▓▓▒░░░░░▓▓
+                 ▓▓░░▓▓▒░░░▒▒░░░▒▓▒░░▓▓
+                 ▓▓░░▓▓▓▓▓▒▒▒▒▓▓▓▓▒░░▓▓
+                 ▓▓░░▓▓▓▓▓▓▓▓▓▓▓▓▓▒░░▓▓
+                 ▓▓▒░░▒▒▓▓▓▓▓▓▓▓▒░░░▒▓▓
+                  ▒▓▓▓▒░░░▒▓▓▒░░░▒▓▓▓▒
+                     ▒▓▓▓▒░░░░▒▓▓▓▒
+                        ▒▒▓▓▓▓▒▒
+
+
+ WARN  the transform cache was reset.
+                Welcome to Metro v0.83.3
+              Fast - Scalable - Integrated
+
+
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+transform[stderr]: [baseline-browser-mapping] The data in this module is over two months old.  To ensure accurate Baseline data, please update: `npm i baseline-browser-mapping@latest -D`
+SyntaxError: F:\pp\src\store\ImageGenStore.ts: Unexpected token (679:11)
+error SyntaxError: F:\pp\src\store\ImageGenStore.ts: Unexpected token (679:11)
+
+[0m [90m 677 |[39m   }
+
+ [90m 678 |[39m
+[31m[1m>[22m[39m[90m 679 |[39m     [36mreturn[39m [35m/\.gguf$/i[39m[33m.[39mtest(named) [33m?[39m named [33m:[39m [32m`${named}.gguf`[39m[33m;[39m
+ [90m     |[39m            [31m[1m^[22m[39m
+ [90m 680 |[39m   }
+ [90m 681 |[39m
+[0m [90m 677 |[39m   }
+ [90m 678 |[39m
+[31m[1m>[22m[39m[90m 679 |[39m     [36mreturn[39m [35m/\.gguf$/i[39m[33m.[39mtest(named) [33m?[39m named [33m:[39m [32m`${named}.gguf`[39m[33m;[39m
+ [90m     |[39m            [31m[1m^[22m[39m
+ [90m 680 |[39m   }
+ [90m 681 |[39m
+ [90m 682 |[39m   [90m// �?�? MNN 引擎模型（官�? taobao-mnn SD1.5 OpenCL 包，多文件）�?�?[39m[0m
+ [90m 682 |[39m   [90m// �?�? MNN 引擎模型（官�? taobao-mnn SD1.5 OpenCL 包，多文件）�?�?[39m[0m.
+    at constructor (F:\pp\node_modules\@babel\parser\lib\index.js:367:19)
+    at TypeScriptParserMixin.raise (F:\pp\node_modules\@babel\parser\lib\index.js:6630:19)
+    at TypeScriptParserMixin.unexpected (F:\pp\node_modules\@babel\parser\lib\index.js:6650:16)
+    at TypeScriptParserMixin.parseClassMemberWithIsStatic (F:\pp\node_modules\@babel\parser\lib\index.js:13676:12)
+    at TypeScriptParserMixin.parseClassMemberWithIsStatic (F:\pp\node_modules\@babel\parser\lib\index.js:9602:11)
+    at callParseClassMemberWithIsStatic (F:\pp\node_modules\@babel\parser\lib\index.js:9565:14)
+    at TypeScriptParserMixin.parseClassMember (F:\pp\node_modules\@babel\parser\lib\index.js:9571:7)
+    at F:\pp\node_modules\@babel\parser\lib\index.js:13526:14
+    at TypeScriptParserMixin.withSmartMixTopicForbiddingContext (F:\pp\node_modules\@babel\parser\lib\index.js:12413:14)
+    at TypeScriptParserMixin.parseClassBody (F:\pp\node_modules\@babel\parser\lib\index.js:13508:10)
+    at TypeScriptParserMixin.parseClass (F:\pp\node_modules\@babel\parser\lib\index.js:13483:22)
+    at TypeScriptParserMixin.parseClass (F:\pp\node_modules\@babel\parser\lib\index.js:10103:20)
+    at TypeScriptParserMixin.parseExportDeclaration (F:\pp\node_modules\@babel\parser\lib\index.js:13940:25)
+    at TypeScriptParserMixin.parseExportDeclaration (F:\pp\node_modules\@babel\parser\lib\index.js:9657:85)
+    at TypeScriptParserMixin.maybeParseExportDeclaration (F:\pp\node_modules\@babel\parser\lib\index.js:13902:31)
+    at TypeScriptParserMixin.parseExport (F:\pp\node_modules\@babel\parser\lib\index.js:13821:29)
+    at TypeScriptParserMixin.parseExport (F:\pp\node_modules\@babel\parser\lib\index.js:9475:20)
+    at TypeScriptParserMixin.parseStatementContent (F:\pp\node_modules\@babel\parser\lib\index.js:12887:27)
+    at TypeScriptParserMixin.parseStatementContent (F:\pp\node_modules\@babel\parser\lib\index.js:9532:18)
+    at TypeScriptParserMixin.parseStatementLike (F:\pp\node_modules\@babel\parser\lib\index.js:12776:17)
+    at TypeScriptParserMixin.parseModuleItem (F:\pp\node_modules\@babel\parser\lib\index.js:12753:17)
+    at TypeScriptParserMixin.parseBlockOrModuleBlockBody (F:\pp\node_modules\@babel\parser\lib\index.js:13325:36)
+    at TypeScriptParserMixin.parseBlockBody (F:\pp\node_modules\@babel\parser\lib\index.js:13318:10)
+    at TypeScriptParserMixin.parseProgram (F:\pp\node_modules\@babel\parser\lib\index.js:12634:10)
+    at TypeScriptParserMixin.parseTopLevel (F:\pp\node_modules\@babel\parser\lib\index.js:12624:25)
+    at TypeScriptParserMixin.parse (F:\pp\node_modules\@babel\parser\lib\index.js:14501:10)
+    at TypeScriptParserMixin.parse (F:\pp\node_modules\@babel\parser\lib\index.js:10149:18)
+    at parse (F:\pp\node_modules\@babel\parser\lib\index.js:14514:26)
+    at parser (F:\pp\node_modules\@babel\core\lib\parser\index.js:41:34)
+    at parser.next (<anonymous>)
+    at parse (F:\pp\node_modules\@babel\core\lib\parse.js:25:37)
+    at parse.next (<anonymous>)
+    at evaluateSync (F:\pp\node_modules\gensync\index.js:251:28)
+    at sync (F:\pp\node_modules\gensync\index.js:89:14)
+    at stopHiding - secret - don't use this - v1 (F:\pp\node_modules\@babel\core\lib\errors\rewrite-stack-trace.js:47:12)
+    at parseSync (F:\pp\node_modules\@babel\core\lib\parse.js:40:72)
+    at Object.transform (F:\pp\node_modules\@react-native\metro-babel-transformer\src\index.js:208:11)
+    at Object.transform (F:\pp\node_modules\react-native-svg-transformer\index.js:60:24)
+    at transformJSWithBabel (F:\pp\node_modules\metro-transform-worker\src\index.js:350:45)
+    at Object.transform (F:\pp\node_modules\metro-transform-worker\src\index.js:495:16)
+    at transformFile (F:\pp\node_modules\metro\src\DeltaBundler\Worker.flow.js:67:36)
+    at Object.transform (F:\pp\node_modules\metro\src\DeltaBundler\Worker.flow.js:42:10)
+    at execFunction (F:\pp\node_modules\jest-worker\build\workers\processChild.js:149:17)
+    at execHelper (F:\pp\node_modules\jest-worker\build\workers\processChild.js:137:5)
+    at execMethod (F:\pp\node_modules\jest-worker\build\workers\processChild.js:140:5)
+    at process.messageListener (F:\pp\node_modules\jest-worker\build\workers\processChild.js:44:7)
+    at process.emit (node:events:519:28)
+    at emit (node:internal/child_process:949:14)
+    at process.processTicksAndRejections (node:internal/process/task_queues:91:21)
+
+> Task :app:createBundleProdDebugJsAndAssets FAILED
+
+[Incubating] Problems report is available at: file:///F:/pp/android/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:createBundleProdDebugJsAndAssets'.
+> Process 'command 'cmd'' finished with non-zero exit value 1
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to generate a Build Scan (Powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.0.0/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD FAILED in 14m 6s
+117 actionable tasks: 7 executed, 110 up-to-date

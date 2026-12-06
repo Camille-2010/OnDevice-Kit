@@ -38,7 +38,7 @@ import {
 const FeedbackScreen: React.FC = () => {
   const navigation = useNavigation();
   const theme = useTheme();
-  // themeStyle 不进 useTheme 缓存键，显式传，切风格才会重算样式
+  // ⚠️ themeStyle 不进 useTheme 缓存键，显式传，切风格才会重算样式
   const styles = createStyles(theme, uiStore.themeStyle);
   const radius = cardRadius();
   const words = uiStore.l10n.components.feedback;
@@ -112,6 +112,7 @@ const FeedbackScreen: React.FC = () => {
             accessibilityLabel="打开侧边栏"
           />
         }
+        pinned
       />
       <ScrollView
         style={styles.scrollView}

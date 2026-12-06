@@ -33,6 +33,9 @@ const mockChatSessionStore = {
 jest.mock('../../../store', () => ({
   // 部分 mock 必须带上 uiStore：液态玻璃组件（Menu/GlassButton 等）直接读 uiStore.themeStyle
   uiStore: require('../../../../__mocks__/stores/uiStore').mockUiStore,
+  // GlassSurface 的磨砂质量会读 modelStore.deviceTier（见 theme/frosted.ts），
+  // 缺这个字段整棵渲染树会 TypeError。
+  modelStore: require('../../../../__mocks__/stores/modelStore').mockModelStore,
   chatSessionStore: mockChatSessionStore,
 }));
 

@@ -17,7 +17,7 @@ import {
  * 表现是：
  *   SSL handshake aborted: ssl=0x...: I/O error during system call,
  *   Connection reset by peer
- * 而且 hf-mirror.com 也只是把同一个 302 转发回来，救不了 —— 实测 。
+ * 而且 hf-mirror.com 也只是把同一个 302 转发回来，救不了 —— 实测 2026-10-20。
  *
  * ModelScope（阿里）在国内可直连，且镜像了本 App 需要的三个仓库，所以
  * 把它放在第一顺位；镜像和官方只作为境外网络的兜底。
@@ -75,11 +75,11 @@ export const resolveTtsUrl = (url: string): string =>
  *
  * hf-mirror 的 `/resolve/` 走 resolve-cache，偶发对**整个仓库**返回 503
  * （回源失败或缓存尚未建立），但同仓库的 `/raw/` 直读是好的。实测
- * `palshub/kitten-tts-nano-0.8-fp32/voices-manifest.json`
+ * 2026-11-09：`palshub/kitten-tts-nano-0.8-fp32/voices-manifest.json`
  * 的 ModelScope 404、hf-mirror 503、HF 官方不通，三条主候选全挂，
  * 只有 `/raw/main/` 能取到 → Kitten 引擎整个装不上。
  *
- * 只给小文本追加 raw：大 LFS 权重走 `/raw/` 可能拿到 LFS 指针文本，
+ * ⚠️ 只给小文本追加 raw：大 LFS 权重走 `/raw/` 可能拿到 LFS 指针文本，
  * 而 downloadTtsFile 只校验 statusCode 不校验体积，会静默装出一个坏模型。
  */
 const SMALL_TEXT_FILE_RE = /\.(?:json|txt|md|csv)(?:\?.*)?$/i;

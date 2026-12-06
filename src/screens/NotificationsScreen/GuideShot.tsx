@@ -12,7 +12,7 @@ import {
 /**
  * 使用说明里的真机截图。
  *
- * 不要用 `aspectRatio` + `width:'100%'`：在 SurfaceCard 的嵌套 flex +
+ * ⚠️ 不要用 `aspectRatio` + `width:'100%'`：在 SurfaceCard 的嵌套 flex +
  * `overflow:'hidden'` 里，Yoga 会把长图的高度算错，容器只剩半截，截图被裁。
  * 这里改为**显式 width / height**：
  *   1. `Image.resolveAssetSource` 同步拿到打包图的真实宽高比；

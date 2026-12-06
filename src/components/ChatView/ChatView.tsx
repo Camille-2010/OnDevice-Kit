@@ -1151,7 +1151,7 @@ export const ChatView = observer(
             {
               // 液态玻璃 / 实底模式都透明：让全局壁纸透上来，和首页、设置页
               // 用同一张背景。原本非液态玻璃下用 pal 主题色实底铺满，
-              // 壁纸被整片盖住（对话页不能正常显示背景）。
+              // 壁纸被整片盖住（用户反馈「对话页不能正常显示背景」）。
               backgroundColor: pageShowsWallpaper()
                 ? 'transparent'
                 : inputBackgroundColor,

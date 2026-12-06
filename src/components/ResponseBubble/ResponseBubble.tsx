@@ -50,7 +50,7 @@ export const ResponseBubble: React.FC<ResponseBubbleProps> = ({children}) => {
   // Toggle between partial and expanded states
   const toggleState = () => {
     // Configure layout animation
-    // update 原来是 Types.spring + springDamping 0.85
+    // ⚠️ 2026-11-05：update 原来是 Types.spring + springDamping 0.85
     //（欠阻尼，收尾会弹）。统一换成无过冲曲线 + M3 官方 400ms 进入档。
     LayoutAnimation.configureNext({
       duration: TRANSITION.subPage,

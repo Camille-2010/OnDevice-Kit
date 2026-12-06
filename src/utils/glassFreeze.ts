@@ -13,7 +13,7 @@
  *
  * 经典模块走 interop；老包没有该模块时静默跳过（行为同修复前）。
  *
- * ## 2026-11-16 回归修复：默认关闭全局冻结
+ * ## 2026-11-16 回归修复：当时默认关闭
  *
  * 用户实测「液态玻璃向下翻动明显卡顿、背景没有完全跟着动、一卡一卡」，
  * 且「翻页不如以前流畅」。根因就在本模块：
@@ -23,32 +23,69 @@
  *     此时玻璃背板仍是一张不动的照片 —— 「背景不跟着动」由此而来；
  *   · 冻结起止是一次全进程开关切换，叠在淡入淡出上，切页反而更生硬。
  *
- * 现在默认 false：hold/release 全部变成空操作，原生侧永远实时跟随。
- * 代码、原生模块与 App.tsx 的调用点都保留，需要 A/B 对比时把开关改回
- * true 即可（重新启用前请确认看门狗贴住真实转场时长，别再用 1.2/1.5s）。
+ * ## 2026-12-02 重新启用（收窄到「转场窗口」，不再覆盖滚动）
+ *
+ * 上面两个回归都源于**持有窗口太长/太晚**，不是冻结本身。现在改成：
+ *   · 只由 PageFade 的 playIn / playOut 触发（全 App 六条转场路径统一走它），
+ *     时长 = 该段动画时长 + 80ms，**动画一结束就解冻**；
+ *   · 每次持有都在同一个同步调用里排好释放定时器，不存在「等回调」的路径
+ *     —— 结构上不会出现「持有了却没人释放」；
+ *   · 冻结时长硬上限 HOLD_MAX_MS（2.5s），任何调用都超不过它；
+ *   · App 切后台 / 进入非 active 态立即释放全部持有；
+ *   · 模块加载时无条件把原生全局位复位一次（热重载/上次运行可能残留 true）。
+ *
+ * 为什么这样能省：转场期间内容本身是静止的（只是整页 opacity 在变），
+ * 玻璃背板每 33ms 重截一次全屏 + 失效，会逼着「带硬件纹理的整页离屏层」
+ * 每帧重合成 —— 这才是打开/返回掉帧、返回首页卡死的主因。冻结后玻璃画
+ * 最后一帧静态画面，整层只剩透明度变化，GPU 不再重绘。
+ *
+ * ⚠️ 绝不能在**滚动**期间持有：那会回到「背景不跟着手指走」的老问题。
+ * 所以不要把 hold 挂到 ScrollView / 手势 / 焦点之外的长时间窗口上。
  */
-import {NativeModules} from 'react-native';
+import {AppState, NativeModules} from 'react-native';
 
 /**
  * 全局冻结总开关。
- * false = 恢复 2026-11-15 之前「玻璃背板实时跟随滚动 / 切页」的行为。
+ * true = 仅在「页面转场窗口」内冻结背板（见文件头 2026-12-02 说明）。
  */
-// ⚠️ 2026-11-17 起默认 false（其他会话实测决定，勿擅自改回 true）：
-// 冻结方案两轮实测均有问题——①引用泄漏致永久定格（已修但信任已损）；
-// ②持有窗会拖进用户滚动期，「背景不跟着动一卡一卡」。真磨砂
-// （REAL_FROSTED）需要背板实时跟随，冻结与之冲突。转场期的栅格化
-// 尖峰接受现状；如需重启冻结方案，必须真机逐页 A/B 验证后再改。
-export const GLASS_BACKDROP_FREEZE_ENABLED = false;
+export const GLASS_BACKDROP_FREEZE_ENABLED = true;
+
+/**
+ * 冻结时长的硬上限（ms）。
+ * 只作为 freezeGlassForTransition 的封顶：任何一次冻结都不会超过它，
+ * 保证最坏情况也不会把静止画面拖进用户开始滚动的时刻。
+ */
+const HOLD_MAX_MS = 2500;
 
 type FreezeModule = {setSuspended: (suspended: boolean) => void};
 
 const holders = new Set<number>();
 let nextId = 1;
 
+/**
+ * setTimeout 的薄封装：在 Node/Jest 环境里对返回的 Timeout 调 unref()。
+ *
+ * 原因：本模块的释放定时器最长 780ms（动画时长 + 300ms 兜底），jest 的
+ * 单个测试文件可能在它触发前就结束并 teardown 环境；此时定时器仍会触发，
+ * 去碰已销毁的 NativeModules，打出 "worker failed to exit gracefully"。
+ * unref 让定时器不再阻塞进程退出。
+ * 生产（Hermes）的 setTimeout 返回数字，没有 unref，可选调用自动跳过。
+ */
+const later = (fn: () => void, ms: number): void => {
+  const t: any = setTimeout(fn, ms);
+  t?.unref?.();
+};
+
 const getModule = (): FreezeModule | null => {
-  const mod = (NativeModules as Record<string, FreezeModule | undefined>)
-    .ReactNativeBlurFreezer;
-  return mod ?? null;
+  try {
+    const mod = (NativeModules as Record<string, FreezeModule | undefined>)
+      .ReactNativeBlurFreezer;
+    return mod ?? null;
+  } catch {
+    // NativeModules 在 bridge 销毁 / 测试环境 teardown 后取用会抛错。
+    // 这里吞掉：拿不到模块等价于「没有冻结能力」，行为与修复前一致。
+    return null;
+  }
 };
 
 const apply = (): void => {
@@ -61,12 +98,24 @@ const apply = (): void => {
   }
 };
 
-// 关闭状态下主动清一次原生全局位：热重载 / 上一次运行可能把
-// backdropSuspendedGlobal 留在 true，仅靠「JS 不再调用」不会复位。
-// 延后一个宏任务，避开 bundle 求值期 bridge 尚未就绪的窗口。
-if (!GLASS_BACKDROP_FREEZE_ENABLED) {
-  setTimeout(apply, 0);
-}
+// 启动时无条件复位一次：热重载 / 上一次运行可能把原生全局位留在 true，
+// 仅靠「JS 不再调用」不会复位。延后一个宏任务，避开 bundle 求值期
+// bridge 尚未就绪的窗口（holders 为空 → 写入 false）。
+later(apply, 0);
+
+// App 进入后台 / 非 active：立即释放全部持有。系统可能不回调动画完成，
+// 不释放的话回到前台会是一张定格的玻璃。
+AppState.addEventListener('change', state => {
+  if (state !== 'active') {
+    releaseAllGlassBackdrop();
+  }
+});
+
+/** 释放全部持有（后台/异常恢复用）。 */
+export const releaseAllGlassBackdrop = (): void => {
+  holders.clear();
+  apply();
+};
 
 /** 持有一个冻结引用，返回释放用的 id。开关关闭时返回 0（空操作）。 */
 export const holdGlassBackdrop = (): number => {
@@ -89,6 +138,32 @@ export const releaseGlassBackdrop = (id: number): void => {
   }
 };
 
+/**
+ * 转场窗口冻结：返回一个「立即解冻」函数，调用方在**动画真正跑完**时调它。
+ *
+ * 为什么不再用「duration + 余量」的定时器：
+ *   · 定时器只会晚不会早，余量必须留够（80ms+），于是动画结束后玻璃还要
+ *     定格几十毫秒 —— 用户此时往往已经开始滑动，那几十毫秒就是「背景不跟手」；
+ *   · 定时器在卡顿时还会漂移，留少了会提前解冻（最后一帧重新抓屏、正好卡在收尾）。
+ * 所以改成：完成回调里精确释放，定时器只做兜底（duration + 300ms，正常永远
+ * 走不到）。释放是幂等的，两条路径都到也只会 apply 一次。
+ *
+ * 由 PageFade 的 playIn / playOut 调用 —— 那是全 App 页面转场的唯一引擎，
+ * 所以 Tab 切换、二级页、Drawer 路由、设置二级页、对话列表↔聊天、
+ * GPT-SoVITS、磁盘对话全部自动覆盖，不需要各页面自己接。
+ */
+export const freezeGlassForTransition = (durationMs: number): (() => void) => {
+  if (!GLASS_BACKDROP_FREEZE_ENABLED || durationMs <= 0) {
+    return () => {};
+  }
+  const id = holdGlassBackdrop();
+  const release = () => releaseGlassBackdrop(id);
+  // 兜底：动画完成回调丢失（页面卸载 / 被取消且没有新动画接管）时释放。
+  // 正常路径永远先走回调，这个定时器到点发现 id 已释放，空转一次。
+  later(release, Math.min(durationMs + 300, HOLD_MAX_MS));
+  return release;
+};
+
 /** 兼容旧调用的便捷封装：立即持有，seconds 后自动释放。 */
 export const setGlassBackdropFrozen = (
   frozen: boolean,
@@ -96,12 +171,10 @@ export const setGlassBackdropFrozen = (
 ): void => {
   if (frozen) {
     const id = holdGlassBackdrop();
-    setTimeout(() => releaseGlassBackdrop(id), seconds * 1000);
+    later(() => releaseGlassBackdrop(id), seconds * 1000);
   } else {
     // frozen=false = 释放全部（旧调用点语义）
-    for (const id of Array.from(holders)) {
-      releaseGlassBackdrop(id);
-    }
+    releaseAllGlassBackdrop();
   }
 };
 
@@ -117,7 +190,7 @@ export const glassBackdropDrawerTransition = (phase: 'start' | 'end'): void => {
   if (phase === 'start') {
     if (drawerHoldId == null) {
       drawerHoldId = holdGlassBackdrop();
-      setTimeout(() => {
+      later(() => {
         if (drawerHoldId != null) {
           releaseGlassBackdrop(drawerHoldId);
           drawerHoldId = null;

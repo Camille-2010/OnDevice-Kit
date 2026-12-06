@@ -150,7 +150,7 @@ const ReasoningRow: React.FC<{
 }> = ({value, onChange}) => {
   const theme = useTheme();
   return (
-    // 这里必须显式给 row 布局。
+    // ⚠️ 这里必须显式给 row 布局。
     // s.row 只有 marginBottom（卡片间距），默认是 column 方向 ——
     // 标题和 Switch 会竖着排，Switch 掉到第二行，卡片高度直接翻倍。
     <SurfaceCard
@@ -211,7 +211,7 @@ const NumberRow: React.FC<{
           typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
         const value = local[cfg.key] ?? current;
         // 显示值必须用「滑动中的本地值 value」而不是已提交的 current，
-        // 否则拖动时上面的数字不动、松手才跳变（数据不跟着拉杆走）。
+        // 否则拖动时上面的数字不动、松手才跳变（用户反馈「数据不跟着拉杆走」）。
         const display =
           cfg.key === 'n_predict' && value < 0
             ? '无限'

@@ -21,7 +21,7 @@ import java.io.ByteArrayOutputStream
  * 服务的生命周期由系统管（用户在设置里开关），模块本身可以被多次创建，
  * 所以这里**不持有服务引用**，每次调用都实时 `peek()`。
  *
- * 所有可能阻塞的调用（截图 / 手势）都放到独立线程：
+ * ⚠️ 所有可能阻塞的调用（截图 / 手势）都放到独立线程：
  *    TurboModule 方法默认跑在原生模块队列上，同步等 3~4 秒会把该队列堵死，
  *    其它模块（包括 UI 相关的）会跟着排队，表现为整屏卡顿。
  */
@@ -111,7 +111,7 @@ class PhoneControlModule(reactContext: ReactApplicationContext) :
       val bmp = s.screenshotBlocking()
         ?: throw IllegalStateException("截图失败：系统拒绝或超时")
       // bitmap 回收挪进 finally:此前 compress/encode 抛异常时整屏
-      // Bitmap(8~30MB)泄漏
+      // Bitmap(8~30MB)泄漏(2026-11-11 审计 P3)
       try {
         val bos = ByteArrayOutputStream(bmp.width * bmp.height / 3)
         bmp.compress(Bitmap.CompressFormat.PNG, 100, bos)

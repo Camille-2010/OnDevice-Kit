@@ -20,7 +20,7 @@ export interface SectionCardProps {
 /**
  * 通用内容卡片。
  *
- * 抽出：二级页面里的卡片圆角/内边距/背景各写各的
+ * 2026-10-19 抽出：二级页面里的卡片圆角/内边距/背景各写各的
  * （有的 12 有的 16，有的用 surface 有的用 surfaceVariant），
  * 同一个页面里层级就分不清了。这里统一成一套 token。
  */
@@ -57,7 +57,7 @@ export const SectionCard: React.FC<SectionCardProps> = ({
   /**
    * MIUIX 两种材质态：内容卡也要吃到统一材质。
    * 之前这里是纯 View + 不透明 `cardBg`，在所有二级页面里都是「一块实色卡」，
-   * 与首页的材质卡完全不同 —— 「有的小卡片没有覆盖」。
+   * 与首页的材质卡完全不同 —— 用户反馈「有的小卡片没有覆盖」。
    * 用 GlassSurface 只是为了走 miuixMaterialMode 的材质短路分支，
    * style/圆角/内边距原样透传，布局与普通 View 一致；
    * 其它风格仍走下面的 View，零变化。

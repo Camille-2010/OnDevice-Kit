@@ -10,7 +10,7 @@ import {checkShellCommand} from '../phoneControl/pathGuard';
  * 分发链路对齐 superres：多镜像直连下载（阿里云 → 清华 → 官方），
  * SHA-256 校验后才交给原生解包。rootfs 不进 APK（首次使用时下载）。
  *
- * 探针实证（小米 12）：apk update 5564 包、python3 安装运行、
+ * 探针实证（2026-11-07 小米 12）：apk update 5564 包、python3 安装运行、
  * 网络出访全部通过。DNS/repositories 由原生解包时写好。
  */
 
@@ -203,7 +203,7 @@ export interface SandboxExecResult {
  * 工作目录 = /root/home（持久化在 App 私有目录）。
  * 未安装时抛错，调用方（Agent）自行回落 RNFS 文件工具。
  *
- * 命令内容可能来自模型输出（不可信）。这里再做一次守卫，即使将来
+ * ⚠️ 命令内容可能来自模型输出（不可信）。这里再做一次守卫，即使将来
  * 新增调用方忘了校验，也挡得住破坏性 / 外发类命令。
  */
 export async function sandboxExec(

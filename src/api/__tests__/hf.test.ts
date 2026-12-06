@@ -1,14 +1,25 @@
 import axios from 'axios';
-import {fetchGGUFSpecs, fetchModelFilesDetails, fetchModels} from '../hf';
+import {
+  fetchGGUFSpecs,
+  fetchModelFilesDetails,
+  fetchModels,
+  verifyHfToken,
+} from '../hf';
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
 
 describe('fetchModels', () => {
   it('should fetch models with basic parameters', async () => {
     const mockResponse = {
       data: [{id: 'model1'}],
-      headers: {link: '<next-page-link>'},
+      headers: {
+        link: '<https://huggingface.co/api/models?cursor=next-page-link>',
+      },
     };
     mockedAxios.get.mockResolvedValueOnce(mockResponse);
 
@@ -22,7 +33,7 @@ describe('fetchModels', () => {
     );
     expect(result).toEqual({
       models: [{id: 'model1'}],
-      nextLink: 'next-page-link',
+      nextLink: 'https://huggingface.co/api/models?cursor=next-page-link',
     });
   });
 
@@ -35,6 +46,52 @@ describe('fetchModels', () => {
 
     const result = await fetchModels({});
     expect(result.nextLink).toBeNull();
+  });
+
+  it('镜像分页地址不带 Authorization', async () => {
+    mockedAxios.get.mockResolvedValueOnce({data: [], headers: {}});
+
+    await fetchModels({
+      nextPageUrl: 'https://hf-mirror.com/api/models?cursor=next',
+      authToken: 'secret',
+    });
+
+    const [, config] = mockedAxios.get.mock.calls[0];
+    expect(config?.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('官方失败后的镜像重试不带 Authorization', async () => {
+    mockedAxios.get.mockRejectedValueOnce(new Error('network'));
+    mockedAxios.get.mockResolvedValueOnce({data: [], headers: {}});
+
+    await fetchModels({authToken: 'secret'});
+
+    const [, config] = mockedAxios.get.mock.calls[1];
+    expect(config?.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('忽略非 Hugging Face 的分页地址', async () => {
+    mockedAxios.get.mockResolvedValueOnce({
+      data: [],
+      headers: {link: '<https://example.com/steal>'},
+    });
+
+    const result = await fetchModels({authToken: 'secret'});
+    expect(result.nextLink).toBeNull();
+  });
+});
+
+describe('verifyHfToken', () => {
+  it('镜像探活不发送令牌', async () => {
+    global.fetch = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({status: 401});
+
+    await verifyHfToken('secret');
+
+    const [, mirrorInit] = (global.fetch as jest.Mock).mock.calls[1];
+    expect(mirrorInit.headers).not.toHaveProperty('Authorization');
   });
 });
 

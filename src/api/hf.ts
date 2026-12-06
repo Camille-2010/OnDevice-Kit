@@ -33,8 +33,13 @@ async function withMirrorFallback<T>(
   url: string,
   run: (targetUrl: string, useAuth: boolean) => Promise<T>,
 ): Promise<T> {
+  const useAuth = url === HF_ORIGIN || url.startsWith(`${HF_ORIGIN}/`);
+  const useMirror = url === HF_MIRROR_ORIGIN || url.startsWith(`${HF_MIRROR_ORIGIN}/`);
+  if (!useAuth && !useMirror) {
+    throw new Error('拒绝访问非 Hugging Face 来源地址');
+  }
   try {
-    return await run(url, true);
+    return await run(url, useAuth);
   } catch (err) {
     const mirror = toMirrorUrl(url);
     if (mirror === url) {
@@ -128,7 +133,15 @@ export async function fetchModels({
     if (linkHeader) {
       const match = linkHeader.match(/<([^>]*)>/);
       if (match) {
-        nextLink = match[1];
+        const candidate = match[1];
+        if (
+          candidate === HF_ORIGIN ||
+          candidate.startsWith(`${HF_ORIGIN}/`) ||
+          candidate === HF_MIRROR_ORIGIN ||
+          candidate.startsWith(`${HF_MIRROR_ORIGIN}/`)
+        ) {
+          nextLink = candidate;
+        }
       }
     }
 
@@ -292,8 +305,8 @@ export async function fetchModelInfo({
  * 验证 HuggingFace 访问令牌是否有效。
  *
  * 直接打 `whoami-v2` 接口（带 Bearer）。因为国内 huggingface.co 常连不上，
- * 网络错误/超时会再退回 hf-mirror.com 的同款接口重试——镜像也是 HF 官方代理，
- * 令牌只发给这两个 HF 基础设施域名，绝不会发给其它第三方。
+ * 网络错误/超时会再退回 hf-mirror.com 的同款接口探活，但镜像请求不带令牌，
+ * 也不能用于判定令牌有效性。
  *
  * @returns valid 之外，成功时带 username；失败时带 error：
  *   'invalid'（401/403，令牌无效、过期或缺少 whoami 权限）、
@@ -316,10 +329,12 @@ export const verifyHfToken = async (
     try {
       const res = await fetch(url, {
         method: 'GET',
-        headers: {
-          'User-Agent': hfUserAgent(),
-          Authorization: `Bearer ${token}`,
-        },
+        headers: authoritative
+          ? {
+              'User-Agent': hfUserAgent(),
+              Authorization: `Bearer ${token}`,
+            }
+          : {'User-Agent': hfUserAgent()},
         signal: controller.signal,
       });
 

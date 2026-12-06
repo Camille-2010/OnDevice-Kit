@@ -40,7 +40,10 @@ export class UIStore {
   // 设置页里仍可手动打开。
   autoNavigatetoChat = false;
 
-  // 出厂默认（全新安装）：浅色主题 + MIUIX 磨砂页面风格（2026-11-15 用户定稿）。
+  // 出厂默认（全新安装）：浅色主题 + MIUIX 磨砂实底 + 光效关闭（2026-12-04 用户定稿）。
+  // 磨砂材质默认「实底」(frostedTranslucent=false)，光效默认关 (sheenEffect=false)，
+  // 均只改字段出厂初值：全新安装拿到这套值，用户之后在设置里手动改过就永久保留，
+  // 不加任何「一次性迁移」去覆盖（见 applyUiDefaultsOnce 注释）。
   // 全新安装还会由 applyDeviceThemeDefaultOnce() 再确认一次，结果仍是 MIUIX + 磨砂；
   // 液态玻璃只由用户在「设置 → 界面风格」手动选择，切换时先弹风险提醒。
   // 注意 themeStyle 的取值：'rounded' = MIUIX，'standard' = 标准（Material），
@@ -72,6 +75,15 @@ export class UIStore {
    * 默认 false——home 容器内发起的请求无需回切，保持原有行为。
    */
   pendingMoreSubNeedsBase = false;
+
+  /**
+   * 「待打开的对话」请求：任意页面（侧边栏会话、助手激活、深链、模型
+   * 加载后自动跳转）想让 App 进入对话时设置。homeSub 是 MainTabs 的内部
+   * state，只 navigate(ROUTES.CHAT) 不会进对话子页，只能这样递请求：
+   *   · MainTabs 消费 → 切到 home tab + homeSub='chat'；
+   *   · ChatScreen 消费 → 切到指定会话并进入聊天视图，然后清掉自己。
+   */
+  pendingChatRequest: {sessionId?: string; nonce: number} | null = null;
 
   /**
    * 首次安装的「用户协议与免责声明」是否已同意。
@@ -208,8 +220,10 @@ export class UIStore {
    *
    * 以前这个开关绑的是 `liquidGlassBar`（文案与实际控制的变量对不上）。
    * 现在液态玻璃由「界面风格 → 液态玻璃」统一控制，这里专门管光效带。
+   * 2026-12-04 出厂默认改为关闭（false）：全新安装不带流动高光带，更省性能。
+   * 用户手动打开后持久化保留，不再被重置。
    */
-  sheenEffect = true;
+  sheenEffect = false;
 
   /**
    * 磨砂（毛玻璃）模式：首页背景图上叠加半透明顶栏与卡片。
@@ -219,11 +233,12 @@ export class UIStore {
   frosted = true;
   /**
    * 磨砂材质二选一（主题页「半透明 / 实底」按钮）：
-   *   · true（半透明，出厂默认）= 开磨砂的卡片走真磨砂（实时玻璃引擎，透出壁纸并跟随滚动）；
-   *   · false（实底）= 保留静态磨砂贴纸（零 GPU 开销、最稳，老机型/卡顿时用）。
+   *   · true（半透明）= 开磨砂的卡片走真磨砂（实时玻璃引擎，透出壁纸并跟随滚动）；
+   *   · false（实底，2026-12-04 起出厂默认）= 保留静态磨砂贴纸（零 GPU 开销、最稳）。
    * 只在 MIUIX + 开磨砂下生效，其余风格不读这个字段。
+   * 用户手动切到「半透明」后持久化保留，不再被重置。
    */
-  frostedTranslucent = true;
+  frostedTranslucent = false;
   /** 一次性迁移标记：让已装实例也默认开启磨砂 */
   frostedDefaultApplied = false;
 
@@ -343,6 +358,30 @@ export class UIStore {
     runInAction(() => {
       this.pendingMoreSub = null;
       this.pendingMoreSubNeedsBase = false;
+    });
+  }
+
+  /** 请求打开对话（可指定会话）；见 pendingChatRequest 注释。 */
+  requestChat(sessionId?: string) {
+    runInAction(() => {
+      this.pendingChatRequest = {
+        sessionId,
+        nonce: (this.pendingChatRequest?.nonce ?? 0) + 1,
+      };
+    });
+  }
+
+  /** 消费后清除；带 nonce 时只清自己发的那条，避免误清新请求。 */
+  clearPendingChatRequest(nonce?: number) {
+    runInAction(() => {
+      if (
+        nonce !== undefined &&
+        this.pendingChatRequest &&
+        this.pendingChatRequest.nonce !== nonce
+      ) {
+        return;
+      }
+      this.pendingChatRequest = null;
     });
   }
 

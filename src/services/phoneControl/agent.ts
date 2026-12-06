@@ -1,4 +1,5 @@
 import {modelDockStore} from '../../store';
+import {recordDockKpi} from '../modelDock/kpi';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {
   captureScreen,
@@ -24,10 +25,10 @@ import {getLinuxBoxInfo, sandboxExec} from '../linuxBox';
 /**
  * 「操作手机」Agent 循环 —— 用户说一句话，手机自动执行到完成。
  *
- * 协议与执行规则源自 AutoGLM-Phone 官方 Open-AutoGLM 流程（已在真机
- * 跑通闭环），App 内执行层做了两点替换：
- *   · 官方示例用 adb shell input —— 本模块用无障碍服务（支持中文输入）；
- *   · 官方示例截屏写临时文件 —— 本模块 takeScreenshot 直接回 base64。
+ * 协议与执行规则**逐行移植自 scripts/probe-autoglm.mjs**（已在本机
+ * 小米 12 + 真实 Key 上跑通过闭环），差异只有执行层：
+ *   · 探针用 adb shell input —— App 内用无障碍服务（支持中文输入）；
+ *   · 探针截屏写临时文件 —— App 内 takeScreenshot 直接回 base64。
  *
  * 每一步：截屏 → AutoGLM（autoglm-phone）→ 解析 <answer> → 执行动作 →
  * 把「做了什么 + 界面有没有反应」写回历史 → 再截屏，直到
@@ -201,8 +202,8 @@ function parseActionArgs(inner: string): Record<string, any> {
 }
 
 /**
- * 从文本里取出 `name(... )` 括号内的原文。
- * 手写扫描数括号层级（正则在嵌套括号 / 引号内括号处会切错——探针踩过）。
+ * 从文本里取出 `name( ... )` 括号内的原文。
+ * ⚠️ 手写扫描数括号层级（正则在嵌套括号 / 引号内括号处会切错——探针踩过）。
  */
 function extractCall(scope: string, name: string): string | null {
   const re = new RegExp(`${name}\\s*\\(`, 'g');
@@ -471,6 +472,11 @@ async function runAutoGLMLoop(
 
     // 3) AutoGLM 决策（参数与探针完全一致）
     const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    opts.signal?.addEventListener('abort', onAbort, {once: true});
+    if (opts.signal?.aborted) {
+      ac.abort();
+    }
     const timer = setTimeout(() => ac.abort(), 180000);
     let json: any = null;
     let netError: string | null = null;
@@ -506,10 +512,15 @@ async function runAutoGLMLoop(
           : e?.message || '网络错误';
     } finally {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
+    if (opts.signal?.aborted) {
+      opts.onEvent({type: 'blocked', text: '已手动停止'});
+      return {finished: false, steps: stepsDone, message: '已手动停止'};
     }
     if (netError) {
       opts.onEvent({type: 'error', text: netError});
-      return {finished: false, steps: stepsDone, message: netError};
+      return {finished: false, steps: stepsDone, message: netError, infra: true};
     }
 
     const content = json?.choices?.[0]?.message?.content ?? '';
@@ -771,6 +782,11 @@ async function runGuiPlusLoop(
 
     // 2) 调用（会话头保持历史，每步发新截图 + 任务）
     const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    opts.signal?.addEventListener('abort', onAbort, {once: true});
+    if (opts.signal?.aborted) {
+      ac.abort();
+    }
     const timer = setTimeout(() => ac.abort(), 180000);
     let content = '';
     let netError: string | null = null;
@@ -817,11 +833,16 @@ async function runGuiPlusLoop(
           : e?.message || '网络错误';
     } finally {
       clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
+    if (opts.signal?.aborted) {
+      opts.onEvent({type: 'blocked', text: '已手动停止'});
+      return {finished: false, steps: stepsDone, message: '已手动停止'};
     }
     if (netError) {
       const msg = `GUI-Plus 通道失败：${netError}`;
       opts.onEvent({type: 'error', text: msg});
-      return {finished: false, steps: stepsDone, message: msg};
+      return {finished: false, steps: stepsDone, message: msg, infra: true};
     }
 
     // 3) 解析：Action 描述行 + <tool_call> mobile_use
@@ -1391,8 +1412,8 @@ async function runTreeLoop(
 
     // 5) 执行动作
     let desc = '';
-    // 执行前最后查一次中止:停止落在模型调用期间时,
-    // 本步 tap/type 照样落地是已知的缺口
+    // ⚠️ 执行前最后查一次中止:停止落在模型调用期间时,
+    // 本步 tap/type 照样落地是审计确认的缺口(2026-11-11)
     if (opts.signal?.aborted) {
       desc = '已手动停止，本步动作未执行';
       break;
@@ -1936,7 +1957,7 @@ async function runGuiOwlLoop(
     }
 
     let desc = '';
-    // 同上:执行前中止检查
+    // ⚠️ 同上:执行前中止检查(2026-11-11 审计)
     if (opts.signal?.aborted) {
       desc = '已手动停止，本步动作未执行';
       break;
@@ -2033,7 +2054,7 @@ async function runGuiOwlLoop(
   return {finished, steps: stepsDone, message: finalMessage};
 }
 
-export async function runPhoneTask(
+async function runPhoneTaskInner(
   task: string,
   opts: PhoneAgentOptions,
 ): Promise<PhoneAgentResult> {
@@ -2092,4 +2113,28 @@ export async function runPhoneTask(
     text: 'GUI-Owl 通道不可用，已切换阿里 GUI-Plus 重试…',
   });
   return await runGuiPlusLoop(task, opts, qwenKey);
+}
+
+/**
+ * 操控任务的 KPI 包装（2026-11-28）：一次任务 = 一条 KPI（会话级口径）。
+ * 门禁拦截 / 密钥缺失这类「一步模型都没调」的提前返回不计入，避免
+ * 失败率被没开权限的用户刷高。
+ */
+export async function runPhoneTask(
+  task: string,
+  opts: PhoneAgentOptions,
+): Promise<PhoneAgentResult> {
+  const startedAt = Date.now();
+  const dock = modelDockStore.resolveActiveRequest();
+  const r = await runPhoneTaskInner(task, opts);
+  if (r.steps > 0) {
+    recordDockKpi({
+      engineId: 'phone-control',
+      modelName: dock.modelName,
+      source: 'phone',
+      ok: r.finished,
+      elapsedMs: Date.now() - startedAt,
+    });
+  }
+  return r;
 }

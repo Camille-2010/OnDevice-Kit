@@ -102,7 +102,7 @@ const encodeWav16 = (pcm: Float32Array, sampleRate: number): Buffer => {
   ]);
 };
 
-// 默认 skip：jest 的 vm 沙箱里 Float32Array 与原生模块（C++ 绑定）返回的
+// ⚠️ 默认 skip：jest 的 vm 沙箱里 Float32Array 与原生模块（C++ 绑定）返回的
 // 不是同一个 realm，ORT 给输出建 Tensor 时 instanceof 检查必炸（输入是 jest
 // realm 建的所以没事，输出数据是宿主 realm 的）。模型在、且确实要对拍时用
 // RVC_PC_PARITY=1 npx jest ... 手动跑；常规对拍建议照 GSV 的模式写成 node 脚本。

@@ -1505,12 +1505,17 @@ class ModelStore {
       // ⚠️ 2026-11-05 修复 MIUI 闪退：不把「从后台 startForegroundService」
       // 当作唯一路径（后台进程被 MIUI 冻结 → 服务到不了 onStartCommand →
       // ForegroundServiceDidNotStartInTimeException）。可靠启动在原生
-      // onHostPause（前台最后一刻）按 wanted 标志拉起；这里 start() 只是
-      // 非 MIUI ROM 的即时兜底，错过窗口也会被下一次 onHostPause 补上。
+      // onHostPause（前台最后一刻）按 wanted 标志拉起。
+      //
+      // ⚠️ 2026-12-05：删掉这里的 start()。它没有 ROM 判断，MIUI 上同样会
+      // 执行 —— 而「从后台 startForegroundService」正是 11-05 要修的那条崩溃
+      // 路径。小米 12（Android 14）实测：每次回到前台 stop、每次暂停再 start，
+      // 冷启动 1 秒内就能起停两轮，偶发
+      // ForegroundServiceDidNotStartInTimeException 闪退。退后台必先经过
+      // onHostPause，那里已经按 wanted 拉起过，这里只同步标志即可。
       if (Platform.OS === 'android') {
         if (uiStore.backgroundKeepAlive) {
           NativeKeepAlive?.setWanted?.(true);
-          NativeKeepAlive?.start();
         } else {
           NativeKeepAlive?.setWanted?.(false);
           NativeKeepAlive?.stop();

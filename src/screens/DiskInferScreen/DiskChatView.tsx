@@ -744,7 +744,14 @@ export const DiskChatView: React.FC<Props> = observer(
       }
       // 返回配置页时先渐隐，进出动效与其他二级页一致。
       fade.playOut();
-      closeTimer.current = setTimeout(onClose, PAGE_FADE.exit);
+      // 与 ChatScreen / SettingsScreen / GptSovitsScreen 对齐：淡出实际只播
+      // exit*0.92（276ms，见 PageFade 的 EXIT_DURATION_RATIO）。此前这里用
+      // 完整 exit(300ms)，淡出播完后页面还要在 floor(0.2) 透明度上多停 24ms
+      // 才 onClose，低端机上会被看成「卡一下」。
+      closeTimer.current = setTimeout(
+        onClose,
+        Math.round(PAGE_FADE.exit * 0.92),
+      );
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [onClose, persist]);
 
@@ -769,6 +776,7 @@ export const DiskChatView: React.FC<Props> = observer(
             <SubHeader
               title="磁盘对话"
               onBack={handleClose}
+              pinned
               subtitle={
                 modelName
                   ? `${modelName} · 约 ${Math.round(secPerTok)} 秒/字`
@@ -1119,19 +1127,32 @@ const createStyles = (
     },
     sendBtn: {borderRadius: 14, paddingVertical: 4},
     // 顶栏右侧的思考开关按钮
+    // height 只负责把按钮定成 30px；alignSelf 防止被 SubHeader 整条拉成竖长条。
+    // ⚠️ 这里的 justifyContent 对图标文字**不起作用**：SurfaceCard(flatMaterial,
+    // onPress) 在 MIUIX/液态下会再套一层 flex:1 的 TouchableOpacity，把 30px
+    // 占满，外层的居中就被架空了。真正居中在 thinkBtnRow 里做。
     thinkBtn: {
       borderRadius: 9,
       paddingHorizontal: 3,
       paddingVertical: 0,
       marginRight: 2,
       minWidth: 0,
+      height: 30,
+      alignSelf: 'center',
+      justifyContent: 'center',
     },
-    // 图标与文字正常横排；固定行高 + 双向居中，高度真正居中、整体更小
+    // ⚠️ 2026-11-25 修正「图标文字偏上」的真正根因：
+    // 内容行原本写死 height:22，而父层是 flex:1 的 TouchableOpacity(30px)，
+    // 它没有居中设置 → 22px 行默认贴顶、下方空 8px，看起来就是整体偏上。
+    // 之前反复改外层按钮的 justifyContent 都够不到这一层，所以一直没好。
+    // 改成 flex:1 让内容行撑满 30px 后，本行的 alignItems:'center'
+    // （row 方向即垂直居中）才真正把图标和文字放到按钮正中。
+    // 标准风格下父层 justifyContent:center 与此处 flex:1 结果一致，观感不变。
     thinkBtnRow: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      height: 22,
       gap: 1,
     },
     thinkBtnText: {fontSize: 11, fontWeight: '600', textAlign: 'center'},

@@ -14,7 +14,7 @@ export interface Spec extends TurboModule {
   /**
    * 声明「是否需要保活」（如：App 在前台且没有加载模型 = true）。
    * 只置标志不启动服务——真正的前台服务在原生 onHostPause（前台最后一刻）
-   * 按此标志拉起，规避 MIUI 对后台 FGS 启动的封杀（闪退修复）。
+   * 按此标志拉起，规避 MIUI 对后台 FGS 启动的封杀（2026-11-05 闪退修复）。
    */
   setWanted(want: boolean): void;
 }

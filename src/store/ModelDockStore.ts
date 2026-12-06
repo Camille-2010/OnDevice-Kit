@@ -120,6 +120,7 @@ class ModelDockStore {
    * 真实存储在 mmkv；这里不持久化。
    */
   private keyCache: Record<string, string> = {};
+  private keyCacheUid: string | null = null;
   /**
    * 密钥变更代数：每次保存 / 清除自增。
    *
@@ -132,7 +133,7 @@ class ModelDockStore {
 
   /* ───────────── 云端密钥备份（vault） ─────────────
    * 两处入口（设置 →「AI 服务」页 / 「多引擎路由」页）各有一个「自动云端保存」
-   * 开关，**两个状态互相独立、互不联动**。
+   * 开关，**两个状态互相独立、互不联动**（用户要求）。
    * 但云端只有一份备份，所以最终是否上传取「两处都开」：
    * 任一处关掉就不再上传，保证「关掉开关 = 只存本机」这句话在两处都成立。
    * vaultStatus / vaultMessage：仅内存，用于卡片上的状态提示。
@@ -143,7 +144,10 @@ class ModelDockStore {
   vaultMessage = '';
 
   constructor() {
-    makeAutoObservable(this);
+    makeAutoObservable<ModelDockStore, 'keyCache' | 'keyCacheUid'>(this, {
+      keyCache: false,
+      keyCacheUid: false,
+    });
     makePersistable(this, {
       name: 'ModelDockStore',
       properties: [
@@ -270,7 +274,7 @@ class ModelDockStore {
   /**
    * 解析「操控手机」请求的接入点。
    *
-   * 与 `resolveActiveRequest()` **刻意分开**：聊天用的是用户当前选中的
+   * ⚠️ 与 `resolveActiveRequest()` **刻意分开**：聊天用的是用户当前选中的
    * 模型，操控必须固定走 GUI 专用模型（autoglm-phone），两者不能混。
    * 未通过门禁时抛错，错误文案可直接展示。
    */
@@ -382,14 +386,24 @@ class ModelDockStore {
   }
 
   /** 读某引擎的 API Key（内存镜像优先，回退 mmkv）。
-   *  这里**不写缓存**：getKey 会在 observer 的 render 里被 hasKey 调用，
+   *  ⚠️ 这里**不写缓存**：getKey 会在 observer 的 render 里被 hasKey 调用，
    *  渲染期改 observable 会触发 MobX 警告/重渲染。缓存只在 saveKey/clearKey
    *  （用户动作）里写，读不到时直接读 mmkv（同步、很快）。 */
   getKey(engineId: string): string {
+    const uid = this.ensureKeyScope();
     if (engineId in this.keyCache) {
       return this.keyCache[engineId];
     }
-    return readEngineKey(engineId);
+    return readEngineKey(engineId, uid);
+  }
+
+  private ensureKeyScope(): string {
+    const uid = userStore.cloudUid;
+    if (this.keyCacheUid !== uid) {
+      this.keyCache = {};
+      this.keyCacheUid = uid;
+    }
+    return uid;
   }
 
   /** 该引擎是否已配置密钥。 */
@@ -400,7 +414,7 @@ class ModelDockStore {
   /**
    * 保存某引擎的 API Key（写 mmkv + 更新内存镜像），并按开关自动同步云端。
    *
-   * 登录门禁：未登录云端账号一律拒绝写入并返回 false。
+   * 登录门禁（用户要求）：未登录云端账号一律拒绝写入并返回 false。
    * 放在 store 层而不是只放按钮上，是为了让「任何调用方」都绕不过去；
    * 密钥与云端账号绑定，换手机用同一账号登录后才能取回。
    */
@@ -409,7 +423,8 @@ class ModelDockStore {
       return false;
     }
     const k = key.trim();
-    writeEngineKey(engineId, k);
+    const uid = this.ensureKeyScope();
+    writeEngineKey(engineId, k, uid);
     runInAction(() => {
       this.keyCache[engineId] = k;
       // 通知两处界面（多引擎路由 / 密钥管理）同步刷新
@@ -422,7 +437,8 @@ class ModelDockStore {
 
   /** 清除某引擎的 API Key（并同步云端，把该密钥从备份里移除）。 */
   clearKey(engineId: string) {
-    clearEngineKey(engineId);
+    const uid = this.ensureKeyScope();
+    clearEngineKey(engineId, uid);
     runInAction(() => {
       this.keyCache[engineId] = '';
       this.keyRevision += 1;
@@ -453,7 +469,7 @@ class ModelDockStore {
    * 门禁：两处开关都开 + CloudBase 已配置 + 已登录；任一不满足直接静默返回，
    * 绝不影响本地保存（本地永远先落盘）。
    *
-   * 串行化：保存/清除会连续触发多次同步，若并发上传，网络乱序可能让
+   * ⚠️ 串行化：保存/清除会连续触发多次同步，若并发上传，网络乱序可能让
    * 「较早的快照」最后落盘，把云端备份覆盖成旧值。这里用一条链把每次同步
    * 排队，后一次必然读到最新密钥表、且后写。
    */
@@ -482,11 +498,24 @@ class ModelDockStore {
           }
           return; // 未登录：不打扰，密钥只留本机
         }
-        const keys = await readAllEngineKeys();
+        if (!userStore.isCloudLoggedIn || user.uid !== userStore.cloudUid) {
+          runInAction(() => {
+            this.vaultStatus = 'error';
+            this.vaultMessage = '云端账号与本地密钥账号不一致，已停止备份';
+          });
+          return;
+        }
+        const keys = await readAllEngineKeys(user.uid);
+        if (userStore.cloudUid !== user.uid) {
+          return;
+        }
         runInAction(() => {
           this.vaultStatus = 'syncing';
         });
         const r = await pushVault(user.uid, keys);
+        if (userStore.cloudUid !== user.uid) {
+          return;
+        }
         runInAction(() => {
           if (r.ok) {
             this.vaultStatus = 'ok';
@@ -526,11 +555,18 @@ class ModelDockStore {
     if (!user) {
       return {ok: false, message: '请先在「我的 → 个人资料」登录云端账号'};
     }
+    if (!userStore.isCloudLoggedIn || user.uid !== userStore.cloudUid) {
+      return {ok: false, message: '云端账号与本地登录状态不一致，请重新登录'};
+    }
+    const uid = this.ensureKeyScope();
     runInAction(() => {
       this.vaultStatus = 'syncing';
       this.vaultMessage = '正在获取云端备份…';
     });
     const r = await pullVault(user.uid);
+    if (userStore.cloudUid !== user.uid) {
+      return {ok: false, message: '登录账号已切换，请重新恢复'};
+    }
     if (!r.ok) {
       runInAction(() => {
         this.vaultStatus = 'error';
@@ -548,7 +584,7 @@ class ModelDockStore {
     }
     // 写回本机 Keychain（直接用底层写入，避免再次触发自动同步，造成回环）
     for (const [engineId, key] of entries) {
-      writeEngineKey(engineId, key);
+      writeEngineKey(engineId, key, uid);
     }
     runInAction(() => {
       for (const [engineId, key] of entries) {

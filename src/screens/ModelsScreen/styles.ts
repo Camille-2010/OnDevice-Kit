@@ -12,12 +12,16 @@ export const createStyles = (theme: Theme) =>
       padding: 2,
       backgroundColor: 'transparent',
     },
+    // 顶栏在列表外层固定，列表占满剩余高度
+    listFlex: {
+      flex: 1,
+    },
     listContainer: {
       paddingBottom: 150,
     },
     /**
      * 「正在复制模型」的悬浮提示。
-     * 以前用 Paper 的 Snackbar，它贴在屏幕最底部 —— 正好被悬浮胶囊导航栏
+     * ⚠️ 以前用 Paper 的 Snackbar，它贴在屏幕最底部 —— 正好被悬浮胶囊导航栏
      * （PILL_BAR_HEIGHT=64 + 底部 36）整个盖住，用户完全看不到进度。
      * 现在抬到胶囊栏上方，并且改成和全局一致的玻璃胶囊。
      */

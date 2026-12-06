@@ -57,6 +57,7 @@ import {
   headerBottomRadius,
   headerTranslucent,
 } from '../../theme/cards';
+import {frostedMode, miuixMaterialMode} from '../../theme/frosted';
 
 import {
   apiStore,
@@ -116,7 +117,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
     const navigation = useNavigation<any>();
 
     // 对话页两态：list = 历史会话列表（模型未加载时为加载提示），chat = 聊天视图
-    const [viewMode, setViewMode] = useState<'list' | 'chat'>('list');
+    // 有「待打开的对话」请求时直接落在 chat：该请求意味着用户点了会话 /
+    // 激活了助手 / 进来了一条深链，首帧就应是对话，避免先闪一下列表。
+    const [viewMode, setViewMode] = useState<'list' | 'chat'>(() =>
+      uiStore.pendingChatRequest ? 'chat' : 'list',
+    );
 
     // list ↔ chat 是组件内部 state 切换，不走 App 的 homeSub 转场，所以以前
     // 点「开始新对话」是硬切、没有动画。这里挂一条和设置页同款的 PageFade：
@@ -159,6 +164,34 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
       },
       [],
     );
+
+    // 消费「待打开的对话」请求：MainTabs 只负责切到对话子页，
+    // 切会话 / 进入聊天视图在这里做，完成后清掉请求。
+    const [chatRequestTick, setChatRequestTick] = React.useState(0);
+    React.useEffect(() => {
+      const req = uiStore.pendingChatRequest;
+      if (!req) {
+        return;
+      }
+      if (req.sessionId && chatSessionStore.activeSessionId !== req.sessionId) {
+        void chatSessionStore.setActiveSession(req.sessionId);
+      }
+      if (viewMode !== 'chat') {
+        if (viewBusy.current) {
+          // list↔chat 转场在途：等它结束再试，别把请求丢掉
+          const timer = setTimeout(
+            () => setChatRequestTick(value => value + 1),
+            120,
+          );
+          return () => clearTimeout(timer);
+        }
+        switchViewMode('chat');
+        // 等 viewMode 变成 chat 后 effect 重跑再清请求
+        return;
+      }
+      uiStore.clearPendingChatRequest(req.nonce);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [uiStore.pendingChatRequest, viewMode, chatRequestTick]);
 
     const activePalId = chatSessionStore.activePalId;
     const activePal = activePalId
@@ -482,10 +515,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
             style={[
               topBarPin,
               styles.subHeader,
-              // 液态玻璃：底色让给下面的玻璃层。原 headerTranslucent 的
-              // rgba(241,242,247,0.40) 压在深色壁纸上就是用户反馈的
-              // 「很突兀的白色长方形」—— 改成和主屏顶栏同款的真玻璃。
-              uiStore.themeStyle === 'liquid-glass'
+              // 液态玻璃 / MIUIX 磨砂：底色让给下面的玻璃/磨砂层，避免
+              // headerTranslucent 的半透明白盖住磨砂质感、和卡片不像一家。
+              // 底下的静层会铺上与主页顶栏同源的磨砂材质（见下方玻璃层）。
+              uiStore.themeStyle === 'liquid-glass' ||
+              (miuixMaterialMode() && frostedMode())
                 ? {backgroundColor: 'transparent'}
                 : null,
               // 与主屏幕顶部栏同一套尺寸：状态栏高度 + 基准高度 + 向下加长
@@ -505,9 +539,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = observer(
             {/* 玻璃层：绝对定位铺满顶栏、不吃触摸，内容照常画在它上面。
               不把整个顶栏包进 GlassSurface 的原因：⋮ 下拉面板要伸出
               顶栏外（top:'100%'），玻璃视图会裁剪子树，包进去面板就被裁了。 */}
-            {uiStore.themeStyle === 'liquid-glass' ? (
+            {uiStore.themeStyle === 'liquid-glass' ||
+            (miuixMaterialMode() && frostedMode()) ? (
               <View pointerEvents="none" style={StyleSheet.absoluteFill}>
                 <GlassSurface
+                  // MIUIX 磨砂：走与主页/二级页顶栏同源的静态磨砂材质；
+                  // 液态玻璃下 false，保持原来的 backdrop 玻璃分支不变。
+                  staticFrost={miuixMaterialMode() && frostedMode()}
                   style={StyleSheet.absoluteFill}
                   radii={{bl: headerBottomRadius(), br: headerBottomRadius()}}
                   backdrop="wallpaper"

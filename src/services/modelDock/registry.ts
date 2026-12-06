@@ -10,11 +10,11 @@
  * 每个厂家还带一条「费用 / 门槛」小提示（quota），让小白一眼看出哪些能白嫖、
  * 哪些有门槛（新用户福利、网络要求）。
  *
- * 模型清单对照各厂家官方「模型列表 / API 文档」维护（最近核对）：
+ * ⚠️ 模型清单对照各厂家官方「模型列表 / API 文档」维护（最近核对：2026-11-04）：
  *   · 智谱   https://docs.bigmodel.cn/cn/guide/start/pricing
  *   · 阿里云 https://help.aliyun.com/zh/model-studio/ （文本生成·模型列表）
  *   · DeepSeek https://api-docs.deepseek.com （官方 API 仅暴露 chat / reasoner 两个别名）
- *   · Kimi   https://platform.moonshot.cn/docs/models （moonshot-v1 系列已下线）
+ *   · Kimi   https://platform.moonshot.cn/docs/models （moonshot-v1 系列已于 2026-08-31 下线）
  *   · Groq   https://console.groq.com / 官方 supported models 页
  *   · Google https://ai.google.dev/gemini-api/docs/models （OpenAI 兼容基址 /v1beta/openai）
  * 模型 ID 必须与厂家 API 完全一致，否则该模型会「不可用」。新增/调整请以官方页面为准。
@@ -94,7 +94,7 @@ export interface EngineSpec {
 /**
  * 内置引擎：覆盖「多厂家」路由（智谱 / DeepSeek / Groq / Moonshot / 阿里云）。
  *
- * 数组顺序 = 界面卡片顺序，按「推荐度」从高到低排：
+ * ⚠️ 数组顺序 = 界面卡片顺序，按「推荐度」从高到低排：
  *   可白嫖（智谱 / 通义）→ 新用户福利·非永久（DeepSeek / Kimi）→ 需解决网络（Groq / Google）。
  * 最推荐的排最前、最不推荐的排最后，方便小白从上往下挑。
  */
@@ -138,7 +138,7 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
     modelName: 'qwen-turbo',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     desc: '多场景通用，稳定',
-    // 阿里云百炼官方控制台：dashscope.console.aliyun.com 已由官方关停
+    // 阿里云百炼官方控制台：dashscope.console.aliyun.com 已于 2026-08-01 由官方关停
     // （访问直接回「该域名已下线」并跳 bailian.console.aliyun.com），故改回百炼控制台。
     // 用北京地域的 API Key 管理深链，直接落到「创建 API Key」页；若手机端仍提示需电脑，
     // 属阿里云自身控制台限制，建议用 PC 或阿里云 App 打开。
@@ -210,7 +210,7 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
     baseUrl: 'https://api.moonshot.cn/v1',
     desc: '长文本，中文理解强',
     consoleUrl: 'https://platform.moonshot.cn/console/api-keys',
-    // moonshot-v1 系列（含 8k / 32k / vision-preview）已全线下线，
+    // moonshot-v1 系列（含 8k / 32k / vision-preview）已于 2026-08-31 全线下线，
     // 改用当前在售的 K2.6 / K3 / K3.1 系列；长上下文给到 32K 预算。
     historyBudgetChars: 32000,
     models: [
@@ -323,12 +323,12 @@ export const BUILTIN_ENGINES: EngineSpec[] = [
 /**
  * 「操作手机」可用的 GUI 专用模型。
  *
- * 这类模型**不是聊天模型**：输入是「屏幕截图 + 任务描述」，输出是
+ * ⚠️ 这类模型**不是聊天模型**：输入是「屏幕截图 + 任务描述」，输出是
  *    `do(action="Tap", element=[x,y])` 这样的**动作指令**，当聊天模型用会
  *    一本正经地往外吐动作语法。所以单独登记，**不混进各厂家的 models 列表**，
  *    避免用户在对话页误切过去。
  *
- * 实测约束（真机验证）：
+ * 实测约束（2026-11-04，真机验证）：
  *   · 坐标体系 0~999 归一化：pixel = round(v / 999 * (边长 - 1))
  *   · 上下文 20K 输入 / 2048 输出；每步都要带当前截图（≈4k token），
  *     历史**只能留文本**，否则第 3 步就撑爆
@@ -352,7 +352,7 @@ export interface PhoneControlModel {
  * 支持「操作手机」的模型清单（两家）。
  *
  *   · 智谱 AutoGLM-Phone —— 已接入并验证（探针真机跑通闭环），限时免费。
- *   · 阿里 GUI-Owl（通义 UI Agent）—— 百炼 UI Agent API（已接入）：
+ *   · 阿里 GUI-Owl（通义 UI Agent）—— 百炼 UI Agent API（2026-11-07 接入）：
  *     自定义单步协议、像素坐标、session_id 串联、限时免费、复用通义 Key；
  *   · 阿里 GUI-Plus —— 百炼托管（mobile_use 协议，1000 归一化坐标），
  *     作 GUI-Owl 之后的兜底层。

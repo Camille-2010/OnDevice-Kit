@@ -37,7 +37,7 @@ class ApiStore {
       properties: ['enabled', 'baseUrl', 'model'],
       storage: AsyncStorage,
     });
-    // 旧明文的读取必须**在这里就发起**，不能等到 migrateAndLoadKey
+    // ⚠️ 旧明文的读取必须**在这里就发起**，不能等到 migrateAndLoadKey
     // 里面再读：mobx-persist-store 的 hydration 完成后会把「不含 apiKey」
     // 的状态写回 AsyncStorage，把旧明文覆盖掉。而 hydrate 与我们的迁移是
     // 并发的——若先等安全闸（端口探测最多约 250ms）再读，用户升级前保存的

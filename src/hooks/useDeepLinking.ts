@@ -50,7 +50,9 @@ export const useDeepLinking = () => {
         // Set the pal as active
         await chatSessionStore.setActivePal(pal.id);
 
-        // Navigate to chat screen with proper typing
+        // CHAT 路由是 MainTabs 本身；不递「打开对话」请求的话，
+        // 深链只会切回 App 而停在原来的 Tab，聊天界面不会出现。
+        uiStore.requestChat();
         (navigation as any).navigate(ROUTES.CHAT);
       } catch (error) {
         console.error('Error handling chat deep link:', error);

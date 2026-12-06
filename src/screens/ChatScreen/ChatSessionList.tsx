@@ -89,7 +89,7 @@ export const ChatSessionList = observer(({onOpenChat}: Props) => {
 
   // 玻璃壳 / MIUIX 材质壳会**剥掉** style 里的彩色底（primary/secondary），
   // 壳内文字与图标必须换成深色（onSurface）—— 否则反白字压在浅色材质板上
-  // 几乎看不见（发白的字体在白色背景下看不清）。
+  // 几乎看不见（用户反馈「发白的字体在白色背景下看不清」）。
   // 标准模式保留原来的彩色实底 + 反白文字，观感零变化。
   const glassOn = uiStore.themeStyle === 'liquid-glass' || miuixMaterialMode();
 
@@ -360,7 +360,7 @@ export const ChatSessionList = observer(({onOpenChat}: Props) => {
       ) : null}
 
       {/* 单个删除确认。
-          之前直接用 Paper 的 Dialog.Title / Content / Actions 叠一层玻璃垫层，
+          ⚠️ 之前直接用 Paper 的 Dialog.Title / Content / Actions 叠一层玻璃垫层，
           标题会被排到玻璃面板的上边缘之外（用户截图反馈「文字不在对话框里」）。
           现在内容全部收进一个自带 padding 的 content 容器，玻璃垫层铺满整块面板，
           两种风格（液态玻璃 / 标准实底）都走同一套排版。 */}
@@ -472,7 +472,7 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     sessionDeleteBtn: {
       width: 34,
       height: 34,
-      // 圆角必须是半尺寸（17）—— 玻璃模式下原生视图会把圆角再乘一次
+      // ⚠️ 圆角必须是半尺寸（17）—— 玻璃模式下原生视图会把圆角再乘一次
       // 屏幕密度，写 999 会渲染成椭圆（见 ReactNativeLiquidGlassView）。
       borderRadius: 17,
       alignItems: 'center',

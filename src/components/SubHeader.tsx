@@ -40,6 +40,11 @@ export interface SubHeaderProps {
   subtitle?: string;
   /** 是否在底部画一条分隔线。默认 false —— 二级页通常靠间距分层 */
   divider?: boolean;
+  /**
+   * 顶栏固定在滚动容器外时传 true：归零 marginBottom。
+   * 默认 false —— 顶栏在滚动容器内、跟着滚走的页面零变化。
+   */
+  pinned?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -60,6 +65,7 @@ export const SubHeader: React.FC<SubHeaderProps> = ({
   right,
   subtitle,
   divider = false,
+  pinned = false,
   style,
 }) => {
   const theme = useTheme();
@@ -101,6 +107,11 @@ export const SubHeader: React.FC<SubHeaderProps> = ({
             height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
             paddingTop: insets.top,
             paddingBottom: HEADER_EXTRA,
+            // 顶栏提到滚动容器外固定时，styles.header 的 marginBottom:10
+            // 会变成顶栏与内容之间的永久缝隙、露出壁纸。固定页归零。
+            // 用展开而非 `pinned ? 0 : undefined` —— 后者会把 undefined
+            // 显式写进 style、覆盖掉 10，导致非固定页也丢掉边距。
+            ...(pinned ? {marginBottom: 0} : {}),
             borderBottomLeftRadius: headerBottomRadius(),
             borderBottomRightRadius: headerBottomRadius(),
             borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,

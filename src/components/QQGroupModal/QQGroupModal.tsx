@@ -19,10 +19,14 @@ import {uiStore} from '../../store';
 import {SurfaceCard} from '../GlassSurface';
 import {dialogGlassTint} from '../../theme/cards';
 import {useTheme as useAppTheme} from '../../hooks';
+import {useImageRetry} from '../../hooks/useImageRetry';
 
 const QR_SOURCE = require('../../assets/images/qq-group-qrcode.png');
 // 二维码展示边长：屏幕宽的 72%，上限 300，保证大屏不空旷、小屏不溢出
-const QR_SIZE = Math.min(300, Math.round(Dimensions.get('window').width * 0.72));
+const QR_SIZE = Math.min(
+  300,
+  Math.round(Dimensions.get('window').width * 0.72),
+);
 const GROUP_NAME = 'OnDev Kit 测试群';
 const GROUP_NUMBER = '1135341430';
 // QQ 加群 deep link：打开 QQ 的群资料卡（card_type=group）
@@ -49,6 +53,12 @@ export const QQGroupModal: React.FC<QQGroupModalProps> = ({
   // 液态玻璃：实底让位给垫在下面的磨砂 SurfaceCard（与 RenameModal 同套路）
   const glassOn = uiStore?.themeStyle === 'liquid-glass';
   const styles = React.useMemo(() => createStyles(theme), [theme]);
+
+  /**
+   * 2026-12-02：群二维码是裸 `<Image>`，内存压力下 Fresco 静默丢请求会一直
+   * 空白 —— 用户就没法扫码加群了。接上通用自愈（见 hooks/useImageRetry）。
+   */
+  const qrRetry = useImageRetry();
 
   /** 长按二维码：复制群号并给轻量反馈，不弹二次对话框打断操作 */
   const copyGroupNumber = () => {
@@ -112,13 +122,18 @@ export const QQGroupModal: React.FC<QQGroupModalProps> = ({
             accessibilityRole="button"
             accessibilityLabel="点按跳转 QQ 加群，长按复制群号"
             style={styles.qrWrap}>
-            <Image source={QR_SOURCE} style={styles.qrImage} />
+            <Image
+              // attempt 拼进 key：值变化 = 重新挂载 = 重新发一次请求
+              key={`qr-${qrRetry.attempt}`}
+              source={QR_SOURCE}
+              style={styles.qrImage}
+              onLoad={qrRetry.onLoad}
+              onError={qrRetry.onError}
+            />
           </TouchableOpacity>
           <Text style={styles.groupName}>{GROUP_NAME}</Text>
           <Text style={styles.groupNumber}>群号：{GROUP_NUMBER}</Text>
-          <Text style={styles.hint}>
-            点按二维码跳转 QQ 加群 · 长按复制群号
-          </Text>
+          <Text style={styles.hint}>点按二维码跳转 QQ 加群 · 长按复制群号</Text>
         </View>
       </View>
     </Modal>

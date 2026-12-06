@@ -121,7 +121,7 @@ export const buildTheme = ({
       // 参考 App 的视觉：全圆角。消息气泡 / 输入框统一用 20 的胶囊级圆角，
       // 其他卡片类元素 14。直角在这些地方一律不再出现。
       inputBorderRadius: 22,
-      // 气泡「角都变圆」——从 20 提到 24，
+      // 2026-10-27：用户要求气泡「角都变圆」——从 20 提到 24，
       // 单行消息接近胶囊、多行消息四角也明显更圆。
       messageBorderRadius: 24,
       default: 14,
@@ -156,7 +156,7 @@ export const buildTheme = ({
         lineHeight: 24,
         ...fontStyles.medium,
       },
-      // 气泡改版：用户气泡深青底(#1D6E75)白字，
+      // 2026-10-20 气泡改版：用户气泡深青底(#1D6E75)白字，
       // 助手气泡浅灰底深字。与 Message/styles.ts 的 BUBBLE_* 保持一致。
       receivedMessageBodyTextStyle: {
         color: tokens.colors.onSurface,

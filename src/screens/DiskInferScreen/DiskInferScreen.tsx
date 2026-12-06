@@ -863,13 +863,34 @@ const DiskInferScreen: React.FC<{header?: React.ReactNode}> = observer(
                 </View>
               </View>
               {engineReady === false ? (
-                <Text style={[styles.hint, {marginTop: -4, marginBottom: 10}]}>
-                  {binaryReady === false
-                    ? '安装包未内置引擎，需重新打包。'
-                    : realPath
-                      ? '模型读不到，请授予「所有文件访问」。'
-                      : '请先在下方选一个已下载的模型。'}
-                </Text>
+                <>
+                  <Text
+                    style={[styles.hint, {marginTop: -4, marginBottom: 10}]}>
+                    {binaryReady === false
+                      ? '安装包未内置引擎，需重新打包。'
+                      : realPath
+                        ? '模型读不到，请授予「所有文件访问」。'
+                        : '请先在下方选一个已下载的模型。'}
+                  </Text>
+                  {/* 2026-12-04：「模型读不到」这一支（binaryReady 且 realPath
+                      有值、但引擎探针失败）此前没有任何跳转入口 —— 下方那个
+                      「授予所有文件访问」按钮条件是 !realPath，恰好与这里互斥。
+                      补一个去授权页的入口；两个按钮状态互斥，不会同时出现。 */}
+                  {binaryReady !== false && realPath ? (
+                    <Button
+                      mode="contained"
+                      icon="shield-check"
+                      style={[
+                        styles.smallBtn,
+                        btnMat,
+                        {marginBottom: 10, alignSelf: 'flex-start'},
+                      ]}
+                      textColor={glassBtnText}
+                      onPress={grantAllFiles}>
+                      去授权所有文件访问
+                    </Button>
+                  ) : null}
+                </>
               ) : null}
 
               {localModels.length === 0 ? (

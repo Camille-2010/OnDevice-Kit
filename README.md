@@ -50,29 +50,26 @@ Android 端侧 AI 工具箱。七种能力默认在本地推理，同时均支�
 
 ## 五、原生模块（Android / Kotlin）
 
-`android/app/src/main/java/`：
+`android/app/src/main/java/com/pocketpalai/`：
 
-- `SdGenModule` / `DiskInferModule` — 文生图、磁盘推理子进程。
-- `PRootModule` / `ShizukuModule` — Linux 沙箱、免 root 系统能力。
-- `JPushModule` / `PocketPalPushReceiver` — 推送。
-- `AudioRecorderModule` / `ContentUriModule` — 录音采集、安全读取 Content URI。
-- `HardwareInfoModule` / `KeepAwakeModule` — 设备档位探测、推理期间常亮。
-- `download/` / `keepalive/` — 断点续传、MIUI 保活前台服务。
-- `com/pocketpal/PhoneControlModule` — 无障碍手机操控。
+- `SdGenModule` — 文生图子进程，进度事件回传，可取消。
+- `AudioRecorderModule` — 录音采集。
+- `ContentUriModule` — 安全读取 Content URI。
+- `Download*` — 断点续传下载管理器。
+- `HardwareInfoModule` — CPU / GPU / NPU / 内存探测。
+- `KeepAwakeModule` — 推理期间保持常亮。
 
 ---
 
 ## 六、构建
 
-- 安装依赖：`yarn install`（本仓锁 `yarn@1.22.22`；Windows/npm 遇 peer 冲突用 `npm install --legacy-peer-deps`）
+- 安装依赖：`yarn install`
 - 启动 Metro：`yarn start`
 - 运行到设备：`yarn android`
 - 发布包：`cd android && ./gradlew assembleProdRelease --no-daemon`
 - 产物：`android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 
-环境配置（`.env`、`android/keystore.properties`）见 `DEV_NOTES.md`；`android/app/google-services.json` 为占位文件，Firebase 功能需替换。
-
-质量门禁：`yarn lint` · `yarn typecheck`（需 8GB 堆）· `yarn test`。当前测试与类型检查状态见 `DEV_NOTES.md`。
+质量门禁：`yarn lint` · `yarn typecheck` · `yarn test`。
 
 改过 `package.json`、原生模块或 `android/` 配置后必须重新构建；Release 包不连 Metro。
 

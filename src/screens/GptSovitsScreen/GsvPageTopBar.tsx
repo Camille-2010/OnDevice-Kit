@@ -13,6 +13,6 @@ import {SubHeader} from '../../components/SubHeader';
 export const GsvPageTopBar: React.FC<{title: string; onBack: () => void}> = ({
   title,
   onBack,
-}) => <SubHeader title={title} onBack={onBack} />;
+}) => <SubHeader title={title} onBack={onBack} pinned />;
 
 export default GsvPageTopBar;

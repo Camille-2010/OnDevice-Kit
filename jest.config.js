@@ -24,13 +24,25 @@ module.exports = {
   setupFiles: ['./jest/setup.ts'],
   setupFilesAfterEnv: ['./jest/setupFilesAfterEnv.ts'],
   transformIgnorePatterns: [
-    'node_modules/(?!(@supabase|isows|@react-native-google-signin|@flyerhq|@react-native|react-native|uuid|react-native-reanimated|react-native-gesture-handler|react-native-vector-icons|react-native-image-viewing|react-native-parsed-text|@react-navigation/.*|@react-native-masked-view/masked-view|react-native-linear-gradient|react-native-picker-select|react-native-paper|react-native-keyboard-controller|react-native-drawer-layout|marked|react-native-code-highlighter|react-syntax-highlighter|trim-newlines|react-native-worklets)/)',
+    // @noble/* 是纯 ESM（"type": "module"，源码里用 import/export），
+    // 且被 secretVault.ts 顶层 import → modelDock/kpi.ts → qqbot/bridge.ts
+    // 这条链带着，不转译就会在 Jest 里抛
+    // "Cannot use import statement outside a module"（2026-11-28 修复）。
+    'node_modules/(?!(@noble|@supabase|isows|@react-native-google-signin|@flyerhq|@react-native|react-native|uuid|react-native-reanimated|react-native-gesture-handler|react-native-vector-icons|react-native-image-viewing|react-native-parsed-text|@react-navigation/.*|@react-native-masked-view/masked-view|react-native-linear-gradient|react-native-picker-select|react-native-paper|react-native-keyboard-controller|react-native-drawer-layout|marked|react-native-code-highlighter|react-syntax-highlighter|trim-newlines|react-native-worklets)/)',
   ],
   testMatch: [
     '**/__tests__/**/*.test.[jt]s?(x)',
     '**/?(*.)+(spec|test).[jt]s?(x)',
   ],
-  testPathIgnorePatterns: ['/node_modules/', '/e2e/'],
+  // `_precheck/` 是本地排障用的草稿目录（已在 .gitignore 里），里面有整份
+  // 项目快照 public_sync_stage + 几百个日志/APK。不排除的话它会：
+  //   1) 让 jest-haste-map 扫到两套 __mocks__，报一堆
+  //      "duplicate manual mock found"，mock 到底用哪份不确定；
+  //   2) 把每个测试跑两遍（真实 + 快照），全量从几分钟涨到 25 分钟以上；
+  //   3) 快照里的旧测试必然失败，把 `npm test` 的结论淹掉。
+  // modulePathIgnorePatterns 连 haste-map 扫描一起跳过，比只 ignore 测试路径彻底。
+  modulePathIgnorePatterns: ['<rootDir>/_precheck/'],
+  testPathIgnorePatterns: ['/node_modules/', '/e2e/', '/_precheck/'],
   moduleNameMapper: {
     // 必须锚定到完整包名：该 key 会被当作正则使用，未锚定时
     // `@react-native-async-storage/async-storage/jest/async-storage-mock`

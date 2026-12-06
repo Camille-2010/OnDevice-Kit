@@ -50,29 +50,26 @@ Every capability follows the same "local / cloud" dual-mode model: local guarant
 
 ## 5. Native modules (Android / Kotlin)
 
-In `android/app/src/main/java/`:
+In `android/app/src/main/java/com/pocketpalai/`:
 
-- `SdGenModule` / `DiskInferModule` — image-gen and disk-inference subprocesses.
-- `PRootModule` / `ShizukuModule` — Linux sandbox, rootless system capabilities.
-- `JPushModule` / `PocketPalPushReceiver` — push notifications.
-- `AudioRecorderModule` / `ContentUriModule` — audio capture, safe Content URI reading.
-- `HardwareInfoModule` / `KeepAwakeModule` — device-tier probing, screen-on during inference.
-- `download/` / `keepalive/` — resumable downloads, MIUI foreground-service keepalive.
-- `com/pocketpal/PhoneControlModule` — accessibility-driven phone control.
+- `SdGenModule` — text-to-image subprocess with progress events and cancellation.
+- `AudioRecorderModule` — audio capture.
+- `ContentUriModule` — safe Content URI reading.
+- `Download*` — resumable download manager.
+- `HardwareInfoModule` — CPU / GPU / NPU / memory probing.
+- `KeepAwakeModule` — keeps the screen on during inference.
 
 ---
 
 ## 6. Build
 
-- Install dependencies: `yarn install` (locked to `yarn@1.22.22`; on Windows/npm peer conflicts use `npm install --legacy-peer-deps`)
+- Install dependencies: `yarn install`
 - Start Metro: `yarn start`
 - Run on device: `yarn android`
 - Release APK: `cd android && ./gradlew assembleProdRelease --no-daemon`
 - Output: `android/app/build/outputs/apk/prod/release/app-prod-release.apk`
 
-Environment setup (`.env`, `android/keystore.properties`) is in `DEV_NOTES.md`; `android/app/google-services.json` is a placeholder — replace it for Firebase features.
-
-Quality gates: `yarn lint` · `yarn typecheck` (needs 8GB heap) · `yarn test`. See `DEV_NOTES.md` for the current test/typecheck status.
+Quality gates: `yarn lint` · `yarn typecheck` · `yarn test`.
 
 Rebuild after changing `package.json`, native modules or `android/` config; release builds do not connect to Metro.
 

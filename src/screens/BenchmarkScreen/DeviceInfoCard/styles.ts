@@ -4,12 +4,10 @@ import type {Theme} from '../../../utils/types';
 
 export const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    // 2026-12-04：不再是一张独立的磨砂卡（此前双层 SurfaceCard 叠在一起）。
+    // 作为外层大卡里的普通内容分区，只留间距；背景/边框交给外层卡片。
     deviceInfoCard: {
       marginBottom: 16,
-      backgroundColor: theme.colors.surface,
-      borderWidth: 1,
-      borderColor: theme.colors.outline,
-      borderRadius: 15,
     },
     deviceInfoRow: {
       flexDirection: 'row',

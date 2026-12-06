@@ -3,6 +3,7 @@ import {Image, View, StyleSheet} from 'react-native';
 import Svg, {Circle} from 'react-native-svg';
 
 import {useTheme} from '../../hooks';
+import {useImageRetry} from '../../hooks/useImageRetry';
 import type {EngineId} from '../../services/tts';
 
 import {createStyles} from './styles';
@@ -46,6 +47,13 @@ export const EngineLogo: React.FC<EngineLogoProps> = ({
   const theme = useTheme();
   const styles = createStyles(theme);
 
+  /**
+   * 2026-12-02：引擎 logo 是裸 `<Image>`，内存压力下 Fresco 静默丢请求会
+   * 一直空白（只剩品牌底色）。接上通用自愈，见 hooks/useImageRetry。
+   * system 引擎走的是纯 View 徽标，不加载图片，故不启用。
+   */
+  const logoRetry = useImageRetry({enabled: engineId !== 'system'});
+
   const ringStroke = 3;
   const ringPad = 4;
   const inner = size - ringPad * 2;
@@ -82,9 +90,13 @@ export const EngineLogo: React.FC<EngineLogoProps> = ({
           },
         ]}>
         <Image
+          // attempt 拼进 key：值变化 = 重新挂载 = 重新发一次请求
+          key={`${engineId}-${logoRetry.attempt}`}
           source={LOGO_SOURCES[engineId]}
           style={{width: inner * 0.72, height: inner * 0.72}}
           resizeMode="contain"
+          onLoad={logoRetry.onLoad}
+          onError={logoRetry.onError}
         />
       </View>
     );

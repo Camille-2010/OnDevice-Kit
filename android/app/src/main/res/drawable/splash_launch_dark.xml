@@ -7,9 +7,15 @@
             <solid android:color="#0F172A" />
         </shape>
     </item>
+    <!-- 2026-11-27：显示尺寸固定 180×190dp，与 JS 侧 HydrationHold 的
+         180×190 / stretch 完全一致（宽 +10、高 +8，比例 0.934→0.947，略拉宽）。
+         图片按 dp 拉伸到该尺寸，三层密度资源无需改动。 -->
     <item>
         <bitmap
             android:src="@drawable/splash_logo_dark"
-            android:gravity="center" />
+            android:gravity="center"
+            android:scaleType="fitXY"
+            android:width="180dp"
+            android:height="190dp" />
     </item>
 </layer-list>

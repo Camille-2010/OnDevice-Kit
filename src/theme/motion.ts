@@ -1,7 +1,7 @@
 /**
  * 动画参数中心 —— 全部取自 BAVoice 的 Compose 实现（anim/Motion.kt）。
  *
- * 这个文件**只管动画**：时长、缓动、弹簧、位移比例。
+ * ⚠️ 这个文件**只管动画**：时长、缓动、弹簧、位移比例。
  *    任何尺寸 / 颜色 / 圆角 / 间距都不在这里，也**不要**往这里加 ——
  *    那些属于「视觉」，复刻动画时不能动。
  *
@@ -69,7 +69,7 @@ export const EASE = {
   gentleOut: Easing.in(Easing.quad),
   /**
    * LiquidEasing —— y1 = 1.35 > 1，带过冲（弹过头再回来）。
-   * 当前**无人使用**，仅留作历史记录：页面与转场一律不要回弹，
+   * ⚠️ 当前**无人使用**，仅留作历史记录：用户明确反馈所有页面回弹，
    * 页面/转场相关的缓动一律不要用它（BAVoice 用 DampingRatioNoBouncy）。
    */
   liquid: bezier(0.2, 1.35, 0.4, 1.0),
@@ -88,7 +88,7 @@ export const STIFFNESS = {
 /**
  * Compose spring(dampingRatio, stiffness) → RN Animated.spring 参数。
  *
- * 关键约束：RN 的 spring 配置分两套互斥参数 ——
+ * ⚠️ 关键约束：RN 的 spring 配置分两套互斥参数 ——
  *      A) {mass, damping, stiffness}    （物理三件套）
  *      B) {bounciness, speed}           （观感二件套）
  *    **同时给两套时 B 会覆盖 A。** 旧实现同时塞了 damping / bounciness / speed，
@@ -154,7 +154,7 @@ export const TRANSITION = {
   /**
    * 整屏页面转场时长。
    *
-   * 按 BAVoice 真机录屏逐帧实测校准（30fps 录屏，
+   * ⚠️ 2026-11-06 按 BAVoice 真机录屏逐帧实测校准（30fps 录屏，
    * 新页左缘位置序列 0.97→0.92→0.68→0.32→0.01）：**推入全程仅约
    * 133-166ms，全屏滑入、强减速、无过冲**。此前 400ms（M3 官方
    * Emphasized 数值）在内容静止的单层转场里就是「拖、不流畅」的
@@ -185,7 +185,7 @@ export const SHEET = {
 } as const;
 
 /**
- * 全部收敛到**临界阻尼 dampingRatio = 1.0**。
+ * ⚠️ 2026-11-05：全部收敛到**临界阻尼 dampingRatio = 1.0**。
  *
  * 之前每个弹簧都是欠阻尼（0.55~0.82），注释还把「过冲 / 回弹」写成刻意
  * 的液态手感。但用户连续几轮反馈「返回页面时有回弹」「基本上所有页面
@@ -206,7 +206,7 @@ export const SPRING_LIQUID_INDICATOR = springFromCompose(1.0, STIFFNESS.low);
 
 /**
  * 底部胶囊栏选中指示器的「回弹」弹簧 —— 唯一刻意保留过冲的弹簧。
- * 把胶囊栏的回弹加回来。dampingRatio 0.62 为欠阻尼，
+ * 用户 2026-11-06 要求把胶囊栏的回弹加回来。dampingRatio 0.62 为欠阻尼，
  * 指示器滑到目标 Tab 时会轻微冲过头再收回（液态回弹手感）。
  * 仅用于 moveIndicator 的 baseX；拖拽归位(panX)仍用 SPRING_LIQUID_INDICATOR
  * 的临界阻尼，避免把整页翻页的回弹也带回来。
@@ -328,7 +328,7 @@ export const SCENE_TRACK = {
  * Tab 翻页（pager）—— **BAVoice 真机录屏逐帧实测**得出。
  *
  * 旧实现是 `playTabNudge`：新页只从 ±30dp（8% 屏宽）「微微一推」到位，
- * 旧页**一帧都不在场**。这跟 BAV 的观感差得很远，所以
+ * 旧页**一帧都不在场**。这跟 BAV 的观感差得很远，所以用户反馈
  * 「翻页效果反而更差」。
  *
  * ## 实测方法

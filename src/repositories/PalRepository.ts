@@ -160,9 +160,9 @@ class PalRepository {
   /**
    * 社区导入的 Pal:清空工具(才能)列表——第三方分享包自带联网工具
    * (read_url 等)+ 引导性 system prompt 可构成数据外发链。
-   * 用户在 Pal 详情页手动开启后照常使用(安全默认)。
+   * 用户在 Pal 详情页手动开启后照常使用(2026-11-11 安全默认)。
    *
-   * 历史缺陷(修复):这里曾按 JSON 字符串写(`typeof pact
+   * ⚠️ 历史缺陷(2026-11-11 修复):这里曾按 JSON 字符串写(`typeof pact
    * !== 'string'` 直接 return),但 `Pal['pact']` 实际是对象
    * `{talents: TalentRef[]}`,于是每次调用都命中那句 early-return,
    * **清空逻辑从未执行过** —— 导入的 Pal 仍然带着联网工具。
@@ -236,7 +236,7 @@ class PalRepository {
               palData.rawPalshubGenerationSettings;
             record.generationSettings =
               LocalPal.safeStringify(generationSettings);
-            // 安全默认:来自 PalsHub 社区的 Pal,工具(才能)
+            // 2026-11-11 安全默认:来自 PalsHub 社区的 Pal,工具(才能)
             // 一律清空,用户在 Pal 详情页手动开启——第三方分享包自带
             // read_url 等联网工具 + 引导性 system prompt 可构成外发链
             record.pact = LocalPal.safeStringify(

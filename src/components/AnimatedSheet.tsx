@@ -19,7 +19,7 @@ import {motionTiming} from '../utils/disableMotion';
  *
  * 为什么要自己写而不用 RN 的 <Modal animationType="slide">：
  *   1. Android 上 transparent + animationType="slide" 的动画质量很差
- *      （几乎看不见、还会闪），实测「弹窗没有动画」。
+ *      （几乎看不见、还会闪），用户实测「弹窗没有动画」。
  *   2. RN 的 Modal 在 Android 上默认不拦硬件返回键，返回事件会冒泡到
  *      App 的 BackHandler —— 「弹窗开着按返回，直接回主页」。
  *
@@ -45,7 +45,7 @@ export interface AnimatedSheetProps {
   sheetStyle?: ViewStyle | ViewStyle[];
   /**
    * 遮罩颜色，默认半透明黑。
-   * 0.45 太重 —— 弹窗一开整页死暗（整个页面都变暗了）；
+   * 0.45 太重 —— 弹窗一开整页死暗（用户反馈「整个页面都变暗了」）；
    * 0.25 保留「模态」的聚焦感，又不再压黑背后内容。
    */
   backdropColor?: string;
@@ -54,7 +54,7 @@ export interface AnimatedSheetProps {
   /**
    * 页面内渲染（不用 RN Modal）。
    *
-   * 为什么需要：原生液态玻璃（AGSL）的 capture root 是「最近的
+   * ⚠️ 为什么需要：原生液态玻璃（AGSL）的 capture root 是「最近的
    * rnscreens Screen / ReactRootView」。RN 的 Modal 在 Android 上是
    * **独立窗口 + 独立 ReactRootView**，玻璃只能采到 Modal 窗口里的
    * 东西（遮罩+面板），采不到页面壁纸 → 弹窗内所有玻璃卡退化成
@@ -125,7 +125,7 @@ export const AnimatedSheet: React.FC<AnimatedSheetProps> = ({
   // 键盘避让：manifest 是 adjustResize，但 inPage 覆盖层是页面内的
   // 绝对定位节点，Android 上窗口 resize 推不动它（RN 常见坑）——
   // 键盘弹出后面板纹丝不动，直接把下半部分（含输入框）盖住
-  // 图像生成页输种子时，输入栏会把输入框盖住。
+  // （用户反馈：图像生成页输种子时「输入栏把输入框覆盖掉」）。
   // 手动监听键盘，给面板加 marginBottom 顶到键盘上方。
   const [keyboardHeight, setKeyboardHeight] = React.useState(0);
   React.useEffect(() => {

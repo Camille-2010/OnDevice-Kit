@@ -6,6 +6,7 @@ import {Entrance} from '../../components/Entrance';
 import {
   usePageFade,
   usePinnedTopBarStyle,
+  PageFadeApiContext,
   PAGE_FADE,
 } from '../../components/PageFade';
 import {
@@ -116,6 +117,7 @@ import {
   modelDockStore,
 } from '../../store';
 import {releaseAllSlotsNow} from '../../services/modelMemory/idleRelease';
+import {resumeKpiLocalSave} from '../../services/modelDock/kpi';
 import {authService} from '../../services';
 import {chatSessionRepository} from '../../repositories/ChatSessionRepository';
 import type {SearchProviderId} from '../../services/search/types';
@@ -399,6 +401,11 @@ export const SettingsScreen: React.FC = observer(() => {
               blur
               blurAmount={18}
               blurRounds={3}
+              // MIUIX 实底：这类一格格小按键归入 thin 档，跟胶囊一起走
+              // 加深的模糊（此前 resolveFrostedLevel(18)=regular → 用的还是
+              // 大卡片的 28，所以看着「不够糊」）。其它风格 materialLevel 被
+              // 忽略，零影响；大卡片/顶栏均不传此值，保持原样。
+              materialLevel="thin"
               radius={13}
               rimWidth={1.6}
               tint={
@@ -844,20 +851,36 @@ export const SettingsScreen: React.FC = observer(() => {
   // 「AI 服务 → 远程模型服务器」的添加弹窗
   const [showRemoteModelSheet, setShowRemoteModelSheet] = useState(false);
   /**
-   * ⚠️ 2026-11-10 二级页转场换用项目统一的 PageFade（Reanimated，UI 线程）。
+   * 页面级转场（Reanimated，UI 线程插值）。
    *
-   * 旧实现（2026-11-05）：RN Animated + useNativeDriver:false 的 JS 逐帧
-   * opacity（210ms，无位移）——JS 逐帧驱动正是设置二级页「掉帧/发闷」
-   * 的根因，且与全 App 其余二级页（translateY+opacity 的 PageFade）不一致。
+   * ⚠️ 2026-12-05：改为**优先复用外层 SceneEnterShell 的轨道**。
    *
-   * 现在：与 DiskChatView 等页面同款 usePageFade——淡化+上浮、UI 线程
-   * 插值、时长/幅度随 PAGE_FADE 全局调参。透明度依旧不归 0（PageFade
-   * 内置 floor），不会闪白屏；SUBPAGE_FADE_FLOOR 与 JS 驱动一并移除。
+   * 设置页作为 Drawer 路由挂载时，外面已经有一层 SceneEnterShell 转场壳
+   * （它负责进/出设置页）。此前这里又自建一个 usePageFade，于是：
+   *   · 进设置时外层 setImmediate(0)+playIn、内层却是 p=1 → 两层不同步，
+   *     用户看到「中间多一层」；
+   *   · 顶栏钉顶读的是内层 progress，外层那一份 translateY 没人抵消 →
+   *     顶栏在转场中单独沉一下再抬回来；
+   *   · 两块 renderToHardwareTextureAndroid 嵌套，HWUI 要合成两层离屏纹理。
+   *
+   * 现在：有外层壳时直接拿它的 PageFadeApi（同一条 progress、同一块
+   * 硬件纹理），二级页切换仍走 playOut → 换内容 → playIn，时长/曲线/
+   * floor/rise 全部不变。非 Drawer 嵌入路径（如「我的 → 设置」）外层
+   * Context 为 null，回退到自管 usePageFade，行为与从前完全一致。
+   *
+   * 注意：hooks 必须无条件调用（规则），所以自管 hook 仍执行，只是
+   * 有外层时不使用它的返回值。
    */
-  const pageFade = usePageFade();
-  // 转场钉顶：二级页淡出/浮起时顶栏反向抵消位移、钉在屏幕顶部，
-  // 转场中顶部不再露出壁纸缝。直接传本页壳的 progress，免挂 Provider。
-  const topBarPin = usePinnedTopBarStyle(pageFade.progress);
+  const ownFade = usePageFade();
+  const outerFade = useContext(PageFadeApiContext);
+  const pageFade = outerFade ?? ownFade;
+  // 复用外层时，animatedStyle 与硬件纹理都由外层壳承载，本层不再叠加。
+  const usingOuter = outerFade != null;
+  // 转场钉顶：读 Context（外层壳那条），不再显式传内层 progress ——
+  // 外层 translateY 才是需要被抵消的那一份。壳外场景返回 undefined。
+  const topBarPin = usePinnedTopBarStyle(
+    usingOuter ? undefined : pageFade.progress,
+  );
 
   const subPageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subTransitionBusy = useRef(false);
@@ -868,11 +891,10 @@ export const SettingsScreen: React.FC = observer(() => {
     }
     subTransitionBusy.current = true;
     /**
-     * 两阶段转场：淡出（卡片在原地渐隐下沉，不再瞬间消失）→ 动画完成
-     * 回调在 UI 线程精确触发换内容与复位滚动（零定时器抖动）→ 淡入浮起。
-     * playIn 不归零、从当前进度平滑接续，与淡出曲线首尾速度相连——
-     * 两段读起来是一次连贯动作。旧实现 setImmediate(0) 让旧内容一帧内
-     * 跳到淡化态（卡片「凭空消失」），且 setTimeout 交接有抖动悬停。
+     * 两阶段转场：淡出（整页渐隐下沉）→ 交接（换内容 + 复位滚动）→
+     * 淡入浮起。交接点在淡出播到八成处（playOut 的完成回调在 UI 线程
+     * 精确触发，另有同时长的定时器兜底），旧页此时已几乎看不见，
+     * 新内容从最淡处接上 —— 两段读起来是一次连贯动作。
      */
     // 双保险交接：playOut 的完成回调（运行时精确到帧）+ 定时器兜底
     // （jest 的 Reanimated mock 不触发完成回调，回调不来时兜底换页）。
@@ -884,11 +906,13 @@ export const SettingsScreen: React.FC = observer(() => {
       }
       swapped = true;
       setSubPage(p);
-      scrollRef.current?.scrollTo({y: 0, animated: false});
+      // 先排好「淡入浮起」，再做滚动复位：scrollTo 万一因布局/ref 异常
+      // 抛错，也不会把页面留在淡出态（淡出到 floor 就停住）。
       requestAnimationFrame(() => {
         pageFade.playIn();
         subTransitionBusy.current = false;
       });
+      scrollRef.current?.scrollTo({y: 0, animated: false});
     };
     if (MOTION_ENABLED) {
       pageFade.playOut(doSwap);
@@ -1628,6 +1652,32 @@ export const SettingsScreen: React.FC = observer(() => {
         if (res.statusCode && res.statusCode >= 400) {
           throw new Error(`HTTP ${res.statusCode}`);
         }
+      } else if (
+        Platform.OS === 'android' &&
+        /^[A-Za-z0-9_]+$/.test(src.uri) &&
+        NativeContentUri?.copyContentUriToFile
+      ) {
+        /**
+         * 🔴 2026-12-02 真机实测修复：内置背景图是 require() 打包资源，
+         * `resolveAssetSource().uri` 拿到的是 **Android 资源名**
+         * （如 `src_assets_homebg_portrait_portrait024`），不是文件路径。
+         * 直接 `RNFS.copyFile()` 会 ENOENT（logcat 已证实），随后落到 catch
+         * 的 `Share.open(坏 uri)`，于是「下载当前图片」永远只弹分享面板、
+         * 从来没存进相册。
+         *
+         * 这里用 Android 的 android.resource:// URI 让原生 ContentResolver
+         * 打开同一个 drawable 并复制成真实文件，再走原有 MediaStore 存相册。
+         * 证据：从装机 APK 用 aapt dump resources 查到
+         *   com.pocketpalai:drawable/src_assets_homebg_portrait_portrait024
+         * 存在，且 APK 里图片是 Stored（未压缩），openRawResourceFd 可直接读。
+         *
+         * 仍保留最外层 catch → Share 兜底：老包/特殊 ROM 复制失败时行为
+         * 与改动前一致，不会更糟。
+         */
+        await NativeContentUri.copyContentUriToFile(
+          `android.resource://com.pocketpalai/drawable/${src.uri}`,
+          cachePath,
+        );
       } else {
         await RNFS.copyFile(src.uri.replace(/^file:\/\//, ''), cachePath);
       }
@@ -1695,9 +1745,21 @@ export const SettingsScreen: React.FC = observer(() => {
         「set the key `current` ... frozen」→ 打开设置页红屏。
         与 SceneEnterShell / DiskChatView 保持同一写法。
       */}
+      {/*
+        转场壳：有外层 SceneEnterShell 时（usingOuter），这一层只做布局
+        （contentTransition flex:1），动画样式与硬件纹理都由外层承载，
+        避免双层 opacity / translateY / 双层离屏纹理。
+        非 Drawer 路径（无外层）保持原样：自管 animatedStyle + hardwareTex。
+      */}
       <Reanimated.View
-        renderToHardwareTextureAndroid={pageFade.hardwareTex}
-        style={[styles.contentTransition, pageFade.animatedStyle]}>
+        renderToHardwareTextureAndroid={
+          usingOuter ? false : pageFade.hardwareTex
+        }
+        style={
+          usingOuter
+            ? styles.contentTransition
+            : [styles.contentTransition, pageFade.animatedStyle]
+        }>
         {/* 顶栏：主列表与子页统一用玻璃 SurfaceCard（液态玻璃模式下是真玻璃）。
           主列表无返回键、标题左对齐；子页带返回键。
           Reanimated.View 包一层做「转场钉顶」（topBarPin 反向抵消整壳
@@ -3092,6 +3154,9 @@ export const SettingsScreen: React.FC = observer(() => {
                                     blur
                                     blurAmount={18}
                                     blurRounds={3}
+                                    // MIUIX 实底：这类一格格小按键归入 thin 档，
+                                    // 跟胶囊一起走加深模糊（否则 regular=大卡片28）。
+                                    materialLevel="thin"
                                     radius={14}
                                     rimWidth={1.6}
                                     tint={
@@ -3905,18 +3970,21 @@ export const SettingsScreen: React.FC = observer(() => {
                       <View style={styles.cloudSaveText}>
                         <Text style={styles.textLabel}>自动云端保存</Text>
                         <Text style={styles.textDescription}>
-                          需登录云端账号才能保存 API
-                          Key。保存时先在本机加密，再把密文上传到你的腾讯云私有空间（仅你本人可读），云端只保留最新一份，改
-                          Key
-                          会覆盖旧的。关掉开关则只存本机；换新手机登录同一账号后，点下方即可取回。
+                          登录后自动保存 API Key 与使用统计（KPI）。API Key
+                          先在本机加密再上传，云端只留最新一份；KPI
+                          多设备取最大值合并，不重复计数。关闭后两者都只存本机。
                         </Text>
                       </View>
                       <Switch
                         testID="cloud-key-save-switch"
                         value={modelDockStore.cloudKeySaveEnabled}
-                        onValueChange={v =>
-                          modelDockStore.setCloudKeySaveEnabled(v)
-                        }
+                        onValueChange={v => {
+                          modelDockStore.setCloudKeySaveEnabled(v);
+                          // 关掉云端保存 → 恢复本机落盘，避免之后记的 KPI 只留在内存
+                          if (!v) {
+                            resumeKpiLocalSave();
+                          }
+                        }}
                         disabled={!userStore.isCloudLoggedIn}
                         style={styles.cloudSaveSwitch}
                         accessibilityLabel="自动云端保存"
@@ -5144,9 +5212,10 @@ export const SettingsScreen: React.FC = observer(() => {
         visible={showLiquidGlassWarning}
         onDismiss={() => setShowLiquidGlassWarning(false)}
         title="切换到液态玻璃？"
-        style={{width: '66%', maxWidth: 340}}
-        contentStyle={{paddingHorizontal: 20}}
-        actionButtonStyle={{minWidth: 88}}
+        style={{width: '74%', maxWidth: 380}}
+        titleStyle={{marginTop: 50}}
+        contentStyle={{paddingHorizontal: 22, paddingVertical: 8}}
+        actionButtonStyle={{minWidth: 104, minHeight: 42}}
         actions={[
           {
             label: '取消',

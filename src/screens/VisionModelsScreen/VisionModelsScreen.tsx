@@ -90,7 +90,7 @@ export const VisionModelsScreen: React.FC = observer(() => {
 
   return (
     <View style={styles.container}>
-      <SubHeader title="视觉模型" onBack={() => navigation.goBack()} />
+      <SubHeader title="视觉模型" onBack={() => navigation.goBack()} pinned />
 
       <ScrollView contentContainerStyle={styles.content}>
         <Entrance index={0}>

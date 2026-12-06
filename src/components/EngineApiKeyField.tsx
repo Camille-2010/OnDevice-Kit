@@ -5,7 +5,7 @@ import {observer} from 'mobx-react';
 
 import {useTheme} from '../hooks';
 import {Theme} from '../utils/types';
-import {GlassSurface, GlassTextField} from './GlassSurface';
+import {GlassTextField} from './GlassSurface';
 import {modelDockStore, userStore} from '../store';
 import {inspectKeyShape, verifyKey} from '../services/modelDock/keyCheck';
 
@@ -30,7 +30,7 @@ export const EngineApiKeyField: React.FC<{
   const revision = modelDockStore.keyRevision;
   const storeKey = modelDockStore.getKey(engineId);
   /**
-   * 登录门禁：未登录云账号时「保存」不可点。
+   * 登录门禁（用户要求）：未登录云账号时「保存」不可点。
    * 密钥必须与云端账号绑定 —— 既保证换手机后同账号能取回备份，
    * 也避免「本机存了一份、云端没有」的不可迁移状态。
    * userStore.isCloudLoggedIn 是持久化的 uid，登录/退出后 observer 会立刻刷新。
@@ -160,7 +160,9 @@ export const EngineApiKeyField: React.FC<{
         </Text>
       ) : null}
       <View style={styles.actions}>
-        {/* 操作键：磨砂玻璃胶囊（forceFrosted + 真模糊 + 主色描边）
+        {/* 朴素描边按钮：不各自画玻璃背景，直接坐在外层大卡片的背景上，
+            零模糊 / 零原生图片 / 零合成层。四种风格下只靠主题色描边 + 文字区分，
+            观感随大卡片自动跟随；这是密钥管理页展开后滑动卡顿的主要来源之一。
             未登录时保存键变灰、不可点（登录后才启用） */}
         <Pressable
           onPress={onSave}
@@ -169,12 +171,7 @@ export const EngineApiKeyField: React.FC<{
           accessibilityRole="button"
           accessibilityState={{disabled: checking || !loggedIn}}
           accessibilityLabel={loggedIn ? '保存密钥' : '保存密钥（需先登录）'}>
-          <GlassSurface
-            forceFrosted
-            blur
-            blurAmount={22}
-            glassType="regular"
-            tintOpacity={0.6}
+          <View
             style={[
               styles.pill,
               {
@@ -196,25 +193,20 @@ export const EngineApiKeyField: React.FC<{
               ]}>
               {checking ? '校验中' : '保存'}
             </Text>
-          </GlassSurface>
+          </View>
         </Pressable>
         <Pressable
           onPress={onClear}
           hitSlop={4}
           accessibilityRole="button"
           accessibilityLabel="清除密钥">
-          <GlassSurface
-            forceFrosted
-            blur
-            blurAmount={22}
-            glassType="regular"
-            tintOpacity={0.6}
+          <View
             style={[styles.pill, {borderColor: theme.colors.outlineVariant}]}>
             <Text
               style={[styles.pillText, {color: theme.colors.onSurfaceVariant}]}>
               清除
             </Text>
-          </GlassSurface>
+          </View>
         </Pressable>
         {storeKey ? (
           <Text style={styles.bound} numberOfLines={1}>
@@ -255,8 +247,8 @@ const createStyles = (theme: Theme) =>
       marginTop: 10,
       flexWrap: 'wrap',
     },
-    // 磨砂胶囊：真模糊 + 1px 描边，边缘可见才有玻璃感
-    // （GlassSurface 的液态玻璃描边层是全局关闭的 RIM_ENABLED=false）
+    // 朴素描边按钮：极淡底色 + 1px 描边，边缘可见即可，不画独立玻璃背景。
+    // 底色随深浅主题，坐落在外层大卡片的背景之上，滑动零额外合成层。
     pill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -266,6 +258,9 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 16,
       paddingVertical: 8,
       minWidth: 78,
+      backgroundColor: theme.dark
+        ? 'rgba(255,255,255,0.05)'
+        : 'rgba(255,255,255,0.45)',
     },
     pillText: {
       fontSize: 13,

@@ -2,7 +2,7 @@
  * 中文 G2P：汉字（含数字）→ IPA（带声调箭头）。
  *
  * 【音素必须逐字符对齐 misaki —— Kokoro v1.0 中文音色的训练前端】
- * 修复「所有中文音色同一种怪口音、不是普通话」：phonemize
+ * 2026-10-30 修复「所有中文音色同一种怪口音、不是普通话」：phonemize
  * zh-g2p 的音素记法和训练前端（misaki/zh.py + transcription.py）系统性
  * 不一致 —— zh/ch→ʈʂ/ʈʂʰ（训练是 ꭧ/ꭧʰ）、j/q→tɕ/tɕʰ（训练是 ʨ/ʨʰ）、
  * z/c→ts/tsʰ（训练是 ʦ/ʦʰ）、r→ʐ（**Kokoro 词表里没有 ʐ，整个声母被
@@ -57,7 +57,7 @@ export const containsHan = (text: string): boolean =>
 /**
  * Chao 调值字母 → 声调箭头（对齐 misaki ZHG2P.retone）。
  *
- * 替换顺序：组合长的优先，˥ 是其他组合的子串必须放最后；
+ * ⚠️ 替换顺序：组合长的优先，˥ 是其他组合的子串必须放最后；
  * 轻声的 ˧ 不在词表 → 显式去掉（丢弃不如不给，省一个空 token）。
  */
 const retone = (p: string): string =>
@@ -392,7 +392,7 @@ export const chineseToIPA = (text: string): string => {
   }
   try {
     const normalized = convertNumbers(mapPunctuation(text));
-    // 必须按「汉字段 / 非汉字段」切分后逐段转：
+    // ⚠️ 必须按「汉字段 / 非汉字段」切分后逐段转：
     // phonemize 内部用 pinyin-pro 的 `nonZh:'removed'`（非汉字被移除），
     // 再按**全文索引**去拼音数组里取 —— 一旦文本里有标点/空格/英文，
     // 数组比全文短，索引从第一个非汉字起整体错位（实测「你好，世界」

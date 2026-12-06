@@ -1,0 +1,55 @@
+Starting a Gradle Daemon, 3 busy and 1 stopped Daemons could not be reused, use --status for details
+> Task :gradle-plugin:settings-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:shared:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:shared:compileJava NO-SOURCE
+> Task :gradle-plugin:shared:processResources NO-SOURCE
+> Task :gradle-plugin:shared:classes UP-TO-DATE
+> Task :gradle-plugin:shared:jar UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:settings-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:settings-plugin:jar UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :gradle-plugin:react-native-gradle-plugin:compileKotlin UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:compileJava NO-SOURCE
+> Task :gradle-plugin:react-native-gradle-plugin:pluginDescriptors UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:processResources UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:classes UP-TO-DATE
+> Task :gradle-plugin:react-native-gradle-plugin:jar UP-TO-DATE
+
+> Configure project :app
+Reading env from: .env
+Warning: Release signing credentials not found, using debug keystore
+
+> Configure project :llama.rn
+? Hexagon SDK not found ¡ª building CPU-only
+The message received from the daemon indicates that the daemon has disappeared.
+Build request sent: Build{id=f78384ea-33e8-4d79-a87c-32b0ef72c8ca, currentDir=F:\pp\android}
+Attempting to read last messages from the daemon log...
+Daemon pid: 7784
+  log file: F:\OnDevice Kit\tools\gradle-home\daemon\9.0.0\daemon-7784.out.log
+----- Last 20 lines from daemon log file - daemon-7784.out.log -----
+2026-11-06T08:16:04.851+0800 [DEBUG] [org.gradle.launcher.daemon.server.DefaultIncomingConnectionHandler] Starting executing command: Build{id=f78384ea-33e8-4d79-a87c-32b0ef72c8ca, currentDir=F:\pp\android} with connection: socket connection from /127.0.0.1:11645 to /127.0.0.1:11649.
+2026-11-06T08:16:04.863+0800 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] Command execution: started DaemonCommandExecution[command = Build{id=f78384ea-33e8-4d79-a87c-32b0ef72c8ca, currentDir=F:\pp\android}, connection = DefaultDaemonConnection: socket connection from /127.0.0.1:11645 to /127.0.0.1:11649] after 0.027316666666666666 minutes of idle
+2026-11-06T08:16:04.864+0800 [INFO] [org.gradle.launcher.daemon.server.DaemonRegistryUpdater] Marking the daemon as busy, address: [4a817d26-41a2-4597-956a-20d776d8054a port:11645, addresses:[localhost/127.0.0.1]]
+2026-11-06T08:16:04.864+0800 [DEBUG] [org.gradle.launcher.daemon.registry.PersistentDaemonRegistry] Marking busy by address: [4a817d26-41a2-4597-956a-20d776d8054a port:11645, addresses:[localhost/127.0.0.1]]
+2026-11-06T08:16:04.868+0800 [DEBUG] [org.gradle.cache.internal.DefaultFileLockManager] Waiting to acquire exclusive lock on daemon addresses registry.
+2026-11-06T08:16:04.868+0800 [DEBUG] [org.gradle.cache.internal.DefaultFileLockManager] Lock acquired on daemon addresses registry.
+2026-11-06T08:16:04.872+0800 [DEBUG] [org.gradle.cache.internal.DefaultFileLockManager] Releasing lock on daemon addresses registry.
+2026-11-06T08:16:04.873+0800 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] resetting idle timer
+2026-11-06T08:16:04.874+0800 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] daemon is running. Sleeping until state changes.
+2026-11-06T08:16:04.877+0800 [INFO] [org.gradle.launcher.daemon.server.exec.StartBuildOrRespondWithBusy] Daemon is about to start building Build{id=f78384ea-33e8-4d79-a87c-32b0ef72c8ca, currentDir=F:\pp\android}. Dispatching build started information...
+2026-11-06T08:16:04.878+0800 [DEBUG] [org.gradle.launcher.daemon.server.SynchronizedDispatchConnection] thread 24: dispatching org.gradle.launcher.daemon.protocol.BuildStarted@2ba9d3e
+2026-11-06T08:16:04.882+0800 [DEBUG] [org.gradle.launcher.daemon.server.exec.EstablishBuildEnvironment] Configuring env variables: [PATH, ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED, SESSIONNAME, ALLUSERSPROFILE, ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, ZCODE_PROJECT_DIR, CLAUDE_PROJECT_DIR, ANDROID_HOME, ZCODE_CUA_WIN_HELPER_RECIPE, VULKAN_SDK, PROGRAMFILES, ZCODE_OFFICIAL_ENDPOINT_TOKEN, ZCODE_RG_BINARY, DIRNAME, USERNAME, PWD, ProgramFiles(x86), EFC_9584_2775293581, DEFAULT_JVM_OPTS, PATHEXT, DriverData, EFC_9584_1592913036, HOMEPATH, PROCESSOR_IDENTIFIER, VK_SDK_PATH, TORCHINDUCTOR_CACHE_DIR, PUBLIC, LC_CTYPE, ZCODE_PROCESS_LABEL, EXEPATH, SHLVL, JAVA_HOME, PROMPT, GIT_EDITOR, TERM, MSYSTEM, OneDrive, APPDATA, GRADLE_USER_HOME, CLAUDE_CODE_SESSION_ID, JAVA_EXE, WORKBUDDY_ELECTRON_BIN, ZCODE_GEN_UI_OUTPUT_ROOT, _, ZCODE_UGREP_BINARY, COMPUTERNAME, CLAUDE_SESSION_ID, APP_BASE_NAME, HOMEDRIVE, NUMBER_OF_PROCESSORS, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE, USERDOMAIN_ROAMINGPROFILE, PROCESSOR_LEVEL, SYSTEMDRIVE, ZAI_OAUTH_CLIENT_ID, PROCESSOR_ARCHITECTURE, PSModulePath, ZCODE_BUILD_COMMIT_ID, CHROME_CRASHPAD_PIPE_NAME, APP_HOME, EFC_9584_2283032206, SHELL, OLDPWD, ZCODE_OFFICIAL_ENDPOINT, WINDIR, EFC_9584_1262719628, ProgramData, =F:, ProgramW6432, ZCODE_WINDOWS_APP_INSTALL_DIR, LOCALAPPDATA, ZAI_OAUTH_ORIGIN, USERDOMAIN, LOGONSERVER, PLINK_PROTOCOL, LANG, PYTHONUTF8, ZCODE_SESSION_ID, SYSTEMROOT, ZCODE_ENV, OS, PYTHONIOENCODING, COMMONPROGRAMFILES, COMSPEC, ZCODE_RUNTIME_ENV, ANDROID_SDK_ROOT, PROCESSOR_REVISION, CLASSPATH, CommonProgramW6432, EFC_9584_3789132940, TEMP, EFC_9584_4126798990, USERPROFILE, TMP, CommonProgramFiles(x86), ZCODE_BASE_URL, ZAI_BUSINESS_BASE_URL, ZCODE_APP_VERSION, HOME]
+2026-11-06T08:16:04.908+0800 [DEBUG] [org.gradle.launcher.daemon.server.exec.LogToClient] About to start relaying all logs to the client via the connection.
+2026-11-06T08:16:04.909+0800 [INFO] [org.gradle.launcher.daemon.server.exec.LogToClient] The client will now receive all logging from the daemon (pid: 7784). The daemon log file: F:\OnDevice Kit\tools\gradle-home\daemon\9.0.0\daemon-7784.out.log
+2026-11-06T08:16:04.916+0800 [INFO] [org.gradle.launcher.daemon.server.exec.LogAndCheckHealth] Starting build in new daemon [memory: 2 GiB]
+2026-11-06T08:16:04.936+0800 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] The daemon has started executing the build.
+2026-11-06T08:16:04.937+0800 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] Executing build with daemon context: DefaultDaemonContext[uid=196c6cf0-9166-408b-94c0-2c8a3034f981,javaHome=C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot,javaVersion=17,javaVendor=Eclipse Adoptium,daemonRegistryDir=F:\OnDevice Kit\tools\gradle-home\daemon,pid=7784,idleTimeout=10800000,priority=NORMAL,applyInstrumentationAgent=true,nativeServicesMode=ENABLED,daemonOpts=-XX:MaxMetaspaceSize=512m,-Xmx2048m,-Dfile.encoding=GBK,-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT,-Duser.country=CN,-Duser.language=zh,-Duser.variant]
+Reading env from: .env
+Warning: Release signing credentials not found, using debug keystore
+? Hexagon SDK not found ¡ª building CPU-only----- End of the daemon log -----
+

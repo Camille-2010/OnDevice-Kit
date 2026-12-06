@@ -1,6 +1,6 @@
 import {Alert} from 'react-native';
 
-import {chatSessionStore, modelStore} from '../store';
+import {chatSessionStore, modelStore, uiStore} from '../store';
 import {ROUTES} from './navigationConstants';
 import type {Pal} from '../types/pal';
 import type {Model} from './types';
@@ -47,5 +47,8 @@ export const activatePalWithModel = async (
     await chatSessionStore.setActivePal(localPal.id);
     await loadPalDefaultModel(localPal);
   }
+  // CHAT 路由是 MainTabs 本身：只 navigate 会停在原 Tab，
+  // 还要递请求让它切到对话子页（并进入聊天视图）。
+  uiStore.requestChat();
   navigation.navigate(ROUTES.CHAT);
 };

@@ -22,9 +22,9 @@ import {createStyles} from './styles';
  * 新消息靠时间排序置顶；未读卡片左上角带小红点，
  * 已读状态由 NotificationDetailScreen 打开时写入 notificationsStore。
  *
- * 通知卡可点开，进入独立的通知详情页
+ * 2026-11-05：通知卡可点开，进入独立的通知详情页
  * （ROUTES.NOTIFICATION_DETAIL，完整正文 + 时间 + 推送 extras）。
- * 顶部置顶一张「使用说明」卡（首次安装的新手入口），
+ * 2026-11-05：顶部置顶一张「使用说明」卡（首次安装的新手入口），
  * 点开进入 ROUTES.USER_GUIDE（使用说明卡片的列表页），再点单卡进详情页。
  */
 export const NotificationsScreen: React.FC = observer(() => {
@@ -80,7 +80,7 @@ export const NotificationsScreen: React.FC = observer(() => {
 
   return (
     <View style={styles.root}>
-      <SubHeader title="系统通知" onBack={() => navigation.goBack()} />
+      <SubHeader title="系统通知" onBack={() => navigation.goBack()} pinned />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}

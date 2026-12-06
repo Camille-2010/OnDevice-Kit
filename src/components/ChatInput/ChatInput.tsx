@@ -207,7 +207,7 @@ export const ChatInput = observer(
     /**
      * 实底模式（MIUIX 关磨砂，浅色深色通用）：输入框不再走玻璃。
      * tintOpacity 会被 SurfaceCard 当成「显式玻璃标记」，若继续传，
-     * 半透明输入框压在纯白卡片 / 近白页面底上就糊成一片。
+     * 半透明输入框压在纯白卡片 / 近白页面底上就糊成一片（用户反馈）。
      * 改成内嵌色实底 + 发丝描边，和卡片拉开一档层次。
      */
     const solidInput = solidCardMode();
@@ -331,7 +331,7 @@ export const ChatInput = observer(
         const result = await launchCamera({
           mediaType: 'photo',
           quality: 0.8,
-          // 必须限边长：相机原图动辄 4000×3000（旗舰机甚至 5000 万像素），
+          // ⚠️ 必须限边长：相机原图动辄 4000×3000（旗舰机甚至 5000 万像素），
           // mtmd 在手机上编码这么大的图要几十秒到几分钟，而预填充期间一个 token
           // 都不会产出 → 触发 AgentRunner 的看门狗，用户看到的就是「生成失败: 识别超时」。
           // 768 与主流聊天应用一致：识别内容够用，视觉编码量比 1024 少约 44%。
@@ -351,7 +351,7 @@ export const ChatInput = observer(
           result.assets.length > 0 &&
           result.assets[0].uri
         ) {
-          // 必须转存：相机返回的 content:// 原生层（mtmd / llama.rn）读不了，
+          // ⚠️ 必须转存：相机返回的 content:// 原生层（mtmd / llama.rn）读不了，
           // 直接透传的结果就是「图选了但识别不了」。转存到私有目录后返回
           // file:// 路径，原生层和 RNFS 都能正常读取。
           const localUri = await persistPickedImage(result.assets[0].uri);
@@ -385,7 +385,7 @@ export const ChatInput = observer(
           mediaType: 'photo',
           selectionLimit: 5, // Allow multiple images
           quality: 0.8,
-          // 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
+          // ⚠️ 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
           // 在手机上要几十秒到几分钟 → 触发看门狗。768 与主流应用一致，
           // 识别内容够用，编码量比 1024 少约 44%；多选时 5 张也可控。
           maxWidth: 768,
@@ -398,7 +398,7 @@ export const ChatInput = observer(
             .map(asset => asset.uri as string);
 
           if (rawUris.length > 0) {
-            // 相册返回的同样是 content://，必须转存成 file:// 才能被
+            // ⚠️ 相册返回的同样是 content://，必须转存成 file:// 才能被
             // mtmd 读取。转存失败会抛错，由下面的 catch 给出明确提示，
             // 不会把坏路径静默塞进消息里。
             const localUris = await persistPickedImages(rawUris);
@@ -797,7 +797,7 @@ export const ChatInput = observer(
           </View>
         </SurfaceCard>
 
-        {/* 联网搜索不可靠声明：每次从关到开都会弹出（强提示） */}
+        {/* 联网搜索不可靠声明：每次从关到开都会弹出（用户明确要求强提示） */}
         <Dialog
           testID="web-search-disclaimer"
           visible={webSearchDialogVisible}

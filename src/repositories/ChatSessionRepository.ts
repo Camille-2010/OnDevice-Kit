@@ -354,7 +354,7 @@ class ChatSessionRepository {
             record.createdAt = msg.createdAt || Date.now();
           });
 
-        // 必须把 WatermelonDB 生成的真实 id 回填到调用方对象上。
+        // ⚠️ 必须把 WatermelonDB 生成的真实 id 回填到调用方对象上。
         //
         // 对比 addMessageToSession（那里调用方自己 `message.id = newMessage.id`），
         // 这个分支以前**没有回填**。后果非常隐蔽：

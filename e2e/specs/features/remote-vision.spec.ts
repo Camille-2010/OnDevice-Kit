@@ -29,8 +29,7 @@
  *     Tailscale CGNAT address.
  *
  * Environment variables:
- *   REMOTE_VISION_URL         - vision-capable server (default http://127.0.0.1:1234;
- *                               set via env to a LAN address for device runs)
+ *   REMOTE_VISION_URL         - vision-capable server (default http://192.168.0.62:1234)
  *   REMOTE_VISION_MODEL_HINT  - partial model name in the picker (default 'SmolVLM')
  *   REMOTE_NONVISION_URL      - text-only server (optional; negative test)
  *   REMOTE_NONVISION_MODEL_HINT - partial model name for the text server (optional)
@@ -50,7 +49,7 @@ import {SCREENSHOT_DIR} from '../../wdio.shared.conf';
 declare const driver: WebdriverIO.Browser;
 declare const browser: WebdriverIO.Browser;
 
-const VISION_URL = process.env.REMOTE_VISION_URL || 'http://127.0.0.1:1234';
+const VISION_URL = process.env.REMOTE_VISION_URL || 'http://192.168.0.62:1234';
 const VISION_HINT = process.env.REMOTE_VISION_MODEL_HINT || 'SmolVLM';
 const NONVISION_URL = process.env.REMOTE_NONVISION_URL || '';
 const NONVISION_HINT = process.env.REMOTE_NONVISION_MODEL_HINT || '';

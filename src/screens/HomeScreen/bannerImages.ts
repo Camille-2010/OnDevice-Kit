@@ -1,11 +1,11 @@
 /**
  * 主页顶部轮播小卡（问候/模型/云端）的背景图。
  *
- * 素材来自桌面「壁纸横屏」文件夹（共 10 张，已压缩）。
+ * 素材来自桌面「壁纸横屏」文件夹（共 14 张，已压缩）。
  * 每次翻到某张卡就给它重新随机抽一张图（与另外两张不重复），
  * 所以连续翻页时每张卡显示的都是随机图片。
  *
- * 后续添加更多图片：把文件丢进 ./assets/banner/ 目录，
+ * ⚠️ 后续添加更多图片：把文件丢进 ./assets/banner/ 目录，
  *    然后在下面的数组里追加一行 require(...) 即可。
  */
 const HOME_BANNER_IMAGES: number[] = [
@@ -19,6 +19,10 @@ const HOME_BANNER_IMAGES: number[] = [
   require('./assets/banner/banner-08.jpg'),
   require('./assets/banner/banner-09.jpg'),
   require('./assets/banner/banner-10.jpg'),
+  require('./assets/banner/banner-11.jpg'),
+  require('./assets/banner/banner-12.jpg'),
+  require('./assets/banner/banner-13.jpg'),
+  require('./assets/banner/banner-14.jpg'),
 ];
 
 /** 随机返回一张背景图（require 的资源 id），列表为空时返回 null。 */

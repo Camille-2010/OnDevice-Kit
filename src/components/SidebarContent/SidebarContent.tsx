@@ -386,7 +386,12 @@ export const SidebarContent: React.FC<DrawerContentComponentProps> = observer(
     const handleSessionPress = React.useCallback(
       async (sessionId: string) => {
         await chatSessionStore.setActiveSession(sessionId);
+        // CHAT 路由是 MainTabs 本身，只 navigate 不会进对话子页；
+        // 递请求给 MainTabs 切 homeSub，ChatScreen 再切到该会话的聊天视图。
+        uiStore.requestChat(sessionId);
         props.navigation.navigate(ROUTES.CHAT);
+        // 从「我的」Tab 打开抽屉时目标是当前路由，navigate 不一定关抽屉。
+        props.navigation.closeDrawer();
       },
       [props.navigation],
     );

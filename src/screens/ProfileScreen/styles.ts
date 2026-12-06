@@ -145,7 +145,7 @@ export const createStyles = ({theme}: {theme: Theme}) =>
       alignItems: 'center',
       justifyContent: 'center',
       // 卡片高度不变(112)；图标 fixed 64dp（不随屏宽放大），靠 paddingBottom 往上偏。
-      // 「三个图标再往上一点点、别压字」：28 → 36（中心上移约 4dp）。
+      // 用户反馈「三个图标再往上一点点、别压字」：28 → 36（中心上移约 4dp）。
       // 文字 infoTitle / infoDesc 有 zIndex:1，图标层 pointerEvents="none"，
       // 无论怎么偏，文字始终画在上层且可点击，不会被遮挡。
       paddingBottom: 36,

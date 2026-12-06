@@ -3,12 +3,12 @@
  *
  * 这些模型通过 onnxruntime-react-native 在端侧推理，不依赖云端服务。
  * 模型文件**直连魔搭（ModelScope）下载**（OndeviceKit/ondevice-kit-superres，
- * 国内直连快且稳，每个文件都做了 SHA-256 校验），落到 App 私有目录
+ * 国内直连快且稳，2026-11-03 上传并逐文件 SHA-256 校验），落到 App 私有目录
  * （`RNFS.DocumentDirectoryPath/superres/`）后离线可用；
  * 魔搭 + GitHub 镜像全部失败时走「下载目录手动导入」兜底。
  * APK 不再内置模型（原 assets/superres 已移除，安装包瘦身 ~49MB）。
  *
- * 关键：每个模型都必须声明 `norm`（输入归一化方式）与 `size`（精确字节数）。
+ * ⚠️ 关键：每个模型都必须声明 `norm`（输入归一化方式）与 `size`（精确字节数）。
  *   · norm 弄错 → 输出会变成「彩虹噪点/花屏」（real-esr-general-x4v3 就是 [0,1]，
  *     不是 Real-ESRGAN 默认的 [-1,1]），已实测确认。
  *   · size 用于识别被截断的下载（GitHub release CDN 在国内经常只下一半就断）。
@@ -56,7 +56,7 @@ const VSGAN_BASE =
  * 下载镜像链。GitHub release 的 CDN 在国内容易被截断/超时，
  * 而反代本身也经常「抽风」，所以这里放一条**实测存活**的列表，逐个轮流试。
  *
- * 全量实测（对 cugan_up2x 模型文件做 Range 请求，验证字节）：
+ * ⚠️ 2026-10-31 全量实测（对 cugan_up2x 模型文件做 Range 请求，验证字节）：
  *   · gh-proxy.com        206 真 ONNX 字节（最稳，第一位）
  *   · ghproxy.net         206 真 ONNX 字节（可用）
  *   · 直连 ''             302 跳 CDN（仅代理/能直连 GitHub 的网络可用，兜底保留）
@@ -72,7 +72,7 @@ export const SR_MIRRORS = ['https://gh-proxy.com/', 'https://ghproxy.net/', ''];
 
 /**
  * 「域名替换」型镜像：不是前缀拼接，而是把 github.com 直接换成镜像域名。
- * 实测 kgithub.com 已无法访问，暂无存活的域名型镜像——保留机制，
+ * 2026-10-31 实测 kgithub.com 已无法访问，暂无存活的域名型镜像——保留机制，
  * 有新的可用镜像站时往这里加即可。
  */
 const SR_DOMAIN_MIRRORS: string[] = [];
@@ -80,14 +80,14 @@ const SR_DOMAIN_MIRRORS: string[] = [];
 /**
  * 魔搭（ModelScope）直连仓库：模型文件的第一优先下载源。
  * 国内直连、无 CDN 截断问题。仓库里的文件名 = 模型的 `file` 字段，
- * 上传时做过逐文件 SHA-256 校验一一对应。
+ * 上传时做过逐文件 SHA-256 校验一一对应（2026-11-03）。
  */
 const SR_MODELSCOPE_BASE =
   'https://www.modelscope.cn/models/OndeviceKit/ondevice-kit-superres/resolve/master/';
 
 /**
  * 魔搭仓库里实际存在的文件名（= 各模型的 `file`）。
- * 只有在这个集合里的模型才会生成魔搭直链——防止给未上传的模型
+ * ⚠️ 只有在这个集合里的模型才会生成魔搭直链——防止给未上传的模型
  * 拼出 404 链接（新模型先上传魔搭、把文件名加进来，再注册表项）。
  */
 export const MODELSCOPE_FILES: ReadonlySet<string> = new Set([
@@ -146,9 +146,9 @@ const SR_MODELS_RAW: SRModel[] = [
     label: 'Real-ESRGAN Anime+',
     family: 'Real-ESRGAN',
     scale: 4,
-    // 这个 VSGAN opset16 导出要 [0,1]，不是官方 RRDB 惯例的 [-1,1]！
-    // PC 实测：喂 [0,1] 输出 raw 自洽落在 [0,1]、结构相关性
-    // 0.997；喂 [-1,1] 相关性掉到 0.949、可见对比度塌 7 倍（
+    // ⚠️ 这个 VSGAN opset16 导出要 [0,1]，不是官方 RRDB 惯例的 [-1,1]！
+    // 2026-11-04 PC 实测：喂 [0,1] 输出 raw 自洽落在 [0,1]、结构相关性
+    // 0.997；喂 [-1,1] 相关性掉到 0.949、可见对比度塌 7 倍（用户反馈
     // 「出来的图更糊」的根因）。同家族的 animevideov3/xsx2 仍是 [-1,1]。
     norm: 'zero-one',
     file: 'RealESRGAN_x4plus_anime_6B_opset16.onnx',
@@ -186,7 +186,7 @@ const SR_MODELS_RAW: SRModel[] = [
     label: 'Real-ESRGAN general-x4v3',
     family: 'Real-ESRGAN',
     scale: 4,
-    norm: 'zero-one', // 实测：这个导出要 [0,1]，喂 [-1,1] 会花屏
+    norm: 'zero-one', // ⚠️ 实测：这个导出要 [0,1]，喂 [-1,1] 会花屏
     file: 'realesr-general-wdn-x4v3_opset16.onnx',
     vsgan: 'realesr-general-wdn-x4v3_opset16.onnx',
     size: 4864534,

@@ -17,11 +17,11 @@ import {frostedVibrancy, frostedWallpaperBlurRadius} from '../theme/frosted';
  * App 根层、Drawer 的 `screenLayout`、转场时的 `renderSceneBackdrop` 三处
  * 都用同一个组件渲染同一张图，视觉上完全重合。以前是**每张卡片各自**
  * 建一个原生 BlurView 抓屏模糊（N 次全屏软件光栅化），现在实时抓屏已
- * 全部移除、壁纸默认**清晰原样呈现**（能正常看到壁纸）；
+ * 全部移除、壁纸默认**清晰原样呈现**（用户要求「能正常看到壁纸」）；
  * 仅当 `blurRadius > 0`（可选，建议 4~8）才在静态图上做一次轻微柔化，
  * Fresco 按 `source + postprocessor` 缓存，切页 / 滚动都不会重算。
  *
- * 其它风格（液态玻璃 / 标准 / MIUIX 关磨砂）下 `blurRadius` 完全不传、
+ * ⚠️ 其它风格（液态玻璃 / 标准 / MIUIX 关磨砂）下 `blurRadius` 完全不传、
  * vibrancy 层不渲染，渲染出的节点与改动前逐字一致 —— 这是「只重做
  * MIUIX 开磨砂这一支」的保证。
  */

@@ -78,7 +78,7 @@ export const normalizeNotificationState = (
  * 数据来源只有推送：极光到达的每条通知由原生缓冲、JS 启动/回前台时
  * drain 进来（点没点开都算）。新消息靠时间排序自然置顶。
  *
- * 未读语义：readIds 记录已打开过的消息 id，随 items 一起
+ * 未读语义（2026-11-11）：readIds 记录已打开过的消息 id，随 items 一起
  * 持久化；未读 = 仍在列表里、且 id 不在 readIds 的条目。首页欢迎卡、
  * 顶栏铃铛红点、通知列表卡片红点都读同一个 unreadCount / isRead。
  */

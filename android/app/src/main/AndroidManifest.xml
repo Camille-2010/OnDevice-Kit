@@ -113,6 +113,16 @@
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
 
+        <!-- WorkManager 的前台服务：API<34 的下载走这条路径（见 DownloadWorker
+             的 setForeground）。库自带声明**没有** foregroundServiceType，
+             而 API34+ 用 dataSync 类型调 startForeground 会抛
+             MissingForegroundServiceTypeException —— 这里 merge 补上，
+             与 KeepAliveService / DownloadJobService 的声明保持一致。 -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <!-- 轻量后台保活：仅在无模型加载且退到后台时启用 -->
         <service
             android:name="com.pocketpal.keepalive.KeepAliveService"
@@ -182,6 +192,16 @@
         tools:node="remove" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:node="remove" />
+
+    <!-- 2026-12-05 审计：ACCESS_FINE/COARSE_LOCATION 由 jpush 6.3.0 的 AAR 带入，
+         App 自身没有任何定位代码（已删的 ACCESS_BACKGROUND_LOCATION 是同一组）。
+         同样显式剔除；上架商店的权限说明里也不该再出现「精确位置」。 -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
         tools:node="remove" />
 
 </manifest>

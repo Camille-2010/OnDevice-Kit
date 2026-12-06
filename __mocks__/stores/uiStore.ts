@@ -78,6 +78,16 @@ export const mockUiStore = {
   replayScreenEnter: jest.fn(),
   replayScreenEnterForKey: jest.fn(),
   setAutoNavigateToChat: jest.fn(),
+  // 跨屏跳转请求（MainTabs 的 effect 消费）。mock 缺字段会让调用方
+  // `uiStore.requestChat()` 直接 TypeError，被 try/catch 吞掉后表现为
+  // 「导航没发生」——测试里必须补上。
+  pendingMoreSub: null,
+  pendingMoreSubNeedsBase: false,
+  requestMoreSub: jest.fn(),
+  clearPendingMoreSub: jest.fn(),
+  pendingChatRequest: null,
+  requestChat: jest.fn(),
+  clearPendingChatRequest: jest.fn(),
   setColorScheme: jest.fn(),
   setThemeStyle: jest.fn(),
   setDisplayMemUsage: jest.fn(),

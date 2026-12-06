@@ -177,7 +177,7 @@ export const createGuideStyles = (theme: Theme) =>
       color: theme.colors.onSurfaceVariant,
     },
 
-    // 截图占位（等真机图后替换成 Image）
+    // 截图占位（等用户提供真机图后替换成 Image）
     shot: {
       marginTop: 14,
       borderWidth: 1,

@@ -95,7 +95,9 @@ export const pickGgufFile = async (): Promise<PickedModelFile | null> => {
       size = qSize;
     }
   }
-  return {uri: file.uri, name, size};
+  const safeName =
+    name.split(/[\\/]/).pop()?.replace(/[\u0000-\u001F]/g, '') || 'model.gguf';
+  return {uri: file.uri, name: safeName, size};
 };
 
 /**

@@ -272,7 +272,7 @@ export class CloudTTSStore {
 
     // 2026-11-22 全语音功能接入：相同文本+参数 → 直接播放上一次的合成
     // 结果（不重复调云端接口）。读取失败当未命中，走正常合成。
-    const cacheKey = `cloud-tts|${this.model}|${this.voice}|${this.speed}|${input}`;
+    const cacheKey = `cloud-tts|${this.baseUrl}|${this.model}|${this.voice}|${this.speed}|${input}`;
     const cachedPath = peekVoiceResultTemp('cloud-tts', cacheKey);
     if (cachedPath) {
       try {

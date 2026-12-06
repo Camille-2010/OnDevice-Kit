@@ -26,10 +26,10 @@ import {
  * 保证「用户当初同意的内容」和「事后可查阅的内容」完全一致。
  * 从关于页「隐私政策」进入时带 focusPrivacy，会定位到个人信息章节。
  *
- * 视觉（第三版）：条款从「一张大卡 + 发丝分隔线」拆成
+ * 视觉（2026-11-10 第三版）：条款从「一张大卡 + 发丝分隔线」拆成
  * **一条一张卡**，卡头是「序号圆标 + 标题」，滚动时一屏能看清当前在第几条。
  * 质感统一走**真磨砂**（forceFrosted + blur + tintOpacity 0.8）：早先只留
- * 磨砂色调不带模糊，正文太透、压在壁纸上读不清，改回真磨砂。
+ * 磨砂色调不带模糊，正文太透、压在壁纸上读不清，用户要求改回真磨砂。
  */
 export const TermsScreen: React.FC = () => {
   const theme = useTheme();
@@ -63,7 +63,7 @@ export const TermsScreen: React.FC = () => {
     elevation: 0,
     radius,
     // 真磨砂 + 提高不透明度：默认 alpha 只有 0.28×0.45≈0.13，正文压不住壁纸，
-    // 「太透明看不见」。0.8 提到 ≈0.36，文字清晰但仍有磨砂质感。
+    // 用户反馈「太透明看不见」。0.8 提到 ≈0.36，文字清晰但仍有磨砂质感。
     tintOpacity: 0.8,
   };
 
@@ -83,7 +83,7 @@ export const TermsScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
-      <SubHeader title={LEGAL_TITLE} onBack={() => navigation.goBack()} />
+      <SubHeader title={LEGAL_TITLE} onBack={() => navigation.goBack()} pinned />
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
@@ -108,8 +108,8 @@ export const TermsScreen: React.FC = () => {
         </SurfaceCard>
 
         {/*
-          全部条款：一条一张卡（拆分）。
-          卡头 = 序号圆标 + 标题，「第一点 / 第二点 / 第3点」就是这个序号。
+          全部条款：一条一张卡（2026-11-10 拆分）。
+          卡头 = 序号圆标 + 标题，用户说的「第一点 / 第二点 / 第3点」就是这个序号。
           highlight 的那条（个人信息处理）保留关键色左边条 + 主色标题，方便一眼定位。
         */}
         {LEGAL_SECTIONS.map((section, index) => (
@@ -224,7 +224,7 @@ const createStyles = (
       lineHeight: 20,
       color: theme.colors.onSurface,
     },
-    /* ------- 条款卡：序号圆标 + 标题（一条一张卡） ------- */
+    /* ------- 条款卡：序号圆标 + 标题（2026-11-10 一条一张卡） ------- */
     sectionTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',

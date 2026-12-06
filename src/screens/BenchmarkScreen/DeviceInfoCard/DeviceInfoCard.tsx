@@ -14,7 +14,6 @@ import {t} from '../../../locales';
 import {createStyles} from './styles';
 
 import {DeviceInfo} from '../../../utils/types';
-import {SurfaceCard} from '../../../components/GlassSurface';
 import {
   getCpuInfo,
   getGpuInfo,
@@ -165,11 +164,11 @@ export const DeviceInfoCard = ({onDeviceInfo, testId}: Props) => {
   };
 
   return (
-    <SurfaceCard
-      paper
-      testID={testId ?? 'device-info-card'}
-      elevation={0}
-      style={styles.deviceInfoCard}>
+    // 2026-12-04：这里原本是第二张 <SurfaceCard paper>（磨砂卡）。它嵌在
+    // BenchmarkScreen 的外层 <SurfaceCard> 里，两张磨砂卡的顶边几乎重合，
+    // 实底/磨砂风格下肉眼就是「卡片里的小卡片叠在一起」。改成普通 View，
+    // 只保留一个内容分区，不再有第二层磨砂面/边框。
+    <View testID={testId ?? 'device-info-card'} style={styles.deviceInfoCard}>
       <TouchableOpacity onPress={() => setExpanded(!expanded)}>
         <View style={styles.headerRow}>
           <View style={styles.headerContent}>
@@ -380,6 +379,6 @@ export const DeviceInfoCard = ({onDeviceInfo, testId}: Props) => {
           </Card.Content>
         </>
       )}
-    </SurfaceCard>
+    </View>
   );
 };

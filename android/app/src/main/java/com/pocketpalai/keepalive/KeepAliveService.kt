@@ -51,9 +51,13 @@ class KeepAliveService : Service() {
       } else {
         startForeground(NOTIF_ID, buildNotification())
       }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
       // startForeground 也可能被系统拒绝（极少数 ROM 在冻结进程上直接抛）。
       // 不 catch 的话服务崩溃会把整个进程带走；这里安静地放弃保活。
+      android.util.Log.w(
+        "KeepAliveService",
+        "startForeground failed: ${e.javaClass.simpleName}",
+      )
       stopSelf()
       return START_NOT_STICKY
     }
@@ -133,24 +137,45 @@ class KeepAliveService : Service() {
       if (running) {
         return
       }
+      // ⚠️ 先占位再发请求（2026-12-05）：`running` 原来在 onCreate 才置 true，
+      // 而冷启动 / 转场时主线程很忙，onCreate 会被推迟 —— 期间再来的
+      // onHostPause 会重复 startForegroundService。真机事件日志实测到同一
+      // 服务 400ms 内被启动两次，随后出现
+      // ForegroundServiceDidNotStartInTimeException 闪退。
+      running = true
       val intent = Intent(ctx, KeepAliveService::class.java)
       try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
           ctx.startForegroundService(intent)
         } else {
+          // Android 10 及更早：部分 Honor ROM 在前台服务延迟创建时会直接以
+          // RemoteServiceException 杀进程，且异常发生在系统侧，调用方无法捕获。
+          // 先用普通 Service 启动，再由 onStartCommand 提升为前台服务；最坏
+          // 情况只是保活失败，不再把整个 App 带崩。
           ctx.startService(intent)
         }
-      } catch (_: Exception) {
+      } catch (e: Exception) {
         // ⚠️ Android 12+ 从后台启动前台服务会抛
         // ForegroundServiceStartNotAllowedException（MIUI 上还可能直接
         // IllegalStateException）。这个调用点本来就是「尽力而为」的兜底：
         // 失败绝不能崩 App —— wanted 标志已置位，下一次 onHostPause
         // （Activity 仍在前台的最后一刻）会合法地把服务拉起来。
+        running = false
+        android.util.Log.w(
+          "KeepAliveService",
+          "startForegroundService rejected: ${e.javaClass.simpleName}",
+        )
       }
     }
 
     fun stop(ctx: Context) {
-      ctx.stopService(Intent(ctx, KeepAliveService::class.java))
+      // 请求已撤回：无论服务是否真的走到过 onCreate，都允许下次重新启动。
+      running = false
+      try {
+        ctx.stopService(Intent(ctx, KeepAliveService::class.java))
+      } catch (e: Exception) {
+        android.util.Log.w("KeepAliveService", "stopService failed: ${e.javaClass.simpleName}")
+      }
     }
   }
 }

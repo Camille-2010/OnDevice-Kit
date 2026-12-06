@@ -33,7 +33,7 @@ describe('生成语音页渲染冒烟', () => {
 
   it('切到云端模式：自定义音色卡不再渲染', () => {
     const {getByText, queryByText} = render(<VoiceScreen />);
-    fireEvent.press(getByText('云端服务'));
+    fireEvent.press(getByText('云端'));
     expect(queryByText('自定义音色（实验性）')).toBeNull();
   });
 });

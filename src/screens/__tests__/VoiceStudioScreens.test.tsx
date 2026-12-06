@@ -24,42 +24,43 @@ jest.mock('../../specs/NativeAudioRecorder', () => ({
 import {VoiceCloneScreen} from '../VoiceCloneScreen';
 import {VoiceChangeScreen} from '../VoiceChangeScreen';
 
+// 2026-12-04：运行位置切换改成顶栏胶囊（本机 / 云端），默认本机。
+// 测试按新 UI 更新：默认本机，云端相关断言先切到云端。
 describe('语音克隆 / 音色转换 页面渲染冒烟', () => {
-  it('语音克隆页：默认云端模式，渲染出双模式切换与克隆合成入口', () => {
+  it('语音克隆页：默认本机模式，双模式切换在顶栏', () => {
     const {getByText} = render(<VoiceCloneScreen />);
-    expect(getByText('云端服务')).toBeTruthy();
-    expect(getByText('本地引擎')).toBeTruthy();
+    expect(getByText('本机')).toBeTruthy();
+    expect(getByText('云端')).toBeTruthy();
+    expect(getByText(/本机没有音色克隆引擎/)).toBeTruthy();
+  });
+
+  it('语音克隆页：切到云端模式后显示克隆合成入口', () => {
+    const {getByText} = render(<VoiceCloneScreen />);
+    fireEvent.press(getByText('云端'));
     expect(getByText('参考音频（要克隆的音色）')).toBeTruthy();
     expect(getByText('克隆并生成')).toBeTruthy();
   });
 
-  it('语音克隆页：切到本地模式后显示音色选择与「本机无克隆引擎」提示', () => {
-    const {getByText} = render(<VoiceCloneScreen />);
-    fireEvent.press(getByText('本地引擎'));
-    expect(getByText('音色')).toBeTruthy();
-    expect(getByText(/本机没有音色克隆引擎/)).toBeTruthy();
+  it('音色转换页：默认本机模式，双模式切换在顶栏', () => {
+    const {getByText} = render(<VoiceChangeScreen />);
+    expect(getByText('本机')).toBeTruthy();
+    expect(getByText('云端')).toBeTruthy();
+    expect(getByText(/端侧真变声/)).toBeTruthy();
   });
 
-  it('音色转换页：默认云端 RVC 变声模式，渲染源音频与变声入口', () => {
+  it('音色转换页：切到云端后默认 RVC 变声，渲染源音频与变声入口', () => {
     const {getByText} = render(<VoiceChangeScreen />);
-    expect(getByText('云端服务')).toBeTruthy();
-    expect(getByText('本地引擎')).toBeTruthy();
+    fireEvent.press(getByText('云端'));
     expect(getByText('RVC 变声（真变声）')).toBeTruthy();
     expect(getByText('源音频（要转换的声音）')).toBeTruthy();
     expect(getByText('开始变声')).toBeTruthy();
   });
 
-  it('音色转换页：切到跨音色重读显示目标音色与重读入口', () => {
+  it('音色转换页：云端下切到跨音色重读显示目标音色与重读入口', () => {
     const {getByText} = render(<VoiceChangeScreen />);
+    fireEvent.press(getByText('云端'));
     fireEvent.press(getByText('跨音色重读'));
     expect(getByText('目标音色（要换成的声音）')).toBeTruthy();
     expect(getByText('开始重读')).toBeTruthy();
-  });
-
-  it('音色转换页：切到本地模式后显示音色选择与端侧变声入口', () => {
-    const {getByText} = render(<VoiceChangeScreen />);
-    fireEvent.press(getByText('本地引擎'));
-    expect(getByText('音色')).toBeTruthy();
-    expect(getByText(/端侧真变声/)).toBeTruthy();
   });
 });

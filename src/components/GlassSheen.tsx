@@ -23,7 +23,7 @@ export const GlassSheen: React.FC<{dark: boolean}> = ({dark}) => {
     }
     const loop = Animated.loop(
       Animated.sequence([
-        // 去掉 easing 的原因同 TouchLight：RN 0.82 新架构下
+        // ⚠️ 去掉 easing 的原因同 TouchLight：RN 0.82 新架构下
         // timing 带 easing + useNativeDriver:true 会报
         //   "Interpolation property 'easing' is not supported by native
         //    animated module"

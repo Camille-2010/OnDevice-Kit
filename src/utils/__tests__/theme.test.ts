@@ -57,7 +57,7 @@ describe('Theme builder — legacy surface preservation', () => {
   });
 
   describe('borders', () => {
-    // 视觉改版：圆角整体放大（16/15/12 → 22/20/14）。
+    // 2026-10-18 视觉改版：圆角整体放大（16/15/12 → 22/20/14）。
     // 这个测试的作用是「防止无意中被改回去」，所以跟着改版同步 pin 新值。
     it("matches today's pinned values (22 / 24 / 14)", () => {
       expect(lightTheme.borders).toEqual({

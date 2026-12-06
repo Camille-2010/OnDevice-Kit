@@ -232,7 +232,7 @@ export const sdGenGenerateMnn = (
 ): Promise<string> => {
   if (!SdGen?.generateMnn) {
     return Promise.reject(
-      new Error('MNN 引擎不可用（需重打包包含 libdiffusion_demo.so 的 APK）'),
+      new Error('MNN 引擎不可用（需重打包包含 libsdmnnjni.so 的 APK）'),
     );
   }
   return SdGen.generateMnn(

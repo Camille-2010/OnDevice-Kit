@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（values-v31）系统级开屏的图标槽位。
+  2026-11-25：设为**全透明 1dp**，让系统开屏这一层只剩 windowSplashScreenBackground
+  的纯色底，不再画那个「小 launcher 图标」。原因：App 自己的启动底图
+  （windowBackground = splash_launch_light/dark，含「图标+应用名」合成图）会在
+  系统开屏淡出后立即接管；两层若各画一个不同的图标，冷启动就会先闪一个
+  小方块、再闪成带文字的开屏（用户实测「闪烁两次」）。系统开屏图标会被
+  系统裁成圆形/固定尺寸、塞不进完整开屏图，所以这里选择让它隐形，
+  把视觉全部交给紧随其后的 App 启动底图。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <size android:width="1dp" android:height="1dp" />
+    <solid android:color="@android:color/transparent" />
+</shape>

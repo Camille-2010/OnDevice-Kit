@@ -156,7 +156,7 @@ class PalStore {
       // Load pals from database
       await this.loadPalsFromDatabase();
 
-      // 不再自动 seed 默认助手（Lookie / Pip）：「每次默认有两个
+      // 不再自动 seed 默认助手（Lookie / Pip）：用户反馈「每次默认有两个
       // 没用的助手」。老用户已存在的记录保留（可手动删），新装不再创建。
       // await this.initializeLookiePal();
       // await this.initializePipPal();

@@ -9,7 +9,7 @@ import {CLOUDBASE_ENV_ID, CLOUDBASE_REGION, CLOUDBASE_ACCESS_KEY} from '@env';
  * 与 Supabase 那套并存但互不依赖：Supabase 未配置时是 null，
  * 这里同样「没配就是 null」，不会影响任何现有功能。
  *
- * 懒加载说明（重要）：
+ * ⚠️ 懒加载说明（重要）：
  * `@cloudbase/adapter-rn` 在模块加载时就会同步 `new MMKV()`，而 mmkv 是
  * 原生模块——若原生没链接，在 import 阶段就会把整个 App 带崩。
  * 因此 adapter 的 import 与 init 全部推迟到 `ensureCloudBase()`（首次真正
@@ -27,7 +27,7 @@ export const isCloudBaseConfigured = !!(
 /**
  * 原生 MMKV 是否真的链接进了当前 APK。
  *
- * 为什么必须先探测（修复红屏）：
+ * ⚠️ 为什么必须先探测（2026-11-05 修复红屏）：
  * `@cloudbase/adapter-rn` 在**模块顶层**就 `new MMKV()`。如果装的是没链接
  * mmkv 原生模块的旧包（当前 1.19.27-HOTRELOAD 就是），`await import()` 触发
  * 模块初始化时抛的错**绕过**了这里的 try/catch —— RN 会把它当 Uncaught Error
@@ -88,6 +88,9 @@ export async function ensureCloudBase(): Promise<any | null> {
     } catch (e) {
       console.warn('[CloudBase] init failed (原生模块缺失或配置错误):', e);
       _cloudbase = null;
+      // 不缓存失败结果：偶发错误（adapter 加载竞争等）下次调用还能重试，
+      // 否则一次失败会让本次进程内所有云端功能永久不可用。
+      _ensuring = null;
     }
     return _cloudbase;
   })();
@@ -161,7 +164,14 @@ export async function pingCloudBase(): Promise<CloudBasePingResult> {
   const region = CLOUDBASE_REGION || CLOUDBASE_DEFAULT_REGION;
 
   try {
-    const state = await _cloudbase.auth().getLoginState();
+    // 自检也必须有时限：`getLoginState` 在弱网/被墙时会挂很久，
+    // About 页的按钮就会一直转圈（点完没有任何反馈）。
+    const state = await Promise.race([
+      _cloudbase.auth().getLoginState(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('连接超时')), 8_000),
+      ),
+    ]);
     return {
       configured: true,
       ok: true,

@@ -78,7 +78,7 @@ const Steps: React.FC<{
  * 顶部 hero -> 介绍/地图 -> 从哪进/准备/默认路线 -> 手把手（支持多路线）
  * -> 成功标志 -> 卡住了速查 -> 小提醒 -> 截图占位 -> 上一张/下一张。
  *
- * 按钮文案里的「」由 GuideText 高亮；截图位等真机图后再换成 Image。
+ * 按钮文案里的「」由 GuideText 高亮；截图位等用户提供真机图后再换成 Image。
  */
 export const UserGuideDetailScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp<any>>();
@@ -117,6 +117,7 @@ export const UserGuideDetailScreen: React.FC = () => {
         title={card.title}
         subtitle={`第 ${card.n} / ${USER_GUIDE_CARDS.length} 张`}
         onBack={() => navigation.goBack()}
+        pinned
       />
       <ScrollView
         style={styles.scroll}

@@ -1,8 +1,10 @@
 import React from 'react';
-import {Platform, View} from 'react-native';
+import {Platform, StyleSheet, View} from 'react-native';
 import {observer} from 'mobx-react';
 
 import {createStyles} from './styles';
+import {GlassSurface} from '../GlassSurface';
+import {frostedMode, miuixMaterialMode} from '../../theme/frosted';
 import {HeaderRight} from '../HeaderRight';
 import {ChatHeaderTitle} from '../ChatHeaderTitle';
 import {
@@ -35,8 +37,30 @@ export const ChatHeader: React.FC = observer(() => {
     ? styles.headerWithDivider
     : styles.headerWithoutDivider;
 
+  // 2026-11-26 顶栏统一：MIUIX 磨砂（实底/半透明）下，这一处原本是独立的
+  // 纯色 View（写死 theme.colors.background），和主页 / 二级页 / 对话页顶栏
+  // 不是一家 —— 就是「有的页面顶栏还是纯白」的漏网之一。改为与其它顶栏
+  // 同源的 GlassSurface staticFrost 垫层（同材质、同几何），背景让给垫层。
+  // 显式 radii 全 0：保持这里原本的直角外观（不带下圆角），观感零变化。
+  const unifiedFrost = miuixMaterialMode() && frostedMode();
   return (
-    <View testID="header-view" style={[styles.container, headerStyle]}>
+    <View
+      testID="header-view"
+      style={[
+        styles.container,
+        headerStyle,
+        unifiedFrost ? {backgroundColor: 'transparent'} : null,
+      ]}>
+      {unifiedFrost ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <GlassSurface
+            staticFrost
+            style={StyleSheet.absoluteFill}
+            radii={{tl: 0, tr: 0, bl: 0, br: 0}}
+            backdrop="wallpaper"
+          />
+        </View>
+      ) : null}
       <View style={styles.leftSection}>
         <HeaderLeft />
         <ChatHeaderTitle />

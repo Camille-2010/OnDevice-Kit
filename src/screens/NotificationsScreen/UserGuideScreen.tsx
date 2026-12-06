@@ -80,6 +80,7 @@ export const UserGuideScreen: React.FC = () => {
         title="使用说明"
         subtitle={`${USER_GUIDE_CARDS.length} 张卡片 · 点开看详细步骤`}
         onBack={() => navigation.goBack()}
+        pinned
       />
       <ScrollView
         style={styles.scroll}

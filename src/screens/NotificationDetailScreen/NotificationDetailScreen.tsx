@@ -19,7 +19,7 @@ import {createStyles} from './styles';
  * 返回上一页。作为 Drawer 路由挂在 NotificationDetail 下，自动获得
  * SceneEnterShell 的转场（打开淡化浮起、退出渐隐）。
  *
- * 返回统一用 goBack()，不要写成 navigate(ROUTES.NOTIFICATIONS)：
+ * ⚠️ 返回统一用 goBack()，不要写成 navigate(ROUTES.NOTIFICATIONS)：
  * Drawer 的 backBehavior='history' 下，navigate 到已访问过的页面会
  * 在历史里残留本详情页，用户再按返回会绕回详情而不是回主页。
  */
@@ -52,7 +52,7 @@ export const NotificationDetailScreen: React.FC = observer(() => {
   if (!entry) {
     return (
       <View style={styles.root}>
-        <SubHeader title="通知详情" onBack={() => navigation.goBack()} />
+        <SubHeader title="通知详情" onBack={() => navigation.goBack()} pinned />
         <View style={styles.emptyWrap}>
           <PillLabel style={styles.emptyPill}>
             <Text style={styles.emptyText}>这条消息已不存在</Text>
@@ -67,6 +67,7 @@ export const NotificationDetailScreen: React.FC = observer(() => {
       <SubHeader
         title={entry.title || '通知详情'}
         onBack={() => navigation.goBack()}
+        pinned
       />
       <ScrollView
         style={styles.scroll}

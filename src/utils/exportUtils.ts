@@ -411,7 +411,7 @@ export const exportChatSessionByFormat = async (
   return exportChatSessionsByFormat([sessionId], exportFormat);
 };
 
-/* ---------------- 多会话导出（可选条数 / 指定历史会话） ----------------
+/* ---------------- 多会话导出（2026-11-10：可选条数 / 指定历史会话） ----------------
    与单会话版共用同一份 DTO 与排版规则，区别只在「把多段拼进同一个文件」：
      · json     → 顶层数组，元素结构与单会话导出一致（可被同一套代码读回）
      · markdown → 每段一个 `# 标题`，段间空两行

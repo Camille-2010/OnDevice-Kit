@@ -54,7 +54,7 @@ export const PressFeedback: React.FC<Props> = ({
 
   // 高光形状跟随卡片实际圆角：调用方 style 里带 borderRadius 就用它，
   // 没有才落到 16。之前固定 16 的方角盖在 22~34 圆角卡片上，
-  // 四角会露出「发光大方块」的硬边。
+  // 四角会露出「发光大方块」的硬边（用户反馈）。
   const flatStyle = StyleSheet.flatten([style]) as
     | {borderRadius?: number}
     | undefined;
@@ -82,7 +82,7 @@ export const PressFeedback: React.FC<Props> = ({
 
   // 高光：按下时一层浅色蒙版从中间淡入。
   //
-  // 这里**绝对不能**加 `easing`。
+  // ⚠️ 这里**绝对不能**加 `easing`。
   // RN 0.82 新架构下，插值节点带 easing 且挂在原生驱动上会报
   //   "Interpolation property 'easing' is not supported by native
   //    animated module"

@@ -250,25 +250,14 @@ export class GsvPipeline {
       if (currentSample === EOS_TOKEN) {
         break;
       }
-      // 复读止损：合成文本与参考相近时 AR 会陷入循环复读，
-      // 检测 16/30 token 窗口重复，命中即截断（音频在截断处自然收尾）
-      const L = generated.length;
-      if (L >= 60) {
-        const a = generated.slice(L - 30).join(',');
-        const b = generated.slice(L - 60, L - 30).join(',');
-        if (a === b) {
-          generated.length = L - 30;
-          break;
-        }
-      }
-      if (L >= 32) {
-        const a = generated.slice(L - 16).join(',');
-        const b = generated.slice(L - 32, L - 16).join(',');
-        if (a === b) {
-          generated.length = L - 16;
-          break;
-        }
-      }
+      // 2026-11-25：移除旧的「复读止损」启发式。
+      // 旧逻辑检测「相邻 16/30 个 token 完全相同」就判定复读并截断+break，
+      // 但句子标点后的停顿/拖音会产生一长串相同的静音 token，必然误触发，
+      // 导致音频在停顿处被砍断（表现就是「只播前半句、后半句消失」）。
+      // 模拟实测：正常句在停顿处就被砍到只剩一半，而周期≠16/30 的真复读
+      // 反而抓不住——弊远大于利。
+      // 生成上限由下方 for 循环的 maxSteps=900（KV cache 预分配 1000）硬兜底，
+      // 真复读最多生成 900 步即自然停止，不会无限循环，故无需这段止损。
     }
 
     // 5. strip EOS + assemble semantic tokens (prompt excluded)

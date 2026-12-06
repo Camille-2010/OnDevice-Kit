@@ -51,7 +51,7 @@ export const HeroRow: React.FC = observer(() => {
 
   // 顺序：自动(na) → 31 种语言（按显示名排序）。
   //
-  // 移除过「中文」这一项：Supertonic 的 31 个语言码里没有 zh，
+  // 2026-10-20 移除过「中文」这一项：Supertonic 的 31 个语言码里没有 zh，
   // 虽然字符索引器覆盖 CJK，实测中文出来是杂音。中文请用 Kokoro 的中文音色
   // （内置汉字→音素，见 services/tts/chineseG2P.ts）。
   // 不在联合里的旧持久值不显示，触发器回落到「自动」，不重写用户数据。

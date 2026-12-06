@@ -23,7 +23,7 @@ export class CalculateEngine implements TalentEngine {
           'expression argument is required and must be a non-empty string',
       };
     }
-    // evaluate 是同步求值,跑在 JS 线程上——模型给出
+    // 2026-11-11 审计:evaluate 是同步求值,跑在 JS 线程上——模型给出
     // 超长/深嵌套表达式会长时间阻塞 JS 线程(App 级 DoS,LLM10)。
     // 300 字符足够任何合理算式;深层括号的解析递归也随之受限。
     if (expression.length > 300) {

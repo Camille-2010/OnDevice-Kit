@@ -1,7 +1,6 @@
 import React, {useMemo, useState, useEffect, useRef} from 'react';
 import {
   Alert,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -22,7 +21,7 @@ import {Icon} from 'react-native-paper';
 
 import {SubHeader} from '../../components/SubHeader';
 import {SectionLabel} from '../../components/SectionLabel';
-import {AppIcon} from '../../components/AppIcon';
+import {UserAvatar} from '../../components/Avatar/UserAvatar';
 import {PillLabel} from '../../components/PillLabel';
 import {SurfaceCard, GlassTextField} from '../../components/GlassSurface';
 import {userStore} from '../../store';
@@ -41,6 +40,7 @@ import {
   type CloudUser,
 } from '../../services/cloudbase/auth';
 import {syncProfileSilently} from '../../services/cloudbase/profileSync';
+import {resumeKpiLocalSave} from '../../services/modelDock/kpi';
 import {isCloudBaseConfigured} from '../../services/cloudbase';
 
 type Field = 'name' | 'bio' | 'username';
@@ -212,9 +212,11 @@ export const AccountProfileScreen: React.FC = observer(() => {
       });
       const path = image?.path;
       if (path) {
-        userStore.setAvatarUri(
-          path.startsWith('file://') ? path : `file://${path}`,
-        );
+        // 裁剪产物在 cache 目录，会被系统清理 → 头像变空白黄圆。
+        // 复制到 Documents 固定路径再存，路径长期有效（上传链路同样读它）。
+        const {persistAvatar} = require('../../utils/imageCompress');
+        const stableUri = await persistAvatar(path);
+        userStore.setAvatarUri(stableUri);
         // 已登录时立刻把新头像推到云端
         if (userStore.isCloudLoggedIn) {
           void syncProfileSilently();
@@ -240,7 +242,14 @@ export const AccountProfileScreen: React.FC = observer(() => {
             {
               text: '恢复默认头像',
               style: 'destructive' as const,
-              onPress: () => userStore.resetAvatar(),
+              // 必须同时推云端：否则云端还留着旧头像，下次同步会被拉回来
+              // （用户会看到「恢复默认后重启又变回旧头像」）。
+              onPress: () => {
+                userStore.resetAvatar();
+                if (userStore.isCloudLoggedIn) {
+                  void syncProfileSilently();
+                }
+              },
             },
           ]
         : []),
@@ -474,7 +483,12 @@ export const AccountProfileScreen: React.FC = observer(() => {
         text: '退出登录',
         style: 'destructive',
         onPress: () => {
-          void signOutCloud().then(() => userStore.clearCloudLogin());
+          void signOutCloud().then(() => {
+            userStore.clearCloudLogin();
+            // KPI 之前处于「只留内存、不落盘」状态：退出后把内存写回磁盘，
+            // 否则未登录期间记录的统计在 App 退出时全部丢失。
+            resumeKpiLocalSave();
+          });
         },
       },
       {text: '取消', style: 'cancel'},
@@ -516,7 +530,7 @@ export const AccountProfileScreen: React.FC = observer(() => {
 
   return (
     <View style={styles.root}>
-      <SubHeader title="个人资料" onBack={() => navigation.goBack()} />
+      <SubHeader title="个人资料" onBack={() => navigation.goBack()} pinned />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
@@ -527,14 +541,7 @@ export const AccountProfileScreen: React.FC = observer(() => {
             onPress={onAvatarPress}
             activeOpacity={0.8}>
             <View style={styles.avatar}>
-              {userStore.avatarUri ? (
-                <Image
-                  source={{uri: userStore.avatarUri}}
-                  style={styles.avatarImg}
-                />
-              ) : (
-                <AppIcon name="spark" size={38} color="#7A5B00" />
-              )}
+              <UserAvatar size={38} imgStyle={styles.avatarImg} />
             </View>
             <PillLabel style={styles.avatarEditPill} radius={12}>
               <Icon

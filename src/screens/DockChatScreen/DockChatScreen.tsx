@@ -20,9 +20,9 @@ import {Button, Icon} from 'react-native-paper';
 
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {observer} from 'mobx-react';
-// 键盘规避必须用 keyboard-controller 的 KAV：应用是边到边（edge-to-edge），
+// ⚠️ 键盘规避必须用 keyboard-controller 的 KAV：应用是边到边（edge-to-edge），
 // Android 的 adjustResize 不生效——RN 自带 KAV（behavior undefined）时
-// 系统键盘会直接盖住底部输入区（被系统打字框挡住）。
+// 系统键盘会直接盖住底部输入区（用户反馈「被系统打字框挡住」）。
 import {KeyboardAvoidingView} from 'react-native-keyboard-controller';
 
 import {useNavigation, useRoute} from '@react-navigation/native';
@@ -31,6 +31,7 @@ import {GlassSurface} from '../../components/GlassSurface';
 import {useTheme} from '../../hooks';
 import {solidCardMode, solidInsetBg, solidOutline} from '../../theme/cards';
 import {modelDockStore, searchProviderStore, uiStore} from '../../store';
+import {recordDockKpi} from '../../services/modelDock/kpi';
 import {ROUTES} from '../../utils/navigationConstants';
 import {
   createDockSessionId,
@@ -176,7 +177,7 @@ export const DockChatScreen: React.FC = observer(() => {
       // 当前选的不是视觉模型：自动切到该厂家的视觉模型（对小白最省事）
       modelDockStore.selectModel(engine.id, visionModel.modelName);
     }
-    // 与其他入口一致:选图前先确保照片权限(审计遗漏类);
+    // 与其他入口一致:选图前先确保照片权限(2026-11-11 审计遗漏类);
     // pickImage 本身是同步函数,权限走异步 then 链
     ensurePhotoPermission()
       .then(granted => {
@@ -351,6 +352,8 @@ export const DockChatScreen: React.FC = observer(() => {
     setDraft('');
     setGenerating(true);
 
+    // 扩展坞 KPI 计时（声明在 try 外，catch 里也要读）
+    const kpiStartedAt = Date.now();
     try {
       const {
         baseUrl,
@@ -383,7 +386,7 @@ export const DockChatScreen: React.FC = observer(() => {
       }
 
       // 上下文压缩：按当前模型的预算从最新往回保留（防 8K 撑爆）；
-      // 开头的提示气泡不作为上下文发送
+      // ⚠️ 开头的提示气泡（⚠️）不作为上下文发送
       const prior = next.slice(0, -1);
       const kept: {role: string; content: string}[] = [];
       let used = userMsg.text.length;
@@ -436,7 +439,7 @@ export const DockChatScreen: React.FC = observer(() => {
           },
           body: JSON.stringify({
             model: modelName,
-            // kept 只含历史，**必须**把本轮用户消息追加上——
+            // ⚠️ kept 只含历史，**必须**把本轮用户消息追加上——
             // 漏掉它接口收到空对话，厂家回「你没有说话」甚至 404。
             messages: [
               ...(searchContext
@@ -467,6 +470,18 @@ export const DockChatScreen: React.FC = observer(() => {
       if (!content) {
         throw new Error('接口返回为空');
       }
+      // 扩展坞 KPI：成功一条（放在「返回为空」校验后，空响应按失败计）
+      recordDockKpi({
+        engineId: modelDockStore.currentModel?.id ?? '',
+        modelName,
+        source: 'dock',
+        ok: true,
+        elapsedMs: Date.now() - kpiStartedAt,
+        tokens:
+          typeof usage?.total_tokens === 'number'
+            ? usage.total_tokens
+            : undefined,
+      });
       setAttachments([]);
       setMessages(prev => [
         ...prev,
@@ -478,6 +493,14 @@ export const DockChatScreen: React.FC = observer(() => {
         },
       ]);
     } catch (e: any) {
+      // 扩展坞 KPI：失败一条（超时也算）
+      recordDockKpi({
+        engineId: modelDockStore.currentModel?.id ?? '',
+        modelName: modelDockStore.currentModel?.label ?? '',
+        source: 'dock',
+        ok: false,
+        elapsedMs: Date.now() - kpiStartedAt,
+      });
       const msg =
         e?.name === 'AbortError'
           ? '请求超时（90 秒无响应），稍后再试'
@@ -525,6 +548,7 @@ export const DockChatScreen: React.FC = observer(() => {
         <SubHeader
           title={DOCK_CHAT_TITLE}
           onBack={() => navigation.goBack()}
+          pinned
           right={dockChip}
         />
         <ScrollView contentContainerStyle={styles.guideWrap}>
@@ -582,20 +606,24 @@ export const DockChatScreen: React.FC = observer(() => {
                     <Pressable
                       key={en.id}
                       onPress={() => modelDockStore.setCurrentModel(en.id)}
+                  style={[
+                    styles.engineRow,
+                    selected && styles.engineRowSelected,
+                  ]}>
+                  <View style={{flex: 1}}>
+                    <Text
                       style={[
-                        styles.engineRow,
-                        selected && styles.engineRowSelected,
+                        styles.engineLabel,
+                        selected && styles.engineLabelSelected,
                       ]}>
-                      <View style={{flex: 1}}>
-                        <Text style={styles.engineLabel}>
-                          {en.vendor} · {en.label}
-                        </Text>
-                        <Text style={styles.engineMeta} numberOfLines={1}>
-                          {en.quota.badge} ·{' '}
-                          {modelDockStore.hasKey(en.id)
-                            ? '已配 Key'
-                            : '未配 Key'}
-                        </Text>
+                      {en.vendor} · {en.label}
+                    </Text>
+                    <Text style={styles.engineMeta} numberOfLines={1}>
+                      {en.quota.badge} ·{' '}
+                      {modelDockStore.hasKey(en.id)
+                        ? '已配 Key'
+                        : '未配 Key'}
+                    </Text>
                       </View>
                       {selected ? (
                         <Icon
@@ -609,7 +637,8 @@ export const DockChatScreen: React.FC = observer(() => {
                 })}
               </ScrollView>
               <Button
-                mode="text"
+                mode="outlined"
+                style={styles.sheetAction}
                 onPress={() => {
                   setPickerVisible(false);
                   backToDockCard();
@@ -629,6 +658,7 @@ export const DockChatScreen: React.FC = observer(() => {
       <SubHeader
         title={DOCK_CHAT_TITLE}
         onBack={() => navigation.goBack()}
+        pinned
         right={
           <>
             {dockChip}
@@ -715,7 +745,7 @@ export const DockChatScreen: React.FC = observer(() => {
 
       {/* 底部：一整块液态玻璃容器——文字框在上（磨砂内芯），选择胶囊在下。
           实底模式走 solidAsCard 短路成不透明实底，避免「玻璃外层 + 半透明
-          文字框内芯」两层叠在实底页面上糊成一片。 */}
+          文字框内芯」两层叠在实底页面上糊成一片（用户反馈）。 */}
       <GlassSurface
         radius={24}
         backdrop="wallpaper"
@@ -936,7 +966,11 @@ export const DockChatScreen: React.FC = observer(() => {
                       selected && styles.engineRowSelected,
                     ]}>
                     <View style={{flex: 1}}>
-                      <Text style={styles.engineLabel}>
+                      <Text
+                        style={[
+                          styles.engineLabel,
+                          selected && styles.engineLabelSelected,
+                        ]}>
                         {en.vendor} · {en.label}
                       </Text>
                       <Text style={styles.engineMeta} numberOfLines={1}>
@@ -964,7 +998,10 @@ export const DockChatScreen: React.FC = observer(() => {
                 );
               })}
             </ScrollView>
-            <Button mode="text" onPress={() => setPickerVisible(false)}>
+            <Button
+              mode="outlined"
+              style={styles.sheetAction}
+              onPress={() => setPickerVisible(false)}>
               关闭
             </Button>
           </GlassSurface>
@@ -1009,7 +1046,13 @@ export const DockChatScreen: React.FC = observer(() => {
                       selected && styles.engineRowSelected,
                     ]}>
                     <View style={{flex: 1}}>
-                      <Text style={styles.engineLabel}>{m.label}</Text>
+                      <Text
+                        style={[
+                          styles.engineLabel,
+                          selected && styles.engineLabelSelected,
+                        ]}>
+                        {m.label}
+                      </Text>
                       <Text style={styles.engineMeta} numberOfLines={1}>
                         {m.modelName}
                       </Text>
@@ -1033,7 +1076,10 @@ export const DockChatScreen: React.FC = observer(() => {
                 );
               })}
             </ScrollView>
-            <Button mode="text" onPress={() => setModelModalVisible(false)}>
+            <Button
+              mode="outlined"
+              style={styles.sheetAction}
+              onPress={() => setModelModalVisible(false)}>
               关闭
             </Button>
           </GlassSurface>
@@ -1362,45 +1408,76 @@ const createStyles = (theme: ReturnType<typeof useTheme>) =>
     sheet: {
       // 背景交给外层 GlassSurface 的磨砂提供，这里不再铺实色
       borderRadius: 18,
-      padding: 14,
+      padding: 16,
       elevation: 10,
     },
     sheetTitle: {
-      fontSize: 16,
+      fontSize: 17,
       fontWeight: '700',
       color: theme.colors.onSurface,
-      marginBottom: 4,
+      marginBottom: 6,
     },
     sheetSub: {
       fontSize: 12,
+      lineHeight: 18,
       color: theme.colors.onSurfaceVariant,
-      marginBottom: 8,
+      marginBottom: 14,
     },
     sheetList: {
       maxHeight: 300,
+      // 行与行之间留出间隔（配合 engineRow 的 marginBottom），
+      // 让每个选项成为独立可辨的一块，不再糊成一片文字。
+      paddingRight: 2,
     },
+    // 弹窗底部按钮：outlined 描边 + 上间距，和上面的选项列表分开，
+    // 不再贴着最后一行；描边色随主题，四种风格下都清晰。
+    sheetAction: {
+      marginTop: 8,
+      borderRadius: 12,
+    },
+    /**
+     * 选项行：做成独立小卡片。四种风格（标准 / MIUIX 实底 / MIUIX 半透明 /
+     * 液态玻璃）下弹窗底板都是 forceFrosted 磨砂面板，所以这里统一用
+     * 「主题色淡底 + 描边」把边界做出来，不用玻璃嵌套（避免逐帧抓屏卡顿）。
+     * 颜色全部走 theme，深浅主题自动适配。
+     */
     engineRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      paddingVertical: 10,
-      paddingHorizontal: 10,
+      gap: 10,
+      paddingVertical: 12,
+      paddingHorizontal: 12,
+      marginBottom: 8,
       borderRadius: 12,
+      backgroundColor: theme.dark
+        ? 'rgba(255,255,255,0.045)'
+        : 'rgba(255,255,255,0.55)',
+      borderWidth: 1,
+      borderColor: theme.dark
+        ? 'rgba(255,255,255,0.16)'
+        : 'rgba(15,23,42,0.16)',
     },
     engineRowSelected: {
       backgroundColor: theme.dark
-        ? 'rgba(255,255,255,0.08)'
-        : 'rgba(41,124,242,0.10)',
+        ? 'rgba(41,124,242,0.22)'
+        : 'rgba(41,124,242,0.14)',
+      borderColor: theme.colors.primary,
+      borderWidth: 1,
     },
     engineLabel: {
       fontSize: 14,
       fontWeight: '600',
       color: theme.colors.onSurface,
     },
+    engineLabelSelected: {
+      color: theme.colors.primary,
+      fontWeight: '700',
+    },
     engineMeta: {
       fontSize: 11,
+      lineHeight: 16,
       color: theme.colors.onSurfaceVariant,
-      marginTop: 2,
+      marginTop: 3,
     },
     // 能力小徽标文字（看图 / 思考）
     engineCaps: {

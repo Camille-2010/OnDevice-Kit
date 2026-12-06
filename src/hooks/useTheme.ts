@@ -55,13 +55,13 @@ export const useTheme = (): Theme => {
   /**
    * MIUIX + 关磨砂 → 实底模式（见 theme/cards.ts 的 solidCardMode）。
    *
-   * 这个状态必须进缓存键：全项目大量页面用
+   * ⚠️ 这个状态必须进缓存键：全项目大量页面用
    * `useMemo(() => createStyles(theme), [theme])`，而 createStyles 内部调
    * cardBg() / headerBg()。若 theme 引用不变，切换「磨砂」开关后这些样式
    * 不会重算，卡片还停在旧颜色上。编进 key 后开关一变 theme 引用就变，
    * PaperProvider 广播 → 所有 useTheme 消费者重渲染 → 卡片即时刷新。
    *
-   * 浅色深色都要进键（深色下实底也生效、也要即时刷新）。
+   * 浅色深色都要进键（用户要求深色下实底也生效、也要即时刷新）。
    * 非实底模式 key 与原来逐字一致，零回归。
    */
   const solidCard = uiStore.themeStyle === 'rounded' && !uiStore.frosted;

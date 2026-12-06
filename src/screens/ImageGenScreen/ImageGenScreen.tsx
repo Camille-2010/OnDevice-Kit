@@ -58,6 +58,7 @@ import {
   HEADER_TITLE_SIZE,
   HEADER_TITLE_WEIGHT,
 } from '../../theme/cards';
+import {frostedMode, miuixMaterialMode} from '../../theme/frosted';
 import {
   SurfaceCard,
   GlassTextField,
@@ -582,275 +583,279 @@ interface ImageGenScreenProps {
  */
 export const ImageGenScreen: React.FC<ImageGenScreenProps> = observer(
   ({onBack}) => {
-  const theme = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  // 液态玻璃风格下按钮 = 半透明玻璃底 + 高光描边（非玻璃风格展开空对象）
-  const glassBtnOutlined = glassButton(theme);
-  const glassBtnFilled = glassButton(theme, 'filled');
-  // 液态玻璃风格开关（顶栏/胶囊等需要按风格分支的地方用）
-  const glassOn = uiStore.themeStyle === 'liquid-glass';
-  // 转场钉顶：整页浮起/下沉时顶栏反向抵消位移、钉在屏幕顶部，
-  // 转场中顶部不再露出壁纸缝（壳外没有 Provider 时为 undefined，行为不变）。
-  const topBarPin = usePinnedTopBarStyle();
-  // 弹窗面板玻璃化（第三版）：玻璃模式下面板本体完全透明，
-  // 玻璃由 SheetBody（GlassSurface）画 —— 半透明底色方案采样源仍是
-  // 近白面板，内部卡片显白、没有折射感（用户截图反馈）。
-  // sheetStyle 类型是 ViewStyle | ViewStyle[]，不接 null → 非玻璃模式给空对象
-  const glassSheet: ViewStyle = glassOn
-    ? {backgroundColor: 'transparent', paddingHorizontal: 0, paddingBottom: 0}
-    : {};
-  // 弹窗内小卡片（芯片 / 模型卡）：白色 tint，与磨砂灰面板拉开层次。
-  // 深色主题下白卡会刺眼，维持默认玻璃色调。
-  const sheetCardTint = theme.dark ? undefined : '#FFFFFF';
-  const sheetCardTintOpacity = theme.dark ? 0.28 : 0.8;
-  const navigation = useNavigation<any>();
-  // 独立 Drawer 路由下走转场淡出返回（与 SubHeader 一致）；
-  // 「更多」Tab 子页路径由 App 注入 onBack（backFromMoreSub），不走路由。
-  const sceneExit = React.useContext(SceneExitContext);
-  const handleBack = React.useCallback(() => {
-    if (onBack) {
-      onBack();
-      return;
-    }
-    if (sceneExit) {
-      sceneExit.requestExit(() => navigation.goBack());
-      return;
-    }
-    navigation.goBack();
-  }, [onBack, sceneExit, navigation]);
-  const store = imageGenStore;
-  // 顶部栏要画到系统状态栏底下，必须知道状态栏真实高度
-  const insets = useSafeAreaInsets();
-
-  const [probeMsg, setProbeMsg] = useState<string | null>(null);
-  // 参数默认折叠：常用流程只有「填提示词 → 点生成」，
-  // 步数/CFG/种子这些属于进阶调节，需要时再展开
-  const [showParams, setShowParams] = useState(false);
-  const [showServer, setShowServer] = useState(false);
-  const [showModelPicker, setShowModelPicker] = useState(false);
-  // 本机模型下载：直链输入框（下载完成后清空）
-  const [dlUrl, setDlUrl] = useState('');
-  const cloudMode = store.mode === 'cloud';
-  // 种子用输入框，本地存字符串：-1 在界面上显示成空（= 每次随机）
-  const [seedText, setSeedText] = useState(
-    store.seed >= 0 ? String(store.seed) : '',
-  );
-
-  const latest = store.history[0];
-  const previewUri = latest?.uri;
-
-  // 顶部预览框的滚动锚点 + 本机生成进度（由 LocalCpuGen 上报，渲染在预览框下方）
-  const scrollRef = useRef<ScrollView>(null);
-  const [localProg, setLocalProg] = useState<{
-    pct: number | null;
-    stage: string;
-    elapsed: number;
-    sPerIt?: number;
-    etaSec?: number;
-  } | null>(null);
-
-  // ── 历史交互：点击放大预览 / 单删（长按）/ 批量多选删除 ──
-  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
-  const [selMode, setSelMode] = useState(false);
-  const [selIds, setSelIds] = useState<string[]>([]);
-
-  // MNN 官方包是否已下载（异步探测文件系统，结果存 state 供列表显示）。
-  // 下载页与本机页共用一个 store，回到本页时重新探测一次即可反映最新状态。
-  const [mnnDownloaded, setMnnDownloaded] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    const check = () =>
-      store
-        .isMnnModelDownloaded()
-        .then(ok => alive && setMnnDownloaded(ok))
-        .catch(() => alive && setMnnDownloaded(false));
-    check();
-    // 下载进行中时每 1s 复查，结束后停下来（覆盖在本页触发的下载）
-    const timer = store.mnnDownloading
-      ? setInterval(check, 1000)
-      : undefined;
-    return () => {
-      alive = false;
-      if (timer) clearInterval(timer);
-    };
-  }, [store, store.mnnDownloading]);
-
-  const toggleSel = (id: string) => {
-    setSelIds(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id],
-    );
-  };
-
-  const confirmDelete = (ids: string[], done: () => void) => {
-    Alert.alert(
-      ids.length > 1
-        ? `彻底删除选中的 ${ids.length} 张图？`
-        : '彻底删除这张图？',
-      '会同时删除手机上的图片文件，不可恢复',
-      [
-        {text: '取消', style: 'cancel'},
-        {
-          text: '删除',
-          style: 'destructive',
-          onPress: () => {
-            void store.deleteHistoryItems(ids);
-            done();
-          },
-        },
-      ],
-    );
-  };
-
-  // 顶部栏底色：规则与主页头部保持一致
-  //   - 开了液态玻璃：半透明浅色（内容从下面透出来）
-  //   - 否则：headerBg（surface 浅灰面）
-  // 顶栏底色统一走 headerTranslucent：玻璃风格下半透明（透出根层壁纸），
-  // 其他风格自动回落实底（零视觉变化）。
-  const headerBackground = headerTranslucent(theme, headerBg(theme));
-
-  const onProbe = async () => {
-    setProbeMsg('正在连接…');
-    // 连上就把可用模型一起拉回来并自动选中 —— 用户不用再点一次「读取」
-    const ok = await store.detectCloudModels();
-    setProbeMsg(
-      ok
-        ? `连接成功，检测到 ${store.serverModels.length} 个可用模型${
-            store.serverModels.length
-              ? `：${store.serverModels.slice(0, 3).join('、')}`
-              : ''
-          }`
-        : `连接失败：${store.cloudDetectError || '未知原因'}`,
-    );
-  };
-
-  // 进页面自动检测一次云端模型（有地址才发请求，避免空转）
-  useEffect(() => {
-    if (store.serverUrl.trim() && store.serverModels.length === 0) {
-      store.detectCloudModels();
-    }
-    // 只在挂载时跑一次：后续由「测试连接 / 重新检测」触发
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 地址被改动后自动重新检测（防抖 900ms）：换个服务器不必再手动点按钮
-  useEffect(() => {
-    const url = store.serverUrl.trim();
-    if (!url) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      store.detectCloudModels();
-    }, 900);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.serverUrl]);
-
-  // 从手机里挑一个 .gguf 导入到私有目录
-  const onImportLocalModel = async () => {
-    try {
-      const [f] = await pick({type: [types.allFiles]});
-      if (f?.uri) {
-        await store.importLocalModel(f.uri, f.name ?? undefined);
+    const theme = useTheme();
+    const styles = useMemo(() => createStyles(theme), [theme]);
+    // 液态玻璃风格下按钮 = 半透明玻璃底 + 高光描边（非玻璃风格展开空对象）
+    const glassBtnOutlined = glassButton(theme);
+    const glassBtnFilled = glassButton(theme, 'filled');
+    // 液态玻璃风格开关（顶栏/胶囊等需要按风格分支的地方用）
+    const glassOn = uiStore.themeStyle === 'liquid-glass';
+    // 转场钉顶：整页浮起/下沉时顶栏反向抵消位移、钉在屏幕顶部，
+    // 转场中顶部不再露出壁纸缝（壳外没有 Provider 时为 undefined，行为不变）。
+    const topBarPin = usePinnedTopBarStyle();
+    // 弹窗面板玻璃化（第三版）：玻璃模式下面板本体完全透明，
+    // 玻璃由 SheetBody（GlassSurface）画 —— 半透明底色方案采样源仍是
+    // 近白面板，内部卡片显白、没有折射感（用户截图反馈）。
+    // sheetStyle 类型是 ViewStyle | ViewStyle[]，不接 null → 非玻璃模式给空对象
+    const glassSheet: ViewStyle = glassOn
+      ? {backgroundColor: 'transparent', paddingHorizontal: 0, paddingBottom: 0}
+      : {};
+    // 弹窗内小卡片（芯片 / 模型卡）：白色 tint，与磨砂灰面板拉开层次。
+    // 深色主题下白卡会刺眼，维持默认玻璃色调。
+    const sheetCardTint = theme.dark ? undefined : '#FFFFFF';
+    const sheetCardTintOpacity = theme.dark ? 0.28 : 0.8;
+    const navigation = useNavigation<any>();
+    // 独立 Drawer 路由下走转场淡出返回（与 SubHeader 一致）；
+    // 「更多」Tab 子页路径由 App 注入 onBack（backFromMoreSub），不走路由。
+    const sceneExit = React.useContext(SceneExitContext);
+    const handleBack = React.useCallback(() => {
+      if (onBack) {
+        onBack();
+        return;
       }
-    } catch {
-      // 用户取消选择：不提示
-    }
-  };
+      if (sceneExit) {
+        sceneExit.requestExit(() => navigation.goBack());
+        return;
+      }
+      navigation.goBack();
+    }, [onBack, sceneExit, navigation]);
+    const store = imageGenStore;
+    // 顶部栏要画到系统状态栏底下，必须知道状态栏真实高度
+    const insets = useSafeAreaInsets();
 
-  const onDownloadLocal = async () => {
-    const model = await store.downloadLocalModel(dlUrl);
-    if (model) {
-      setDlUrl('');
-    }
-  };
-
-  // 种子输入：只收数字，留空表示 -1（每次随机），会真的写进请求
-  const onSeedChange = (t: string) => {
-    // SD 服务端的种子是 uint32；超出范围 A1111 会直接拒请求，这里封顶。
-    const SEED_MAX = 4294967295;
-    const digits = t.replace(/[^0-9]/g, '').slice(0, 10);
-    setSeedText(digits);
-    const n = Number(digits);
-    store.setSeed(
-      digits === '' || !Number.isFinite(n) ? -1 : Math.min(n, SEED_MAX),
+    const [probeMsg, setProbeMsg] = useState<string | null>(null);
+    // 参数默认折叠：常用流程只有「填提示词 → 点生成」，
+    // 步数/CFG/种子这些属于进阶调节，需要时再展开
+    const [showParams, setShowParams] = useState(false);
+    const [showServer, setShowServer] = useState(false);
+    const [showModelPicker, setShowModelPicker] = useState(false);
+    // 本机模型下载：直链输入框（下载完成后清空）
+    const [dlUrl, setDlUrl] = useState('');
+    const cloudMode = store.mode === 'cloud';
+    // 种子用输入框，本地存字符串：-1 在界面上显示成空（= 每次随机）
+    const [seedText, setSeedText] = useState(
+      store.seed >= 0 ? String(store.seed) : '',
     );
-  };
 
-  // 打开「可用模型」面板（和左上角模型入口同一套逻辑）
-  const openModelPicker = () => {
-    setShowModelPicker(true);
-    if (cloudMode && store.serverModels.length === 0 && !store.cloudDetecting) {
-      store.detectCloudModels();
-    }
-  };
+    const latest = store.history[0];
+    const previewUri = latest?.uri;
 
-  // 顶栏右侧：运行位置切换（云端 / 本机）。
-  // 选中项用主色（蓝）实心填充 + onPrimary 文字/图标，未选中透明 ——
-  // 一眼看出当前「图在哪算」。竖向由 header 的 alignItems:'center' 居中。
-  const modeToggle = (
-    <View style={styles.modeSwitch}>
-      <TouchableOpacity
-        activeOpacity={0.8}
-        style={[styles.modeChip, cloudMode && styles.modeChipActive]}
-        onPress={() => store.setMode('cloud')}
-        accessibilityRole="button"
-        accessibilityState={{selected: cloudMode}}>
-        <Icon
-          source="cloud-outline"
-          size={18}
-          color={
-            cloudMode ? theme.colors.onPrimary : theme.colors.onSurfaceVariant
-          }
-        />
-        <Text
-          style={[styles.modeChipText, cloudMode && styles.modeChipTextActive]}>
-          云端
-        </Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        activeOpacity={0.8}
-        style={[styles.modeChip, !cloudMode && styles.modeChipActive]}
-        onPress={() => store.setMode('local')}
-        accessibilityRole="button"
-        accessibilityState={{selected: !cloudMode}}>
-        <Icon
-          source="cellphone"
-          size={18}
-          color={
-            !cloudMode ? theme.colors.onPrimary : theme.colors.onSurfaceVariant
-          }
-        />
-        <Text
-          style={[
-            styles.modeChipText,
-            !cloudMode && styles.modeChipTextActive,
-          ]}>
-          本机
-        </Text>
-      </TouchableOpacity>
-    </View>
-  );
+    // 顶部预览框的滚动锚点 + 本机生成进度（由 LocalCpuGen 上报，渲染在预览框下方）
+    const scrollRef = useRef<ScrollView>(null);
+    const [localProg, setLocalProg] = useState<{
+      pct: number | null;
+      stage: string;
+      elapsed: number;
+      sPerIt?: number;
+      etaSec?: number;
+    } | null>(null);
 
-  return (
-    <View style={styles.root}>
-      <KeyboardAvoidingView
-        style={{flex: 1}}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={0}>
-        <ScrollView
-          ref={scrollRef}
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled">
-          {/*
-          顶部栏放在 ScrollView 内部、作为内容第一个子元素 ——
-          和主页完全一致：向上翻页时整条会跟着内容一起滚走，而不是钉在顶部。
-          液态玻璃风格下走真玻璃（页面内可采到壁纸）；其他风格保持半透明实底。
-        */}
+    // ── 历史交互：点击放大预览 / 单删（长按）/ 批量多选删除 ──
+    const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+    const [selMode, setSelMode] = useState(false);
+    const [selIds, setSelIds] = useState<string[]>([]);
+
+    // MNN 官方包是否已下载（异步探测文件系统，结果存 state 供列表显示）。
+    // 下载页与本机页共用一个 store，回到本页时重新探测一次即可反映最新状态。
+    const [mnnDownloaded, setMnnDownloaded] = useState(false);
+    useEffect(() => {
+      let alive = true;
+      const check = () =>
+        store
+          .isMnnModelDownloaded()
+          .then(ok => alive && setMnnDownloaded(ok))
+          .catch(() => alive && setMnnDownloaded(false));
+      check();
+      // 下载进行中时每 1s 复查，结束后停下来（覆盖在本页触发的下载）
+      const timer = store.mnnDownloading ? setInterval(check, 1000) : undefined;
+      return () => {
+        alive = false;
+        if (timer) clearInterval(timer);
+      };
+    }, [store, store.mnnDownloading]);
+
+    const toggleSel = (id: string) => {
+      setSelIds(prev =>
+        prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id],
+      );
+    };
+
+    const confirmDelete = (ids: string[], done: () => void) => {
+      Alert.alert(
+        ids.length > 1
+          ? `彻底删除选中的 ${ids.length} 张图？`
+          : '彻底删除这张图？',
+        '会同时删除手机上的图片文件，不可恢复',
+        [
+          {text: '取消', style: 'cancel'},
+          {
+            text: '删除',
+            style: 'destructive',
+            onPress: () => {
+              void store.deleteHistoryItems(ids);
+              done();
+            },
+          },
+        ],
+      );
+    };
+
+    // 顶部栏底色：规则与主页头部保持一致
+    //   - 开了液态玻璃：半透明浅色（内容从下面透出来）
+    //   - 否则：headerBg（surface 浅灰面）
+    // 顶栏底色统一走 headerTranslucent：玻璃风格下半透明（透出根层壁纸），
+    // 其他风格自动回落实底（零视觉变化）。
+    const headerBackground = headerTranslucent(theme, headerBg(theme));
+
+    const onProbe = async () => {
+      setProbeMsg('正在连接…');
+      // 连上就把可用模型一起拉回来并自动选中 —— 用户不用再点一次「读取」
+      const ok = await store.detectCloudModels();
+      setProbeMsg(
+        ok
+          ? `连接成功，检测到 ${store.serverModels.length} 个可用模型${
+              store.serverModels.length
+                ? `：${store.serverModels.slice(0, 3).join('、')}`
+                : ''
+            }`
+          : `连接失败：${store.cloudDetectError || '未知原因'}`,
+      );
+    };
+
+    // 进页面自动检测一次云端模型（有地址才发请求，避免空转）
+    useEffect(() => {
+      if (store.serverUrl.trim() && store.serverModels.length === 0) {
+        store.detectCloudModels();
+      }
+      // 只在挂载时跑一次：后续由「测试连接 / 重新检测」触发
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // 地址被改动后自动重新检测（防抖 900ms）：换个服务器不必再手动点按钮
+    useEffect(() => {
+      const url = store.serverUrl.trim();
+      if (!url) {
+        return;
+      }
+      const timer = setTimeout(() => {
+        store.detectCloudModels();
+      }, 900);
+      return () => clearTimeout(timer);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [store.serverUrl]);
+
+    // 从手机里挑一个 .gguf 导入到私有目录
+    const onImportLocalModel = async () => {
+      try {
+        const [f] = await pick({type: [types.allFiles]});
+        if (f?.uri) {
+          await store.importLocalModel(f.uri, f.name ?? undefined);
+        }
+      } catch {
+        // 用户取消选择：不提示
+      }
+    };
+
+    const onDownloadLocal = async () => {
+      const model = await store.downloadLocalModel(dlUrl);
+      if (model) {
+        setDlUrl('');
+      }
+    };
+
+    // 种子输入：只收数字，留空表示 -1（每次随机），会真的写进请求
+    const onSeedChange = (t: string) => {
+      // SD 服务端的种子是 uint32；超出范围 A1111 会直接拒请求，这里封顶。
+      const SEED_MAX = 4294967295;
+      const digits = t.replace(/[^0-9]/g, '').slice(0, 10);
+      setSeedText(digits);
+      const n = Number(digits);
+      store.setSeed(
+        digits === '' || !Number.isFinite(n) ? -1 : Math.min(n, SEED_MAX),
+      );
+    };
+
+    // 打开「可用模型」面板（和左上角模型入口同一套逻辑）
+    const openModelPicker = () => {
+      setShowModelPicker(true);
+      if (
+        cloudMode &&
+        store.serverModels.length === 0 &&
+        !store.cloudDetecting
+      ) {
+        store.detectCloudModels();
+      }
+    };
+
+    // 顶栏右侧：运行位置切换（云端 / 本机）。
+    // 选中项用主色（蓝）实心填充 + onPrimary 文字/图标，未选中透明 ——
+    // 一眼看出当前「图在哪算」。竖向由 header 的 alignItems:'center' 居中。
+    const modeToggle = (
+      <View style={styles.modeSwitch}>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={[styles.modeChip, cloudMode && styles.modeChipActive]}
+          onPress={() => store.setMode('cloud')}
+          accessibilityRole="button"
+          accessibilityState={{selected: cloudMode}}>
+          <Icon
+            source="cloud-outline"
+            size={18}
+            color={
+              cloudMode ? theme.colors.onPrimary : theme.colors.onSurfaceVariant
+            }
+          />
+          <Text
+            style={[
+              styles.modeChipText,
+              cloudMode && styles.modeChipTextActive,
+            ]}>
+            云端
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          style={[styles.modeChip, !cloudMode && styles.modeChipActive]}
+          onPress={() => store.setMode('local')}
+          accessibilityRole="button"
+          accessibilityState={{selected: !cloudMode}}>
+          <Icon
+            source="cellphone"
+            size={18}
+            color={
+              !cloudMode
+                ? theme.colors.onPrimary
+                : theme.colors.onSurfaceVariant
+            }
+          />
+          <Text
+            style={[
+              styles.modeChipText,
+              !cloudMode && styles.modeChipTextActive,
+            ]}>
+            本机
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+
+    return (
+      <View style={styles.root}>
+        <KeyboardAvoidingView
+          style={{flex: 1}}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={0}>
+          {/* 2026-12-04：顶栏固定在滚动容器外，不随滚动滚走 */}
           <Reanimated.View style={topBarPin}>
-            {glassOn ? (
+            {/* 2026-11-26：MIUIX 磨砂（实底/半透明）也并入统一静态磨砂顶栏，
+                与主页 / 二级页顶栏同源。此前只有液态玻璃走 GlassSurface，
+                MIUIX 磨砂落到底下裸 View + 半透明白，和卡片不是一个质感。 */}
+            {glassOn || (miuixMaterialMode() && frostedMode()) ? (
               <GlassSurface
-                // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）
-                staticFrost
+                // 顶栏固定不动：静态磨砂（整页壁纸高斯模糊），不逐帧抓屏（分层混合）。
+                // 仅 MIUIX 磨砂传 staticFrost 走统一顶栏材质；液态玻璃保持原
+                // backdrop 玻璃路径，避免误命中 932 行的冻结玻璃分支改观感。
+                staticFrost={miuixMaterialMode() && frostedMode()}
                 backdrop="wallpaper"
                 radii={{
                   tl: 0,
@@ -864,12 +869,11 @@ export const ImageGenScreen: React.FC<ImageGenScreenProps> = observer(
                     height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
                     paddingTop: insets.top,
                     paddingBottom: HEADER_EXTRA,
+                    // 顶栏固定在滚动容器外：归零 marginBottom，避免露壁纸缝
+                    marginBottom: 0,
                   },
                 ]}>
-                <BackButton
-                  onPress={handleBack}
-                  iconSize={HEADER_ICON_SIZE}
-                />
+                <BackButton onPress={handleBack} iconSize={HEADER_ICON_SIZE} />
                 <Text style={styles.headerTitle}>图像生成</Text>
                 <View style={styles.headerSpacer} />
                 {modeToggle}
@@ -882,14 +886,13 @@ export const ImageGenScreen: React.FC<ImageGenScreenProps> = observer(
                     height: HEADER_HEIGHT + insets.top + HEADER_EXTRA,
                     paddingTop: insets.top,
                     paddingBottom: HEADER_EXTRA,
+                    // 顶栏固定在滚动容器外：归零 marginBottom，避免露壁纸缝
+                    marginBottom: 0,
                     // 底色规则与主页头部一致（磨砂/液态玻璃/普通）
                     backgroundColor: headerBackground,
                   },
                 ]}>
-                <BackButton
-                  onPress={handleBack}
-                  iconSize={HEADER_ICON_SIZE}
-                />
+                <BackButton onPress={handleBack} iconSize={HEADER_ICON_SIZE} />
                 <Text style={styles.headerTitle}>图像生成</Text>
                 <View style={styles.headerSpacer} />
                 {modeToggle}
@@ -897,1227 +900,1247 @@ export const ImageGenScreen: React.FC<ImageGenScreenProps> = observer(
             )}
           </Reanimated.View>
 
-          <View style={styles.content}>
-            {/* 1. 模型/参数行（「下拉状态栏」）：玻璃胶囊 */}
-            <View style={styles.toolbar}>
-              {!cloudMode ? (
-                <PillLabel style={styles.toolbarPillRight} radius={21}>
-                  <View style={styles.toolbarRight}>
-                    <Text style={styles.toolbarParam} numberOfLines={1}>
-                      {store.localWidth}×{store.localHeight} ·{' '}
-                      {store.localSteps}步 ·{' '}
-                      {store.localBackend === 'gpu' ? 'GPU' : 'CPU'}
-                    </Text>
-                  </View>
-                </PillLabel>
-              ) : null}
-              <PillLabel
-                style={[
-                  styles.toolbarPill,
-                  ...(cloudMode ? [] : [{marginLeft: 'auto' as const}]),
-                ]}
-                radius={21}>
-                <TouchableOpacity
-                  style={styles.toolbarLeft}
-                  hitSlop={8}
-                  onPress={openModelPicker}>
-                  <Icon
-                    source="menu"
-                    size={22}
-                    color={theme.colors.onSurface}
-                  />
-                  <Text style={styles.toolbarLabel} numberOfLines={1}>
-                    {cloudMode
-                      ? store.modelName || '选择云端模型'
-                      : store.activeLocalModel?.name || '选择本机模型'}
-                  </Text>
-                  <Icon
-                    source="chevron-down"
-                    size={18}
-                    color={theme.colors.onSurfaceVariant}
-                  />
-                </TouchableOpacity>
-              </PillLabel>
-              {cloudMode ? (
-                <PillLabel style={styles.toolbarPillRight} radius={21}>
+          <ScrollView
+            ref={scrollRef}
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled">
+            <View style={styles.content}>
+              {/* 1. 模型/参数行（「下拉状态栏」）：玻璃胶囊 */}
+              <View style={styles.toolbar}>
+                {!cloudMode ? (
+                  <PillLabel style={styles.toolbarPillRight} radius={21}>
+                    <View style={styles.toolbarRight}>
+                      <Text style={styles.toolbarParam} numberOfLines={1}>
+                        {store.localWidth}×{store.localHeight} ·{' '}
+                        {store.localSteps}步 ·{' '}
+                        {store.localBackend === 'gpu' ? 'GPU' : 'CPU'}
+                      </Text>
+                    </View>
+                  </PillLabel>
+                ) : null}
+                <PillLabel
+                  style={[
+                    styles.toolbarPill,
+                    ...(cloudMode ? [] : [{marginLeft: 'auto' as const}]),
+                  ]}
+                  radius={21}>
                   <TouchableOpacity
-                    style={styles.toolbarRight}
-                    onPress={() => setShowParams(s => !s)}
-                    hitSlop={8}>
-                    <Text style={styles.toolbarParam} numberOfLines={1}>
-                      {store.width}×{store.height} · {store.steps}步 · CFG{' '}
-                      {store.guidance}
+                    style={styles.toolbarLeft}
+                    hitSlop={8}
+                    onPress={openModelPicker}>
+                    <Icon
+                      source="menu"
+                      size={22}
+                      color={theme.colors.onSurface}
+                    />
+                    <Text style={styles.toolbarLabel} numberOfLines={1}>
+                      {cloudMode
+                        ? store.modelName || '选择云端模型'
+                        : store.activeLocalModel?.name || '选择本机模型'}
                     </Text>
                     <Icon
-                      source={showParams ? 'chevron-up' : 'chevron-down'}
+                      source="chevron-down"
                       size={18}
-                      color={theme.colors.primary}
+                      color={theme.colors.onSurfaceVariant}
                     />
                   </TouchableOpacity>
                 </PillLabel>
-              ) : null}
-            </View>
-
-            {/* 2. 预览（云端 / 本机共用，始终显示）。本机模式框随出图比例自适应 */}
-            {true ? (
-              <Entrance index={0} screenKey="imagegen">
-                {/* rimOnly：生成图保持清晰，只描一圈玻璃高光边 */}
-                <GlassSurface
-                  rimOnly
-                  style={[
-                    styles.previewWrap,
-                    ...(!cloudMode
-                      ? [{aspectRatio: store.localWidth / store.localHeight}]
-                      : []),
-                  ]}>
-                  <View style={styles.sourceBadge}>
-                    <Icon
-                      source="cloud-outline"
-                      size={12}
-                      color={theme.colors.onSurfaceVariant}
-                    />
-                    <Text style={styles.sourceBadgeText}>
-                      {cloudMode ? '云端' : '本机'}
-                    </Text>
-                  </View>
-                  {previewUri ? (
-                    <Image
-                      source={{uri: previewUri}}
-                      style={styles.preview}
-                      resizeMode="contain"
-                    />
-                  ) : (
-                    <View style={styles.previewEmpty}>
-                      <Text style={styles.previewEmptyTitle}>
-                        还没有生成过图像
+                {cloudMode ? (
+                  <PillLabel style={styles.toolbarPillRight} radius={21}>
+                    <TouchableOpacity
+                      style={styles.toolbarRight}
+                      onPress={() => setShowParams(s => !s)}
+                      hitSlop={8}>
+                      <Text style={styles.toolbarParam} numberOfLines={1}>
+                        {store.width}×{store.height} · {store.steps}步 · CFG{' '}
+                        {store.guidance}
                       </Text>
-                      <Text style={styles.previewEmptyDesc}>
-                        填好提示词和服务地址后点下面的按钮，出图时间取决于电脑/服务器的显卡。
-                      </Text>
-                    </View>
-                  )}
-                  {store.isGenerating ? (
-                    <View style={styles.previewMask}>
-                      <ActivityIndicator color={theme.colors.primary} />
-                      <Text style={styles.previewMaskText}>
-                        {store.status || '正在生成…'}
-                      </Text>
-                    </View>
-                  ) : null}
-                </GlassSurface>
-              </Entrance>
-            ) : null}
-
-            {/* 本机生成进度：紧贴顶部预览框下方，点生成时自动滚到这里 */}
-            {localProg ? (
-              <View style={localCpuStyles.progressWrap}>
-                <ProgressBar
-                  progress={localProg.pct ?? 0}
-                  indeterminate={localProg.pct == null}
-                  color={theme.colors.primary}
-                />
-                <PillLabel style={localCpuStyles.notePill} radius={15}>
-                  <Text
-                    style={[
-                      localCpuStyles.progText,
-                      {color: theme.colors.onSurfaceVariant},
-                    ]}>
-                    {localProg.stage}
-                    {localProg.sPerIt
-                      ? ` · ${localProg.sPerIt.toFixed(1)}s/步`
-                      : ''}
-                    {localProg.etaSec && localProg.etaSec > 0
-                      ? ` · 剩余约 ${fmtDuration(localProg.etaSec)}`
-                      : ''}
-                    {` · 已用 ${fmtDuration(localProg.elapsed)}`}
-                  </Text>
-                </PillLabel>
+                      <Icon
+                        source={showParams ? 'chevron-up' : 'chevron-down'}
+                        size={18}
+                        color={theme.colors.primary}
+                      />
+                    </TouchableOpacity>
+                  </PillLabel>
+                ) : null}
               </View>
-            ) : null}
 
-            {/* 2. 提示词 */}
-            <Entrance index={1} screenKey="imagegen">
-              <SectionLabel title="提示词" style={styles.sectionLabel} />
-              <SurfaceCard paper elevation={0} style={styles.card}>
-                <Card.Content style={styles.cardContent}>
-                  {/* 局部重绘用独立提示词（默认空）；其余模式共用正向提示词 */}
-                  <Text style={styles.inputLabel}>
-                    {!cloudMode && store.localGenMode === 'inpaint'
-                      ? '重绘提示词（留空 = 自动补质量词）'
-                      : '正向提示词'}
-                  </Text>
-                  <GlassTextField
-                    multiline
-                    numberOfLines={3}
-                    value={
-                      !cloudMode && store.localGenMode === 'inpaint'
-                        ? store.inpaintPrompt
-                        : store.positivePrompt
-                    }
-                    onChangeText={v =>
-                      !cloudMode && store.localGenMode === 'inpaint'
-                        ? store.setInpaintPrompt(v)
-                        : store.setPositivePrompt(v)
-                    }
-                    style={styles.promptGlass}
-                    inputStyle={styles.promptInput}
-                    placeholder={
-                      !cloudMode && store.localGenMode === 'inpaint'
-                        ? '描述重画区域想要的内容（如：green grass）；留空自动补质量词'
-                        : '例如：sky, white clouds, ultra-detailed'
-                    }
+              {/* 2. 预览（云端 / 本机共用，始终显示）。本机模式框随出图比例自适应 */}
+              {true ? (
+                <Entrance index={0} screenKey="imagegen">
+                  {/* rimOnly：生成图保持清晰，只描一圈玻璃高光边 */}
+                  <GlassSurface
+                    rimOnly
+                    style={[
+                      styles.previewWrap,
+                      ...(!cloudMode
+                        ? [{aspectRatio: store.localWidth / store.localHeight}]
+                        : []),
+                    ]}>
+                    <View style={styles.sourceBadge}>
+                      <Icon
+                        source="cloud-outline"
+                        size={12}
+                        color={theme.colors.onSurfaceVariant}
+                      />
+                      <Text style={styles.sourceBadgeText}>
+                        {cloudMode ? '云端' : '本机'}
+                      </Text>
+                    </View>
+                    {previewUri ? (
+                      <Image
+                        source={{uri: previewUri}}
+                        style={styles.preview}
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <View style={styles.previewEmpty}>
+                        <Text style={styles.previewEmptyTitle}>
+                          还没有生成过图像
+                        </Text>
+                        <Text style={styles.previewEmptyDesc}>
+                          填好提示词和服务地址后点下面的按钮，出图时间取决于电脑/服务器的显卡。
+                        </Text>
+                      </View>
+                    )}
+                    {store.isGenerating ? (
+                      <View style={styles.previewMask}>
+                        <ActivityIndicator color={theme.colors.primary} />
+                        <Text style={styles.previewMaskText}>
+                          {store.status || '正在生成…'}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </GlassSurface>
+                </Entrance>
+              ) : null}
+
+              {/* 本机生成进度：紧贴顶部预览框下方，点生成时自动滚到这里 */}
+              {localProg ? (
+                <View style={localCpuStyles.progressWrap}>
+                  <ProgressBar
+                    progress={localProg.pct ?? 0}
+                    indeterminate={localProg.pct == null}
+                    color={theme.colors.primary}
                   />
+                  <PillLabel style={localCpuStyles.notePill} radius={15}>
+                    <Text
+                      style={[
+                        localCpuStyles.progText,
+                        {color: theme.colors.onSurfaceVariant},
+                      ]}>
+                      {localProg.stage}
+                      {localProg.sPerIt
+                        ? ` · ${localProg.sPerIt.toFixed(1)}s/步`
+                        : ''}
+                      {localProg.etaSec && localProg.etaSec > 0
+                        ? ` · 剩余约 ${fmtDuration(localProg.etaSec)}`
+                        : ''}
+                      {` · 已用 ${fmtDuration(localProg.elapsed)}`}
+                    </Text>
+                  </PillLabel>
+                </View>
+              ) : null}
 
-                  <Text style={styles.inputLabel}>负向提示词</Text>
-                  <GlassTextField
-                    multiline
-                    numberOfLines={3}
-                    value={store.negativePrompt}
-                    onChangeText={v => store.setNegativePrompt(v)}
-                    style={styles.promptGlass}
-                    inputStyle={styles.promptInput}
-                    placeholder="不想出现的内容"
-                  />
-                </Card.Content>
-              </SurfaceCard>
-            </Entrance>
+              {/* 2. 提示词 */}
+              <Entrance index={1} screenKey="imagegen">
+                <SectionLabel title="提示词" style={styles.sectionLabel} />
+                <SurfaceCard paper elevation={0} style={styles.card}>
+                  <Card.Content style={styles.cardContent}>
+                    {/* 局部重绘用独立提示词（默认空）；其余模式共用正向提示词 */}
+                    <Text style={styles.inputLabel}>
+                      {!cloudMode && store.localGenMode === 'inpaint'
+                        ? '重绘提示词（留空 = 自动补质量词）'
+                        : '正向提示词'}
+                    </Text>
+                    <GlassTextField
+                      multiline
+                      numberOfLines={3}
+                      value={
+                        !cloudMode && store.localGenMode === 'inpaint'
+                          ? store.inpaintPrompt
+                          : store.positivePrompt
+                      }
+                      onChangeText={v =>
+                        !cloudMode && store.localGenMode === 'inpaint'
+                          ? store.setInpaintPrompt(v)
+                          : store.setPositivePrompt(v)
+                      }
+                      style={styles.promptGlass}
+                      inputStyle={styles.promptInput}
+                      placeholder={
+                        !cloudMode && store.localGenMode === 'inpaint'
+                          ? '描述重画区域想要的内容（如：green grass）；留空自动补质量词'
+                          : '例如：sky, white clouds, ultra-detailed'
+                      }
+                    />
 
-            {/* 4. 生成（云端） */}
-            {cloudMode ? (
-              <Entrance index={3} screenKey="imagegen">
-                {store.error ? (
-                  <SurfaceCard
-                    style={styles.errorBox}
-                    tint="#EF4444"
-                    tintOpacity={0.12}>
-                    <Text style={styles.errorText}>{store.error}</Text>
-                    {/*
+                    <Text style={styles.inputLabel}>负向提示词</Text>
+                    <GlassTextField
+                      multiline
+                      numberOfLines={3}
+                      value={store.negativePrompt}
+                      onChangeText={v => store.setNegativePrompt(v)}
+                      style={styles.promptGlass}
+                      inputStyle={styles.promptInput}
+                      placeholder="不想出现的内容"
+                    />
+                  </Card.Content>
+                </SurfaceCard>
+              </Entrance>
+
+              {/* 4. 生成（云端） */}
+              {cloudMode ? (
+                <Entrance index={3} screenKey="imagegen">
+                  {store.error ? (
+                    <SurfaceCard
+                      style={styles.errorBox}
+                      tint="#EF4444"
+                      tintOpacity={0.12}>
+                      <Text style={styles.errorText}>{store.error}</Text>
+                      {/*
                 只有「模型确实已就绪、能正常使用」时才不显示这句提示。
                 未选模型、服务端没有这个权重、还没读到列表 —— 任一情况都会提示。
               */}
-                    {!store.modelReady ? (
-                      <Text style={styles.errorHint}>
-                        请点击
-                        <Text
-                          style={styles.errorHintLink}
-                          onPress={openModelPicker}>
-                          选择云端模型
-                        </Text>
-                        ，或从服务端重新检测。
-                      </Text>
-                    ) : null}
-                  </SurfaceCard>
-                ) : null}
-                <Button
-                  mode="contained"
-                  style={[styles.genBtn, glassBtnFilled]}
-                  textColor={theme.colors.primary}
-                  loading={store.isGenerating}
-                  disabled={store.isGenerating}
-                  onPress={() => store.generate()}>
-                  {store.isGenerating ? '生成中…' : '云端生成图像'}
-                </Button>
-              </Entrance>
-            ) : null}
-
-            {/* 4b. 本机：模型管理（下载 / 导入）+ CPU 出图 */}
-            {!cloudMode ? (
-              <Entrance index={3} screenKey="imagegen">
-                <SectionLabel title="本机模型" style={styles.sectionLabel} />
-                <SurfaceCard paper elevation={0} style={styles.card}>
-                  <Card.Content style={styles.cardContent}>
-                    {/* MNN 官方 SD1.5 包：独立多文件目录，不在 localModels(.gguf) 里。
-                        下载后在这里显示「已就绪」，点一下即切到 MNN 引擎。 */}
-                    {mnnDownloaded ? (
-                      <TouchableOpacity
-                        style={[
-                          styles.localModelRow,
-                          store.localBackend === 'mnn' &&
-                            styles.localModelRowActive,
-                        ]}
-                        onPress={() => {
-                          store.setLocalBackend('mnn');
-                          store.setLocalGenMode('txt2img');
-                        }}
-                        activeOpacity={0.75}>
-                        <Icon
-                          source={
-                            store.localBackend === 'mnn'
-                              ? 'radiobox-marked'
-                              : 'radiobox-blank'
-                          }
-                          size={18}
-                          color={
-                            store.localBackend === 'mnn'
-                              ? theme.colors.primary
-                              : theme.colors.onSurfaceVariant
-                          }
-                        />
-                        <View style={styles.localModelBody}>
-                          <Text style={styles.localModelName} numberOfLines={1}>
-                            MNN SD1.5（OpenCL 官方包）
+                      {!store.modelReady ? (
+                        <Text style={styles.errorHint}>
+                          请点击
+                          <Text
+                            style={styles.errorHintLink}
+                            onPress={openModelPicker}>
+                            选择云端模型
                           </Text>
-                          <Text style={styles.localModelMeta}>
-                            已就绪 · 1.11 GB · MNN 引擎（点此选用）
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    ) : null}
-                    {store.localModels.length === 0 && !mnnDownloaded ? (
-                      <PillLabel style={styles.serverHintPill} radius={15}>
-                        <Text style={styles.serverHint}>
-                          还没有本机模型。SD1.5 的 .gguf 权重约
-                          1GB，下载后才能真正在手机上出图。
+                          ，或从服务端重新检测。
                         </Text>
-                      </PillLabel>
-                    ) : (
-                      store.localModels.map(m => {
-                        const active =
-                          store.localBackend !== 'mnn' &&
-                          store.activeLocalModel?.id === m.id;
-                        return (
-                          <TouchableOpacity
-                            key={m.id}
-                            style={[
-                              styles.localModelRow,
-                              active && styles.localModelRowActive,
-                            ]}
-                            onPress={() => {
-                              // 从 MNN 切回普通模型时，后端要跟着回 gpu，
-                              // 否则还停在 mnn 会用错引擎。
-                              if (store.localBackend === 'mnn') {
-                                store.setLocalBackend('gpu');
-                              }
-                              store.setLocalModel(m.id);
-                            }}
-                            activeOpacity={0.75}>
-                            <Icon
-                              source={
-                                active ? 'radiobox-marked' : 'radiobox-blank'
-                              }
-                              size={18}
-                              color={
-                                active
-                                  ? theme.colors.primary
-                                  : theme.colors.onSurfaceVariant
-                              }
-                            />
-                            <View style={styles.localModelBody}>
-                              <Text
-                                style={styles.localModelName}
-                                numberOfLines={1}>
-                                {m.name}
-                              </Text>
-                              <Text style={styles.localModelMeta}>
-                                {m.sizeBytes
-                                  ? `${(m.sizeBytes / 1024 / 1024 / 1024).toFixed(2)} GB`
-                                  : '大小未知'}{' '}
-                                · 本机
-                              </Text>
-                            </View>
-                            <TouchableOpacity
-                              hitSlop={8}
-                              onPress={() => store.removeLocalModel(m.id)}>
-                              <Icon
-                                source="trash-can-outline"
-                                size={18}
-                                color={theme.colors.onSurfaceVariant}
-                              />
-                            </TouchableOpacity>
-                          </TouchableOpacity>
-                        );
-                      })
-                    )}
-
-                    {/* 一键去「模型」页下载：那边会按本机档位自动选一个
-                        适配的 SD1.5 GGUF（低/中端 Q4_0，高端 Q8_0）。 */}
-                    <Button
-                      mode="text"
-                      style={[styles.jumpBtn, glassBtnFilled]}
-                      textColor={theme.colors.primary}
-                      icon="download"
-                      onPress={() => navigation.navigate(ROUTES.MODELS)}>
-                      去模型页下载（自动适配本机）
-                    </Button>
-
-                    <GlassTextField
-                      label="模型直链（.gguf）"
-                      value={dlUrl}
-                      onChangeText={setDlUrl}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.inputGlass}
-                      inputStyle={styles.inputText}
-                      placeholder="https://…/sd15-q4_0.gguf"
-                    />
-                    <View style={styles.localBtnRow}>
-                      <Button
-                        mode="text"
-                        style={[styles.localBtn, glassBtnOutlined]}
-                        onPress={onImportLocalModel}>
-                        从文件导入
-                      </Button>
-                      <Button
-                        mode="text"
-                        style={[styles.localBtn, glassBtnFilled]}
-                        textColor={theme.colors.primary}
-                        loading={store.downloadingLocal}
-                        disabled={!dlUrl.trim() || store.downloadingLocal}
-                        onPress={onDownloadLocal}>
-                        下载模型
-                      </Button>
-                    </View>
-                    {store.downloadingLocal ? (
-                      <View style={styles.dlProgressWrap}>
-                        <ProgressBar
-                          progress={store.downloadProgress}
-                          indeterminate={store.downloadIndeterminate}
-                          color={theme.colors.primary}
-                        />
-                        <Text style={styles.probeMsg}>
-                          {store.downloadName} ·{' '}
-                          {store.downloadIndeterminate
-                            ? '下载中…（服务器未报告大小）'
-                            : `${Math.round(store.downloadProgress * 100)}%`}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </Card.Content>
-                </SurfaceCard>
-
-                {store.error ? (
-                  <SurfaceCard
-                    style={styles.errorBox}
-                    tint="#EF4444"
-                    tintOpacity={0.12}>
-                    <Text style={styles.errorText}>{store.error}</Text>
-                  </SurfaceCard>
-                ) : null}
-
-                <LocalCpuGen
-                  prompt={store.positivePrompt}
-                  modelPath={store.activeLocalModel?.path}
-                  onStart={() =>
-                    scrollRef.current?.scrollTo({y: 0, animated: true})
-                  }
-                  onProgress={setLocalProg}
-                />
-              </Entrance>
-            ) : null}
-
-            {/* 5. 服务设置（仅云端；可折叠，收起时也能看到当前地址） */}
-            {cloudMode ? (
-              <Entrance index={4} screenKey="imagegen">
-                {/* 折叠标题行：整行垫玻璃胶囊（可点击展开/收起） */}
-                <PillLabel style={styles.collapsePill} radius={22}>
-                  <TouchableOpacity
-                    onPress={() => setShowServer(s => !s)}
-                    activeOpacity={0.7}
-                    style={styles.collapseHeader}>
-                    <View style={styles.collapseLeft}>
-                      <View
-                        style={[styles.collapseBar, styles.collapseBarSmall]}
-                      />
-                      <Text style={styles.collapseTitle}>服务</Text>
-                    </View>
-                    <View style={styles.collapseRight}>
-                      <Text
-                        style={[
-                          styles.collapseSummary,
-                          !store.serverUrl && styles.collapseSummaryWarn,
-                        ]}
-                        numberOfLines={1}>
-                        {store.serverUrl
-                          ? `${store.serverUrl}${
-                              store.serverModels.length > 0
-                                ? ` · ${store.serverModels.length} 个模型`
-                                : ''
-                            }`
-                          : '未设置 · 点这里填写'}
-                      </Text>
-                      <Icon
-                        source={showServer ? 'chevron-up' : 'chevron-down'}
-                        size={20}
-                        color={theme.colors.onSurfaceVariant}
-                      />
-                    </View>
-                  </TouchableOpacity>
-                </PillLabel>
-                {/* 服务模块的说明文字：浮在壁纸上 → 玻璃胶囊 */}
-                <PillLabel style={styles.notePill} radius={15}>
-                  <Text style={styles.serviceNote}>
-                    所有参数都会真的发给服务端；出图时间取决于服务端显卡
-                  </Text>
-                </PillLabel>
-                {showServer ? (
-                  <Entrance index={0} screenKey="imagegen">
-                    <SurfaceCard paper elevation={0} style={styles.card}>
-                      <Card.Content style={styles.cardContent}>
-                        <Text style={styles.inputLabel}>
-                          Stable Diffusion 服务地址
-                        </Text>
-                        <GlassTextField
-                          value={store.serverUrl}
-                          onChangeText={v => store.setServerUrl(v)}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          style={styles.inputGlass}
-                          inputStyle={styles.inputText}
-                          placeholder="http://192.168.1.56:7860"
-                        />
-                        <Text style={styles.serverHint}>
-                          电脑上跑 Automatic1111 / SD.Next / Forge，启动加
-                          --listen --api；手机和电脑同一 Wi-Fi。连不上多半是
-                          Windows 防火墙没放行这个端口。
-                        </Text>
-                        <Button
-                          mode="outlined"
-                          style={[styles.testBtn, glassBtnOutlined]}
-                          onPress={onProbe}>
-                          测试连接
-                        </Button>
-                        {probeMsg ? (
-                          <Text style={styles.probeMsg}>{probeMsg}</Text>
-                        ) : null}
-                      </Card.Content>
+                      ) : null}
                     </SurfaceCard>
-                  </Entrance>
-                ) : null}
-              </Entrance>
-            ) : null}
-
-            {/* 6. 历史（云端 / 本机出图记录，始终显示）。
-                点击 = 放大预览；长按 = 单删；多选 = 批量彻底删除（连文件） */}
-            {true ? (
-              <Entrance index={5} screenKey="imagegen">
-                <View style={styles.historyHeader}>
-                  <SectionLabel
-                    title={
-                      selMode
-                        ? `已选 ${selIds.length} / ${store.history.length}`
-                        : `历史（${store.history.length}）`
-                    }
-                    style={styles.sectionLabel}
-                  />
-                  {store.history.length > 0 ? (
-                    <View style={styles.historyActions}>
-                      {selMode ? (
-                        <>
-                          <PillLabel style={styles.clearPill} radius={12}>
-                            <TouchableOpacity
-                              onPress={() =>
-                                setSelIds(
-                                  selIds.length === store.history.length
-                                    ? []
-                                    : store.history.map(h => h.id),
-                                )
-                              }>
-                              <Text style={styles.clearText}>
-                                {selIds.length === store.history.length
-                                  ? '取消全选'
-                                  : '全选'}
-                              </Text>
-                            </TouchableOpacity>
-                          </PillLabel>
-                          <PillLabel style={styles.clearPill} radius={12}>
-                            <TouchableOpacity
-                              disabled={selIds.length === 0}
-                              onPress={() =>
-                                confirmDelete(selIds, () => setSelIds([]))
-                              }>
-                              <Text
-                                style={[
-                                  styles.clearText,
-                                  selIds.length > 0 && {
-                                    color: theme.colors.error,
-                                  },
-                                ]}>
-                                删除所选
-                                {selIds.length > 0
-                                  ? `（${selIds.length}）`
-                                  : ''}
-                              </Text>
-                            </TouchableOpacity>
-                          </PillLabel>
-                          <PillLabel style={styles.clearPill} radius={12}>
-                            <TouchableOpacity
-                              onPress={() => {
-                                setSelMode(false);
-                                setSelIds([]);
-                              }}>
-                              <Text style={styles.clearText}>取消</Text>
-                            </TouchableOpacity>
-                          </PillLabel>
-                        </>
-                      ) : (
-                        <>
-                          <PillLabel style={styles.clearPill} radius={12}>
-                            <TouchableOpacity onPress={() => setSelMode(true)}>
-                              <Text style={styles.clearText}>多选</Text>
-                            </TouchableOpacity>
-                          </PillLabel>
-                          <PillLabel style={styles.clearPill} radius={12}>
-                            <TouchableOpacity
-                              onPress={() =>
-                                confirmDelete(
-                                  store.history.map(h => h.id),
-                                  () => undefined,
-                                )
-                              }>
-                              <Text style={styles.clearText}>清空</Text>
-                            </TouchableOpacity>
-                          </PillLabel>
-                        </>
-                      )}
-                    </View>
                   ) : null}
-                </View>
-                {store.history.length === 0 ? (
-                  <PillLabel style={styles.emptyHistoryPill} radius={12}>
-                    <Text style={styles.emptyHistory}>
-                      生成过的图会出现在这里
-                    </Text>
-                  </PillLabel>
-                ) : (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.historyStrip}>
-                    {store.history.map((item, idx) => {
-                      const selected = selIds.includes(item.id);
-                      return (
-                        // rimOnly：缩略图保持清晰，只描玻璃边
-                        <GlassSurface
-                          key={item.id}
-                          rimOnly
+                  <Button
+                    mode="contained"
+                    style={[styles.genBtn, glassBtnFilled]}
+                    textColor={theme.colors.primary}
+                    loading={store.isGenerating}
+                    disabled={store.isGenerating}
+                    onPress={() => store.generate()}>
+                    {store.isGenerating ? '生成中…' : '云端生成图像'}
+                  </Button>
+                </Entrance>
+              ) : null}
+
+              {/* 4b. 本机：模型管理（下载 / 导入）+ CPU 出图 */}
+              {!cloudMode ? (
+                <Entrance index={3} screenKey="imagegen">
+                  <SectionLabel title="本机模型" style={styles.sectionLabel} />
+                  <SurfaceCard paper elevation={0} style={styles.card}>
+                    <Card.Content style={styles.cardContent}>
+                      {/* MNN 官方 SD1.5 包：独立多文件目录，不在 localModels(.gguf) 里。
+                        下载后在这里显示「已就绪」，点一下即切到 MNN 引擎。 */}
+                      {mnnDownloaded ? (
+                        <TouchableOpacity
                           style={[
-                            styles.thumbWrap,
-                            selMode && selected && styles.thumbSelected,
-                          ]}>
-                          <TouchableOpacity
-                            activeOpacity={0.8}
-                            onPress={() => {
-                              if (selMode) {
-                                toggleSel(item.id);
-                              } else {
-                                setPreviewIdx(idx);
-                              }
-                            }}
-                            onLongPress={() =>
-                              confirmDelete([item.id], () => undefined)
-                            }>
-                            <Image
-                              source={{uri: item.uri}}
-                              style={styles.thumb}
-                              resizeMode="cover"
-                            />
-                          </TouchableOpacity>
-                          {selMode ? (
-                            <View
-                              style={[
-                                styles.selBadge,
-                                selected && styles.selBadgeOn,
-                              ]}>
-                              {selected ? (
-                                <Icon
-                                  source="check"
-                                  size={13}
-                                  color={theme.colors.onPrimary}
-                                />
-                              ) : null}
-                            </View>
-                          ) : null}
-                          <Text style={styles.thumbMeta} numberOfLines={1}>
-                            {item.width}×{item.height} · {item.steps}步
+                            styles.localModelRow,
+                            store.localBackend === 'mnn' &&
+                              styles.localModelRowActive,
+                          ]}
+                          onPress={() => {
+                            store.setLocalBackend('mnn');
+                            store.setLocalGenMode('txt2img');
+                          }}
+                          activeOpacity={0.75}>
+                          <Icon
+                            source={
+                              store.localBackend === 'mnn'
+                                ? 'radiobox-marked'
+                                : 'radiobox-blank'
+                            }
+                            size={18}
+                            color={
+                              store.localBackend === 'mnn'
+                                ? theme.colors.primary
+                                : theme.colors.onSurfaceVariant
+                            }
+                          />
+                          <View style={styles.localModelBody}>
+                            <Text
+                              style={styles.localModelName}
+                              numberOfLines={1}>
+                              MNN SD1.5（OpenCL 官方包）
+                            </Text>
+                            <Text style={styles.localModelMeta}>
+                              已就绪 · 1.11 GB · MNN 引擎（点此选用）
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ) : null}
+                      {store.localModels.length === 0 && !mnnDownloaded ? (
+                        <PillLabel style={styles.serverHintPill} radius={15}>
+                          <Text style={styles.serverHint}>
+                            还没有本机模型。SD1.5 的 .gguf 权重约
+                            1GB，下载后才能真正在手机上出图。
                           </Text>
-                        </GlassSurface>
-                      );
-                    })}
-                  </ScrollView>
-                )}
-              </Entrance>
-            ) : null}
+                        </PillLabel>
+                      ) : (
+                        store.localModels.map(m => {
+                          const active =
+                            store.localBackend !== 'mnn' &&
+                            store.activeLocalModel?.id === m.id;
+                          return (
+                            <TouchableOpacity
+                              key={m.id}
+                              style={[
+                                styles.localModelRow,
+                                active && styles.localModelRowActive,
+                              ]}
+                              onPress={() => {
+                                // 从 MNN 切回普通模型时，后端要跟着回 gpu，
+                                // 否则还停在 mnn 会用错引擎。
+                                if (store.localBackend === 'mnn') {
+                                  store.setLocalBackend('gpu');
+                                }
+                                store.setLocalModel(m.id);
+                              }}
+                              activeOpacity={0.75}>
+                              <Icon
+                                source={
+                                  active ? 'radiobox-marked' : 'radiobox-blank'
+                                }
+                                size={18}
+                                color={
+                                  active
+                                    ? theme.colors.primary
+                                    : theme.colors.onSurfaceVariant
+                                }
+                              />
+                              <View style={styles.localModelBody}>
+                                <Text
+                                  style={styles.localModelName}
+                                  numberOfLines={1}>
+                                  {m.name}
+                                </Text>
+                                <Text style={styles.localModelMeta}>
+                                  {m.sizeBytes
+                                    ? `${(m.sizeBytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+                                    : '大小未知'}{' '}
+                                  · 本机
+                                </Text>
+                              </View>
+                              <TouchableOpacity
+                                hitSlop={8}
+                                onPress={() => store.removeLocalModel(m.id)}>
+                                <Icon
+                                  source="trash-can-outline"
+                                  size={18}
+                                  color={theme.colors.onSurfaceVariant}
+                                />
+                              </TouchableOpacity>
+                            </TouchableOpacity>
+                          );
+                        })
+                      )}
 
-            {/* 全屏放大预览（点击历史缩略图打开，可左右滑动） */}
-            <ImageView
-              images={store.history.map(h => ({uri: h.uri}))}
-              imageIndex={previewIdx ?? 0}
-              visible={previewIdx != null}
-              onRequestClose={() => setPreviewIdx(null)}
-            />
+                      {/* 一键去「模型」页下载：那边会按本机档位自动选一个
+                        适配的 SD1.5 GGUF（低/中端 Q4_0，高端 Q8_0）。 */}
+                      <Button
+                        mode="text"
+                        style={[styles.jumpBtn, glassBtnFilled]}
+                        textColor={theme.colors.primary}
+                        icon="download"
+                        onPress={() => navigation.navigate(ROUTES.MODELS)}>
+                        去模型页下载（自动适配本机）
+                      </Button>
 
-            <View style={{height: 40}} />
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-
-      {/* 参数设置弹窗 */}
-      <AnimatedSheet
-        visible={showParams}
-        onClose={() => setShowParams(false)}
-        inPage
-        sheetStyle={[styles.modalSheet, glassSheet]}>
-        <SheetGlass>
-          {/* 内容可滚动，整块面板高度封顶在屏幕中线略上一点。
-            KeyboardAwareScrollView：聚焦种子输入框时自动滚到可见区
-            （配合 AnimatedSheet 的键盘 marginBottom 避让） */}
-          <KeyboardAwareScrollView
-            style={styles.modalScrollView}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.modalScroll}>
-            <SectionLabel title="采样器" style={styles.modalSectionLabel} />
-            <View style={styles.chipWrap}>
-              {SAMPLERS.map(s => {
-                const active = store.sampler === s;
-                return (
-                  <SurfaceCard
-                    key={s}
-                    onPress={() => store.setSampler(s)}
-                    flatMaterial
-                    tint={
-                      active
-                        ? theme.colors.secondary
-                        : theme.colors.surfaceVariant
-                    }
-                    tintOpacity={
-                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
-                    }
-                    rimWidth={1.6}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}>
-                      {s}
-                    </Text>
-                  </SurfaceCard>
-                );
-              })}
-            </View>
-
-            <SectionLabel title="调度器" style={styles.modalSectionLabel} />
-            <View style={styles.chipWrap}>
-              {SCHEDULERS.map(s => {
-                const active = store.scheduler === s;
-                return (
-                  <SurfaceCard
-                    key={s}
-                    onPress={() => store.setScheduler(s)}
-                    flatMaterial
-                    tint={
-                      active
-                        ? theme.colors.secondary
-                        : theme.colors.surfaceVariant
-                    }
-                    tintOpacity={
-                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
-                    }
-                    rimWidth={1.6}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}>
-                      {s}
-                    </Text>
-                  </SurfaceCard>
-                );
-              })}
-            </View>
-
-            <SectionLabel title="参数" style={styles.modalSectionLabel} />
-            <SliderRow
-              label="采样步数"
-              value={store.steps}
-              min={1}
-              max={50}
-              step={1}
-              onValue={v => store.setSteps(Math.round(v))}
-              stepText="越高越细，也越慢"
-              styles={styles}
-            />
-            <SliderRow
-              label="引导强度 CFG"
-              value={store.guidance}
-              min={1}
-              max={20}
-              step={0.5}
-              onValue={v => store.setGuidance(v)}
-              stepText="越高越贴提示词"
-              styles={styles}
-            />
-            <SliderRow
-              label="宽度"
-              value={store.width}
-              min={256}
-              max={1024}
-              step={64}
-              onValue={v => store.setSize(Math.round(v), store.height)}
-              stepText="64 的倍数"
-              styles={styles}
-            />
-            <SliderRow
-              label="高度"
-              value={store.height}
-              min={256}
-              max={1024}
-              step={64}
-              onValue={v => store.setSize(store.width, Math.round(v))}
-              stepText="64 的倍数"
-              styles={styles}
-            />
-
-            <SectionLabel title="Runtime" style={styles.modalSectionLabel} />
-            <View style={styles.chipWrap}>
-              {RUNTIMES.map(r => {
-                const active = store.runtime === r;
-                return (
-                  <SurfaceCard
-                    key={r}
-                    onPress={() => store.setRuntime(r)}
-                    flatMaterial
-                    tint={
-                      active
-                        ? theme.colors.secondary
-                        : theme.colors.surfaceVariant
-                    }
-                    tintOpacity={
-                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
-                    }
-                    rimWidth={1.6}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}>
-                      {r}
-                    </Text>
-                  </SurfaceCard>
-                );
-              })}
-            </View>
-
-            <SliderRow
-              label="批量张数"
-              value={store.batchSize}
-              min={1}
-              max={8}
-              step={1}
-              onValue={v => store.setBatchSize(Math.round(v))}
-              styles={styles}
-            />
-
-            <SectionLabel title="高清修复" style={styles.modalSectionLabel} />
-            <View style={styles.chipWrap}>
-              {[false, true].map(v => {
-                const active = store.hiresFix === v;
-                return (
-                  <SurfaceCard
-                    key={String(v)}
-                    onPress={() => store.setHiresFix(v)}
-                    flatMaterial
-                    tint={
-                      active
-                        ? theme.colors.secondary
-                        : theme.colors.surfaceVariant
-                    }
-                    tintOpacity={
-                      glassOn ? (active ? 1 : 0.3) : (active ? 0.42 : 0.72)
-                    }
-                    rimWidth={1.6}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        active && styles.chipTextActive,
-                      ]}>
-                      {v ? '开' : '关'}
-                    </Text>
-                  </SurfaceCard>
-                );
-              })}
-            </View>
-            {/* 去噪强度：打开高清修复后才真正参与计算 */}
-            <SliderRow
-              label="Denoise 去噪强度"
-              value={store.denoise}
-              min={0}
-              max={1}
-              step={0.05}
-              onValue={v => store.setDenoise(v)}
-              stepText={`配合高清修复使用（放大 ${store.hiresScale}×）`}
-              styles={styles}
-            />
-            <SliderRow
-              label="放大倍数"
-              value={store.hiresScale}
-              min={1}
-              max={2}
-              step={0.05}
-              onValue={v => store.setHiresScale(v)}
-              stepText="高清修复的放大比例"
-              styles={styles}
-            />
-
-            <SectionLabel
-              title="随机种子（可选）"
-              style={styles.modalSectionLabel}
-            />
-            <GlassTextField
-              value={seedText}
-              onChangeText={onSeedChange}
-              keyboardType="number-pad"
-              tint={dialogGlassTint(theme)}
-              style={styles.seedGlass}
-              inputStyle={styles.seedText}
-              placeholder="留空 = 每次随机"
-            />
-          </KeyboardAwareScrollView>
-
-          {/* 页脚：恢复默认参数 / 确定 */}
-          <View style={styles.modalFooter}>
-            <PillLabel
-              style={styles.footerPill}
-              radius={15}
-              rimWidth={1.4}
-              tintOpacity={0.6}>
-              <TouchableOpacity
-                style={styles.footerBtn}
-                onPress={() => {
-                  store.resetParams();
-                  setSeedText('');
-                }}>
-                <Icon source="restore" size={16} color={theme.colors.error} />
-                <Text style={styles.footerReset}>恢复默认参数</Text>
-              </TouchableOpacity>
-            </PillLabel>
-            <PillLabel
-              style={styles.footerPill}
-              radius={15}
-              rimWidth={1.4}
-              tintOpacity={0.6}>
-              <TouchableOpacity
-                style={styles.footerBtn}
-                onPress={() => setShowParams(false)}>
-                <Text style={styles.footerConfirm}>确定</Text>
-              </TouchableOpacity>
-            </PillLabel>
-          </View>
-        </SheetGlass>
-      </AnimatedSheet>
-
-      {/* 模型选择弹窗 */}
-      <AnimatedSheet
-        visible={showModelPicker}
-        onClose={() => setShowModelPicker(false)}
-        inPage
-        sheetStyle={[styles.modalSheet, glassSheet]}>
-        <SheetGlass>
-          <View style={styles.modelTitleRow}>
-            <PillLabel style={styles.modalTitlePill} radius={20} rimWidth={1.4}>
-              <Text style={styles.modalTitle}>选择模型</Text>
-            </PillLabel>
-            <TouchableOpacity
-              hitSlop={8}
-              disabled={store.cloudDetecting}
-              onPress={() => store.detectCloudModels()}>
-              <PillLabel style={styles.refreshPill} radius={12} rimWidth={1.4}>
-                <Text style={styles.modelRefresh}>
-                  {store.cloudDetecting ? '检测中…' : '重新检测云端'}
-                </Text>
-              </PillLabel>
-            </TouchableOpacity>
-          </View>
-          <ScrollView
-            style={styles.modalScrollView}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.modalScroll}>
-            {/* ── 云端：服务端真实存在的 checkpoint ── */}
-            <View style={styles.modelSectionHead}>
-              <Icon
-                source="cloud-outline"
-                size={16}
-                color={theme.colors.primary}
-              />
-              <Text style={styles.modelSectionTitle}>云端 · 电脑/服务器</Text>
-              <Text style={styles.modelSectionCount}>
-                {store.serverModels.length}
-              </Text>
-            </View>
-            {store.serverModels.length === 0 ? (
-              <Text style={styles.modelSectionHint}>
-                {store.cloudDetecting
-                  ? '正在自动检测可用模型…'
-                  : store.cloudDetectError
-                    ? `未连上服务端：${store.cloudDetectError}`
-                    : '填好服务地址后会自动检测服务端已装的模型'}
-              </Text>
-            ) : (
-              store.serverModels.map(name => {
-                const active = cloudMode && store.modelName === name;
-                return (
-                  <SurfaceCard
-                    key={`cloud-${name}`}
-                    activeOpacity={0.75}
-                    onPress={() => {
-                      store.setModel(name);
-                      store.setMode('cloud');
-                    }}
-                    tint={sheetCardTint}
-                    tintOpacity={sheetCardTintOpacity}
-                    rimWidth={1.6}
-                    style={[
-                      styles.modelCard,
-                      active && styles.modelCardActive,
-                    ]}>
-                    <View style={styles.modelCardMain}>
-                      <View style={styles.modelNameRow}>
-                        <Text style={styles.modelName} numberOfLines={1}>
-                          {name}
-                        </Text>
-                        <View style={styles.modelTag}>
-                          <Text style={styles.modelTagText}>云端</Text>
-                        </View>
+                      <GlassTextField
+                        label="模型直链（.gguf）"
+                        value={dlUrl}
+                        onChangeText={setDlUrl}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={styles.inputGlass}
+                        inputStyle={styles.inputText}
+                        placeholder="https://…/sd15-q4_0.gguf"
+                      />
+                      <View style={styles.localBtnRow}>
+                        <Button
+                          mode="text"
+                          style={[styles.localBtn, glassBtnOutlined]}
+                          onPress={onImportLocalModel}>
+                          从文件导入
+                        </Button>
+                        <Button
+                          mode="text"
+                          style={[styles.localBtn, glassBtnFilled]}
+                          textColor={theme.colors.primary}
+                          loading={store.downloadingLocal}
+                          disabled={!dlUrl.trim() || store.downloadingLocal}
+                          onPress={onDownloadLocal}>
+                          下载模型
+                        </Button>
                       </View>
-                      <Text style={styles.modelDesc}>
-                        服务端已安装的 checkpoint
-                      </Text>
-                    </View>
-                    {active ? (
-                      <View
-                        style={[
-                          styles.modelStatePill,
-                          styles.modelStatePillActive,
-                        ]}>
+                      {store.downloadingLocal ? (
+                        <View style={styles.dlProgressWrap}>
+                          <ProgressBar
+                            progress={store.downloadProgress}
+                            indeterminate={store.downloadIndeterminate}
+                            color={theme.colors.primary}
+                          />
+                          <Text style={styles.probeMsg}>
+                            {store.downloadName} ·{' '}
+                            {store.downloadIndeterminate
+                              ? '下载中…（服务器未报告大小）'
+                              : `${Math.round(store.downloadProgress * 100)}%`}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </Card.Content>
+                  </SurfaceCard>
+
+                  {store.error ? (
+                    <SurfaceCard
+                      style={styles.errorBox}
+                      tint="#EF4444"
+                      tintOpacity={0.12}>
+                      <Text style={styles.errorText}>{store.error}</Text>
+                    </SurfaceCard>
+                  ) : null}
+
+                  <LocalCpuGen
+                    prompt={store.positivePrompt}
+                    modelPath={store.activeLocalModel?.path}
+                    onStart={() =>
+                      scrollRef.current?.scrollTo({y: 0, animated: true})
+                    }
+                    onProgress={setLocalProg}
+                  />
+                </Entrance>
+              ) : null}
+
+              {/* 5. 服务设置（仅云端；可折叠，收起时也能看到当前地址） */}
+              {cloudMode ? (
+                <Entrance index={4} screenKey="imagegen">
+                  {/* 折叠标题行：整行垫玻璃胶囊（可点击展开/收起） */}
+                  <PillLabel style={styles.collapsePill} radius={22}>
+                    <TouchableOpacity
+                      onPress={() => setShowServer(s => !s)}
+                      activeOpacity={0.7}
+                      style={styles.collapseHeader}>
+                      <View style={styles.collapseLeft}>
+                        <View
+                          style={[styles.collapseBar, styles.collapseBarSmall]}
+                        />
+                        <Text style={styles.collapseTitle}>服务</Text>
+                      </View>
+                      <View style={styles.collapseRight}>
                         <Text
                           style={[
-                            styles.modelStatePillText,
-                            styles.modelStatePillActiveText,
-                          ]}>
-                          使用中
+                            styles.collapseSummary,
+                            !store.serverUrl && styles.collapseSummaryWarn,
+                          ]}
+                          numberOfLines={1}>
+                          {store.serverUrl
+                            ? `${store.serverUrl}${
+                                store.serverModels.length > 0
+                                  ? ` · ${store.serverModels.length} 个模型`
+                                  : ''
+                              }`
+                            : '未设置 · 点这里填写'}
                         </Text>
-                      </View>
-                    ) : null}
-                  </SurfaceCard>
-                );
-              })
-            )}
-
-            {/* ── 本机：下载/导入到手机的权重 ── */}
-            <View style={[styles.modelSectionHead, styles.modelSectionHeadGap]}>
-              <Icon source="cellphone" size={16} color={theme.colors.primary} />
-              <Text style={styles.modelSectionTitle}>本机 · 手机</Text>
-              <Text style={styles.modelSectionCount}>
-                {store.localModels.length + (mnnDownloaded ? 1 : 0)}
-              </Text>
-            </View>
-            {mnnDownloaded ? (
-              <SurfaceCard
-                activeOpacity={0.75}
-                onPress={() => {
-                  store.setLocalBackend('mnn');
-                  store.setLocalGenMode('txt2img');
-                  store.setMode('local');
-                }}
-                tint={sheetCardTint}
-                tintOpacity={sheetCardTintOpacity}
-                rimWidth={1.6}
-                style={[
-                  styles.modelCard,
-                  !cloudMode && store.localBackend === 'mnn' &&
-                    styles.modelCardActive,
-                ]}>
-                <View style={styles.modelCardMain}>
-                  <View style={styles.modelNameRow}>
-                    <Text style={styles.modelName} numberOfLines={1}>
-                      MNN SD1.5（OpenCL 官方包）
-                    </Text>
-                    <View style={styles.modelTag}>
-                      <Text style={styles.modelTagText}>MNN</Text>
-                    </View>
-                  </View>
-                  <View style={styles.modelMetaRow}>
-                    <Icon
-                      source="check-circle"
-                      size={13}
-                      color={theme.colors.primary}
-                    />
-                    <Text style={styles.modelMeta}>
-                      已就绪 · 点此用 MNN 引擎出图
-                    </Text>
-                  </View>
-                </View>
-              </SurfaceCard>
-            ) : null}
-            {store.localModels.length === 0 && !mnnDownloaded ? (
-              <Text style={styles.modelSectionHint}>
-                还没有本机模型。填下面的直链下载一个 .gguf，或从手机里导入。
-              </Text>
-            ) : (
-              store.localModels.map(m => {
-                const active =
-                  !cloudMode &&
-                  store.localBackend !== 'mnn' &&
-                  store.activeLocalModel?.id === m.id;
-                return (
-                  <SurfaceCard
-                    key={`local-${m.id}`}
-                    activeOpacity={0.75}
-                    onPress={() => {
-                      if (store.localBackend === 'mnn') {
-                        store.setLocalBackend('gpu');
-                      }
-                      store.setLocalModel(m.id);
-                      store.setMode('local');
-                    }}
-                    tint={sheetCardTint}
-                    tintOpacity={sheetCardTintOpacity}
-                    rimWidth={1.6}
-                    style={[
-                      styles.modelCard,
-                      active && styles.modelCardActive,
-                    ]}>
-                    <View style={styles.modelCardMain}>
-                      <View style={styles.modelNameRow}>
-                        <Text style={styles.modelName} numberOfLines={1}>
-                          {m.name}
-                        </Text>
-                        <View style={styles.modelTag}>
-                          <Text style={styles.modelTagText}>本机</Text>
-                        </View>
-                      </View>
-                      <View style={styles.modelMetaRow}>
                         <Icon
-                          source="database"
-                          size={13}
+                          source={showServer ? 'chevron-up' : 'chevron-down'}
+                          size={20}
                           color={theme.colors.onSurfaceVariant}
                         />
-                        <Text style={styles.modelMeta}>
-                          {m.sizeBytes
-                            ? `${(m.sizeBytes / 1024 / 1024 / 1024).toFixed(2)}GB`
-                            : '大小未知'}
-                        </Text>
                       </View>
-                    </View>
-                    {active ? (
-                      <View
-                        style={[
-                          styles.modelStatePill,
-                          styles.modelStatePillActive,
-                        ]}>
-                        <Text
-                          style={[
-                            styles.modelStatePillText,
-                            styles.modelStatePillActiveText,
-                          ]}>
-                          使用中
-                        </Text>
+                    </TouchableOpacity>
+                  </PillLabel>
+                  {/* 服务模块的说明文字：浮在壁纸上 → 玻璃胶囊 */}
+                  <PillLabel style={styles.notePill} radius={15}>
+                    <Text style={styles.serviceNote}>
+                      所有参数都会真的发给服务端；出图时间取决于服务端显卡
+                    </Text>
+                  </PillLabel>
+                  {showServer ? (
+                    <Entrance index={0} screenKey="imagegen">
+                      <SurfaceCard paper elevation={0} style={styles.card}>
+                        <Card.Content style={styles.cardContent}>
+                          <Text style={styles.inputLabel}>
+                            Stable Diffusion 服务地址
+                          </Text>
+                          <GlassTextField
+                            value={store.serverUrl}
+                            onChangeText={v => store.setServerUrl(v)}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            style={styles.inputGlass}
+                            inputStyle={styles.inputText}
+                            placeholder="http://192.168.1.56:7860"
+                          />
+                          <Text style={styles.serverHint}>
+                            电脑上跑 Automatic1111 / SD.Next / Forge，启动加
+                            --listen --api；手机和电脑同一 Wi-Fi。连不上多半是
+                            Windows 防火墙没放行这个端口。
+                          </Text>
+                          <Button
+                            mode="outlined"
+                            style={[styles.testBtn, glassBtnOutlined]}
+                            onPress={onProbe}>
+                            测试连接
+                          </Button>
+                          {probeMsg ? (
+                            <Text style={styles.probeMsg}>{probeMsg}</Text>
+                          ) : null}
+                        </Card.Content>
+                      </SurfaceCard>
+                    </Entrance>
+                  ) : null}
+                </Entrance>
+              ) : null}
+
+              {/* 6. 历史（云端 / 本机出图记录，始终显示）。
+                点击 = 放大预览；长按 = 单删；多选 = 批量彻底删除（连文件） */}
+              {true ? (
+                <Entrance index={5} screenKey="imagegen">
+                  <View style={styles.historyHeader}>
+                    <SectionLabel
+                      title={
+                        selMode
+                          ? `已选 ${selIds.length} / ${store.history.length}`
+                          : `历史（${store.history.length}）`
+                      }
+                      style={styles.sectionLabel}
+                    />
+                    {store.history.length > 0 ? (
+                      <View style={styles.historyActions}>
+                        {selMode ? (
+                          <>
+                            <PillLabel style={styles.clearPill} radius={12}>
+                              <TouchableOpacity
+                                onPress={() =>
+                                  setSelIds(
+                                    selIds.length === store.history.length
+                                      ? []
+                                      : store.history.map(h => h.id),
+                                  )
+                                }>
+                                <Text style={styles.clearText}>
+                                  {selIds.length === store.history.length
+                                    ? '取消全选'
+                                    : '全选'}
+                                </Text>
+                              </TouchableOpacity>
+                            </PillLabel>
+                            <PillLabel style={styles.clearPill} radius={12}>
+                              <TouchableOpacity
+                                disabled={selIds.length === 0}
+                                onPress={() =>
+                                  confirmDelete(selIds, () => setSelIds([]))
+                                }>
+                                <Text
+                                  style={[
+                                    styles.clearText,
+                                    selIds.length > 0 && {
+                                      color: theme.colors.error,
+                                    },
+                                  ]}>
+                                  删除所选
+                                  {selIds.length > 0
+                                    ? `（${selIds.length}）`
+                                    : ''}
+                                </Text>
+                              </TouchableOpacity>
+                            </PillLabel>
+                            <PillLabel style={styles.clearPill} radius={12}>
+                              <TouchableOpacity
+                                onPress={() => {
+                                  setSelMode(false);
+                                  setSelIds([]);
+                                }}>
+                                <Text style={styles.clearText}>取消</Text>
+                              </TouchableOpacity>
+                            </PillLabel>
+                          </>
+                        ) : (
+                          <>
+                            <PillLabel style={styles.clearPill} radius={12}>
+                              <TouchableOpacity
+                                onPress={() => setSelMode(true)}>
+                                <Text style={styles.clearText}>多选</Text>
+                              </TouchableOpacity>
+                            </PillLabel>
+                            <PillLabel style={styles.clearPill} radius={12}>
+                              <TouchableOpacity
+                                onPress={() =>
+                                  confirmDelete(
+                                    store.history.map(h => h.id),
+                                    () => undefined,
+                                  )
+                                }>
+                                <Text style={styles.clearText}>清空</Text>
+                              </TouchableOpacity>
+                            </PillLabel>
+                          </>
+                        )}
                       </View>
                     ) : null}
-                  </SurfaceCard>
-                );
-              })
-            )}
+                  </View>
+                  {store.history.length === 0 ? (
+                    <PillLabel style={styles.emptyHistoryPill} radius={12}>
+                      <Text style={styles.emptyHistory}>
+                        生成过的图会出现在这里
+                      </Text>
+                    </PillLabel>
+                  ) : (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.historyStrip}>
+                      {store.history.map((item, idx) => {
+                        const selected = selIds.includes(item.id);
+                        return (
+                          // rimOnly：缩略图保持清晰，只描玻璃边
+                          <GlassSurface
+                            key={item.id}
+                            rimOnly
+                            style={[
+                              styles.thumbWrap,
+                              selMode && selected && styles.thumbSelected,
+                            ]}>
+                            <TouchableOpacity
+                              activeOpacity={0.8}
+                              onPress={() => {
+                                if (selMode) {
+                                  toggleSel(item.id);
+                                } else {
+                                  setPreviewIdx(idx);
+                                }
+                              }}
+                              onLongPress={() =>
+                                confirmDelete([item.id], () => undefined)
+                              }>
+                              <Image
+                                source={{uri: item.uri}}
+                                style={styles.thumb}
+                                resizeMode="cover"
+                              />
+                            </TouchableOpacity>
+                            {selMode ? (
+                              <View
+                                style={[
+                                  styles.selBadge,
+                                  selected && styles.selBadgeOn,
+                                ]}>
+                                {selected ? (
+                                  <Icon
+                                    source="check"
+                                    size={13}
+                                    color={theme.colors.onPrimary}
+                                  />
+                                ) : null}
+                              </View>
+                            ) : null}
+                            <Text style={styles.thumbMeta} numberOfLines={1}>
+                              {item.width}×{item.height} · {item.steps}步
+                            </Text>
+                          </GlassSurface>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </Entrance>
+              ) : null}
 
-            {/* 本机模型下载 / 导入：选模型时就能直接补权重，不用先跳去本机页 */}
-            <GlassTextField
-              label="本机模型直链（.gguf）"
-              value={dlUrl}
-              onChangeText={setDlUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.inputGlass}
-              inputStyle={styles.inputText}
-              placeholder="https://…/sd15-q4_0.gguf"
-            />
-            <View style={styles.localBtnRow}>
-              <Button
-                mode="outlined"
-                style={[styles.localBtn, glassBtnOutlined]}
-                onPress={onImportLocalModel}>
-                从文件导入
-              </Button>
-              <Button
-                mode="contained"
-                style={[styles.localBtn, glassBtnFilled]}
-                textColor={theme.colors.primary}
-                loading={store.downloadingLocal}
-                disabled={!dlUrl.trim() || store.downloadingLocal}
-                onPress={onDownloadLocal}>
-                下载到本机
-              </Button>
+              {/* 全屏放大预览（点击历史缩略图打开，可左右滑动） */}
+              <ImageView
+                images={store.history.map(h => ({uri: h.uri}))}
+                imageIndex={previewIdx ?? 0}
+                visible={previewIdx != null}
+                onRequestClose={() => setPreviewIdx(null)}
+              />
+
+              <View style={{height: 40}} />
             </View>
-            {store.downloadingLocal ? (
-              <View style={styles.dlProgressWrap}>
-                <ProgressBar
-                  progress={store.downloadProgress}
-                  indeterminate={store.downloadIndeterminate}
+          </ScrollView>
+        </KeyboardAvoidingView>
+
+        {/* 参数设置弹窗 */}
+        <AnimatedSheet
+          visible={showParams}
+          onClose={() => setShowParams(false)}
+          inPage
+          sheetStyle={[styles.modalSheet, glassSheet]}>
+          <SheetGlass>
+            {/* 内容可滚动，整块面板高度封顶在屏幕中线略上一点。
+            KeyboardAwareScrollView：聚焦种子输入框时自动滚到可见区
+            （配合 AnimatedSheet 的键盘 marginBottom 避让） */}
+            <KeyboardAwareScrollView
+              style={styles.modalScrollView}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScroll}>
+              <SectionLabel title="采样器" style={styles.modalSectionLabel} />
+              <View style={styles.chipWrap}>
+                {SAMPLERS.map(s => {
+                  const active = store.sampler === s;
+                  return (
+                    <SurfaceCard
+                      key={s}
+                      onPress={() => store.setSampler(s)}
+                      flatMaterial
+                      tint={
+                        active
+                          ? theme.colors.secondary
+                          : theme.colors.surfaceVariant
+                      }
+                      tintOpacity={
+                        glassOn ? (active ? 1 : 0.3) : active ? 0.42 : 0.72
+                      }
+                      rimWidth={1.6}
+                      style={[styles.chip, active && styles.chipActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}>
+                        {s}
+                      </Text>
+                    </SurfaceCard>
+                  );
+                })}
+              </View>
+
+              <SectionLabel title="调度器" style={styles.modalSectionLabel} />
+              <View style={styles.chipWrap}>
+                {SCHEDULERS.map(s => {
+                  const active = store.scheduler === s;
+                  return (
+                    <SurfaceCard
+                      key={s}
+                      onPress={() => store.setScheduler(s)}
+                      flatMaterial
+                      tint={
+                        active
+                          ? theme.colors.secondary
+                          : theme.colors.surfaceVariant
+                      }
+                      tintOpacity={
+                        glassOn ? (active ? 1 : 0.3) : active ? 0.42 : 0.72
+                      }
+                      rimWidth={1.6}
+                      style={[styles.chip, active && styles.chipActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}>
+                        {s}
+                      </Text>
+                    </SurfaceCard>
+                  );
+                })}
+              </View>
+
+              <SectionLabel title="参数" style={styles.modalSectionLabel} />
+              <SliderRow
+                label="采样步数"
+                value={store.steps}
+                min={1}
+                max={50}
+                step={1}
+                onValue={v => store.setSteps(Math.round(v))}
+                stepText="越高越细，也越慢"
+                styles={styles}
+              />
+              <SliderRow
+                label="引导强度 CFG"
+                value={store.guidance}
+                min={1}
+                max={20}
+                step={0.5}
+                onValue={v => store.setGuidance(v)}
+                stepText="越高越贴提示词"
+                styles={styles}
+              />
+              <SliderRow
+                label="宽度"
+                value={store.width}
+                min={256}
+                max={1024}
+                step={64}
+                onValue={v => store.setSize(Math.round(v), store.height)}
+                stepText="64 的倍数"
+                styles={styles}
+              />
+              <SliderRow
+                label="高度"
+                value={store.height}
+                min={256}
+                max={1024}
+                step={64}
+                onValue={v => store.setSize(store.width, Math.round(v))}
+                stepText="64 的倍数"
+                styles={styles}
+              />
+
+              <SectionLabel title="Runtime" style={styles.modalSectionLabel} />
+              <View style={styles.chipWrap}>
+                {RUNTIMES.map(r => {
+                  const active = store.runtime === r;
+                  return (
+                    <SurfaceCard
+                      key={r}
+                      onPress={() => store.setRuntime(r)}
+                      flatMaterial
+                      tint={
+                        active
+                          ? theme.colors.secondary
+                          : theme.colors.surfaceVariant
+                      }
+                      tintOpacity={
+                        glassOn ? (active ? 1 : 0.3) : active ? 0.42 : 0.72
+                      }
+                      rimWidth={1.6}
+                      style={[styles.chip, active && styles.chipActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}>
+                        {r}
+                      </Text>
+                    </SurfaceCard>
+                  );
+                })}
+              </View>
+
+              <SliderRow
+                label="批量张数"
+                value={store.batchSize}
+                min={1}
+                max={8}
+                step={1}
+                onValue={v => store.setBatchSize(Math.round(v))}
+                styles={styles}
+              />
+
+              <SectionLabel title="高清修复" style={styles.modalSectionLabel} />
+              <View style={styles.chipWrap}>
+                {[false, true].map(v => {
+                  const active = store.hiresFix === v;
+                  return (
+                    <SurfaceCard
+                      key={String(v)}
+                      onPress={() => store.setHiresFix(v)}
+                      flatMaterial
+                      tint={
+                        active
+                          ? theme.colors.secondary
+                          : theme.colors.surfaceVariant
+                      }
+                      tintOpacity={
+                        glassOn ? (active ? 1 : 0.3) : active ? 0.42 : 0.72
+                      }
+                      rimWidth={1.6}
+                      style={[styles.chip, active && styles.chipActive]}>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          active && styles.chipTextActive,
+                        ]}>
+                        {v ? '开' : '关'}
+                      </Text>
+                    </SurfaceCard>
+                  );
+                })}
+              </View>
+              {/* 去噪强度：打开高清修复后才真正参与计算 */}
+              <SliderRow
+                label="Denoise 去噪强度"
+                value={store.denoise}
+                min={0}
+                max={1}
+                step={0.05}
+                onValue={v => store.setDenoise(v)}
+                stepText={`配合高清修复使用（放大 ${store.hiresScale}×）`}
+                styles={styles}
+              />
+              <SliderRow
+                label="放大倍数"
+                value={store.hiresScale}
+                min={1}
+                max={2}
+                step={0.05}
+                onValue={v => store.setHiresScale(v)}
+                stepText="高清修复的放大比例"
+                styles={styles}
+              />
+
+              <SectionLabel
+                title="随机种子（可选）"
+                style={styles.modalSectionLabel}
+              />
+              <GlassTextField
+                value={seedText}
+                onChangeText={onSeedChange}
+                keyboardType="number-pad"
+                tint={dialogGlassTint(theme)}
+                style={styles.seedGlass}
+                inputStyle={styles.seedText}
+                placeholder="留空 = 每次随机"
+              />
+            </KeyboardAwareScrollView>
+
+            {/* 页脚：恢复默认参数 / 确定 */}
+            <View style={styles.modalFooter}>
+              <PillLabel
+                style={styles.footerPill}
+                radius={15}
+                rimWidth={1.4}
+                tintOpacity={0.6}>
+                <TouchableOpacity
+                  style={styles.footerBtn}
+                  onPress={() => {
+                    store.resetParams();
+                    setSeedText('');
+                  }}>
+                  <Icon source="restore" size={16} color={theme.colors.error} />
+                  <Text style={styles.footerReset}>恢复默认参数</Text>
+                </TouchableOpacity>
+              </PillLabel>
+              <PillLabel
+                style={styles.footerPill}
+                radius={15}
+                rimWidth={1.4}
+                tintOpacity={0.6}>
+                <TouchableOpacity
+                  style={styles.footerBtn}
+                  onPress={() => setShowParams(false)}>
+                  <Text style={styles.footerConfirm}>确定</Text>
+                </TouchableOpacity>
+              </PillLabel>
+            </View>
+          </SheetGlass>
+        </AnimatedSheet>
+
+        {/* 模型选择弹窗 */}
+        <AnimatedSheet
+          visible={showModelPicker}
+          onClose={() => setShowModelPicker(false)}
+          inPage
+          sheetStyle={[styles.modalSheet, glassSheet]}>
+          <SheetGlass>
+            <View style={styles.modelTitleRow}>
+              <PillLabel
+                style={styles.modalTitlePill}
+                radius={20}
+                rimWidth={1.4}>
+                <Text style={styles.modalTitle}>选择模型</Text>
+              </PillLabel>
+              <TouchableOpacity
+                hitSlop={8}
+                disabled={store.cloudDetecting}
+                onPress={() => store.detectCloudModels()}>
+                <PillLabel
+                  style={styles.refreshPill}
+                  radius={12}
+                  rimWidth={1.4}>
+                  <Text style={styles.modelRefresh}>
+                    {store.cloudDetecting ? '检测中…' : '重新检测云端'}
+                  </Text>
+                </PillLabel>
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              style={styles.modalScrollView}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScroll}>
+              {/* ── 云端：服务端真实存在的 checkpoint ── */}
+              <View style={styles.modelSectionHead}>
+                <Icon
+                  source="cloud-outline"
+                  size={16}
                   color={theme.colors.primary}
                 />
-                <Text style={styles.probeMsg}>
-                  {store.downloadName} ·{' '}
-                  {store.downloadIndeterminate
-                    ? '下载中…（服务器未报告大小）'
-                    : `${Math.round(store.downloadProgress * 100)}%`}
+                <Text style={styles.modelSectionTitle}>云端 · 电脑/服务器</Text>
+                <Text style={styles.modelSectionCount}>
+                  {store.serverModels.length}
                 </Text>
               </View>
-            ) : null}
-          </ScrollView>
-          <PillLabel style={styles.modelNotePill} radius={15} rimWidth={1.4}>
-            <Text style={styles.modelNote}>
-              {cloudMode
-                ? store.serverModels.length > 0
-                  ? `云端已检测到 ${store.serverModels.length} 个权重，点卡片即切换`
-                  : '云端模型由服务端自动上报；连不上时这里会给出原因'
-                : '点本机模型即切到手机本地出图；没有权重可在下方直接下载或导入'}
-            </Text>
-          </PillLabel>
-          <View style={styles.modalFooter}>
-            {cloudMode ? (
-              <PillLabel
-                style={styles.footerPill}
-                radius={15}
-                rimWidth={1.4}
-                tintOpacity={0.6}>
-                <TouchableOpacity
-                  style={styles.footerBtn}
-                  onPress={() => store.setModel('')}>
-                  <Text style={styles.footerReset}>跟随服务端当前模型</Text>
-                </TouchableOpacity>
-              </PillLabel>
-            ) : (
-              <PillLabel
-                style={styles.footerPill}
-                radius={15}
-                rimWidth={1.4}
-                tintOpacity={0.6}>
-                <TouchableOpacity
-                  style={styles.footerBtn}
-                  onPress={() => store.setMode('cloud')}>
-                  <Text style={styles.footerReset}>切到云端出图</Text>
-                </TouchableOpacity>
-              </PillLabel>
-            )}
-            <PillLabel
-              style={styles.footerPill}
-              radius={15}
-              rimWidth={1.4}
-              tintOpacity={0.6}>
-              <TouchableOpacity
-                style={styles.footerBtn}
-                onPress={() => setShowModelPicker(false)}>
-                <Text style={styles.footerConfirm}>确定</Text>
-              </TouchableOpacity>
+              {store.serverModels.length === 0 ? (
+                <Text style={styles.modelSectionHint}>
+                  {store.cloudDetecting
+                    ? '正在自动检测可用模型…'
+                    : store.cloudDetectError
+                      ? `未连上服务端：${store.cloudDetectError}`
+                      : '填好服务地址后会自动检测服务端已装的模型'}
+                </Text>
+              ) : (
+                store.serverModels.map(name => {
+                  const active = cloudMode && store.modelName === name;
+                  return (
+                    <SurfaceCard
+                      key={`cloud-${name}`}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        store.setModel(name);
+                        store.setMode('cloud');
+                      }}
+                      tint={sheetCardTint}
+                      tintOpacity={sheetCardTintOpacity}
+                      rimWidth={1.6}
+                      style={[
+                        styles.modelCard,
+                        active && styles.modelCardActive,
+                      ]}>
+                      <View style={styles.modelCardMain}>
+                        <View style={styles.modelNameRow}>
+                          <Text style={styles.modelName} numberOfLines={1}>
+                            {name}
+                          </Text>
+                          <View style={styles.modelTag}>
+                            <Text style={styles.modelTagText}>云端</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.modelDesc}>
+                          服务端已安装的 checkpoint
+                        </Text>
+                      </View>
+                      {active ? (
+                        <View
+                          style={[
+                            styles.modelStatePill,
+                            styles.modelStatePillActive,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.modelStatePillText,
+                              styles.modelStatePillActiveText,
+                            ]}>
+                            使用中
+                          </Text>
+                        </View>
+                      ) : null}
+                    </SurfaceCard>
+                  );
+                })
+              )}
+
+              {/* ── 本机：下载/导入到手机的权重 ── */}
+              <View
+                style={[styles.modelSectionHead, styles.modelSectionHeadGap]}>
+                <Icon
+                  source="cellphone"
+                  size={16}
+                  color={theme.colors.primary}
+                />
+                <Text style={styles.modelSectionTitle}>本机 · 手机</Text>
+                <Text style={styles.modelSectionCount}>
+                  {store.localModels.length + (mnnDownloaded ? 1 : 0)}
+                </Text>
+              </View>
+              {mnnDownloaded ? (
+                <SurfaceCard
+                  activeOpacity={0.75}
+                  onPress={() => {
+                    store.setLocalBackend('mnn');
+                    store.setLocalGenMode('txt2img');
+                    store.setMode('local');
+                  }}
+                  tint={sheetCardTint}
+                  tintOpacity={sheetCardTintOpacity}
+                  rimWidth={1.6}
+                  style={[
+                    styles.modelCard,
+                    !cloudMode &&
+                      store.localBackend === 'mnn' &&
+                      styles.modelCardActive,
+                  ]}>
+                  <View style={styles.modelCardMain}>
+                    <View style={styles.modelNameRow}>
+                      <Text style={styles.modelName} numberOfLines={1}>
+                        MNN SD1.5（OpenCL 官方包）
+                      </Text>
+                      <View style={styles.modelTag}>
+                        <Text style={styles.modelTagText}>MNN</Text>
+                      </View>
+                    </View>
+                    <View style={styles.modelMetaRow}>
+                      <Icon
+                        source="check-circle"
+                        size={13}
+                        color={theme.colors.primary}
+                      />
+                      <Text style={styles.modelMeta}>
+                        已就绪 · 点此用 MNN 引擎出图
+                      </Text>
+                    </View>
+                  </View>
+                </SurfaceCard>
+              ) : null}
+              {store.localModels.length === 0 && !mnnDownloaded ? (
+                <Text style={styles.modelSectionHint}>
+                  还没有本机模型。填下面的直链下载一个 .gguf，或从手机里导入。
+                </Text>
+              ) : (
+                store.localModels.map(m => {
+                  const active =
+                    !cloudMode &&
+                    store.localBackend !== 'mnn' &&
+                    store.activeLocalModel?.id === m.id;
+                  return (
+                    <SurfaceCard
+                      key={`local-${m.id}`}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        if (store.localBackend === 'mnn') {
+                          store.setLocalBackend('gpu');
+                        }
+                        store.setLocalModel(m.id);
+                        store.setMode('local');
+                      }}
+                      tint={sheetCardTint}
+                      tintOpacity={sheetCardTintOpacity}
+                      rimWidth={1.6}
+                      style={[
+                        styles.modelCard,
+                        active && styles.modelCardActive,
+                      ]}>
+                      <View style={styles.modelCardMain}>
+                        <View style={styles.modelNameRow}>
+                          <Text style={styles.modelName} numberOfLines={1}>
+                            {m.name}
+                          </Text>
+                          <View style={styles.modelTag}>
+                            <Text style={styles.modelTagText}>本机</Text>
+                          </View>
+                        </View>
+                        <View style={styles.modelMetaRow}>
+                          <Icon
+                            source="database"
+                            size={13}
+                            color={theme.colors.onSurfaceVariant}
+                          />
+                          <Text style={styles.modelMeta}>
+                            {m.sizeBytes
+                              ? `${(m.sizeBytes / 1024 / 1024 / 1024).toFixed(2)}GB`
+                              : '大小未知'}
+                          </Text>
+                        </View>
+                      </View>
+                      {active ? (
+                        <View
+                          style={[
+                            styles.modelStatePill,
+                            styles.modelStatePillActive,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.modelStatePillText,
+                              styles.modelStatePillActiveText,
+                            ]}>
+                            使用中
+                          </Text>
+                        </View>
+                      ) : null}
+                    </SurfaceCard>
+                  );
+                })
+              )}
+
+              {/* 本机模型下载 / 导入：选模型时就能直接补权重，不用先跳去本机页 */}
+              <GlassTextField
+                label="本机模型直链（.gguf）"
+                value={dlUrl}
+                onChangeText={setDlUrl}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.inputGlass}
+                inputStyle={styles.inputText}
+                placeholder="https://…/sd15-q4_0.gguf"
+              />
+              <View style={styles.localBtnRow}>
+                <Button
+                  mode="outlined"
+                  style={[styles.localBtn, glassBtnOutlined]}
+                  onPress={onImportLocalModel}>
+                  从文件导入
+                </Button>
+                <Button
+                  mode="contained"
+                  style={[styles.localBtn, glassBtnFilled]}
+                  textColor={theme.colors.primary}
+                  loading={store.downloadingLocal}
+                  disabled={!dlUrl.trim() || store.downloadingLocal}
+                  onPress={onDownloadLocal}>
+                  下载到本机
+                </Button>
+              </View>
+              {store.downloadingLocal ? (
+                <View style={styles.dlProgressWrap}>
+                  <ProgressBar
+                    progress={store.downloadProgress}
+                    indeterminate={store.downloadIndeterminate}
+                    color={theme.colors.primary}
+                  />
+                  <Text style={styles.probeMsg}>
+                    {store.downloadName} ·{' '}
+                    {store.downloadIndeterminate
+                      ? '下载中…（服务器未报告大小）'
+                      : `${Math.round(store.downloadProgress * 100)}%`}
+                  </Text>
+                </View>
+              ) : null}
+            </ScrollView>
+            <PillLabel style={styles.modelNotePill} radius={15} rimWidth={1.4}>
+              <Text style={styles.modelNote}>
+                {cloudMode
+                  ? store.serverModels.length > 0
+                    ? `云端已检测到 ${store.serverModels.length} 个权重，点卡片即切换`
+                    : '云端模型由服务端自动上报；连不上时这里会给出原因'
+                  : '点本机模型即切到手机本地出图；没有权重可在下方直接下载或导入'}
+              </Text>
             </PillLabel>
-          </View>
-        </SheetGlass>
-      </AnimatedSheet>
-    </View>
-  );
-});
+            <View style={styles.modalFooter}>
+              {cloudMode ? (
+                <PillLabel
+                  style={styles.footerPill}
+                  radius={15}
+                  rimWidth={1.4}
+                  tintOpacity={0.6}>
+                  <TouchableOpacity
+                    style={styles.footerBtn}
+                    onPress={() => store.setModel('')}>
+                    <Text style={styles.footerReset}>跟随服务端当前模型</Text>
+                  </TouchableOpacity>
+                </PillLabel>
+              ) : (
+                <PillLabel
+                  style={styles.footerPill}
+                  radius={15}
+                  rimWidth={1.4}
+                  tintOpacity={0.6}>
+                  <TouchableOpacity
+                    style={styles.footerBtn}
+                    onPress={() => store.setMode('cloud')}>
+                    <Text style={styles.footerReset}>切到云端出图</Text>
+                  </TouchableOpacity>
+                </PillLabel>
+              )}
+              <PillLabel
+                style={styles.footerPill}
+                radius={15}
+                rimWidth={1.4}
+                tintOpacity={0.6}>
+                <TouchableOpacity
+                  style={styles.footerBtn}
+                  onPress={() => setShowModelPicker(false)}>
+                  <Text style={styles.footerConfirm}>确定</Text>
+                </TouchableOpacity>
+              </PillLabel>
+            </View>
+          </SheetGlass>
+        </AnimatedSheet>
+      </View>
+    );
+  },
+);
 
 /** 分辨率预设（按需：先小后大）。 */
 const RES_PRESETS = [256, 320, 384, 512] as const;
@@ -2458,38 +2481,16 @@ const LocalCpuGen = observer(
         }
         // MNN 走独立引擎：官方 taobao-mnn 多文件包，512×512 固定，
         // 只吃正向提示词/步数/种子/OpenCL 开关，不吃负向/CFG/采样器/宽高/来源图。
-        // 先试 OpenCL（快）；引擎崩溃退出（段错误/abort 等，多因机型 GPU
-        // 内核不兼容）时自动降级 CPU 重试一次——MNN 的 CPU 慢但兼容面广。
-        // 取消(CANCELLED)不重试；CPU 再失败则把引擎日志尾部透给用户。
+        // 注意：不做「降级 CPU 重试」——MNN 的 CPU 后端没有 GroupNorm 实现
+        // （上游未实现，真机实证），SD1.5 的 unet 在 CPU 上必然失败，降级
+        // 只是白等一轮；失败时把引擎日志尾部透给用户（原生 SD_FAIL 消息）。
         const uri =
           backend === 'mnn'
-            ? await (async () => {
-                try {
-                  return await sdGenGenerateMnn(
-                    store.mnnModelDir,
-                    finalPrompt,
-                    {
-                      steps,
-                      seed,
-                      useGpu: true,
-                    },
-                  );
-                } catch (err: any) {
-                  if (err?.code !== 'SD_FAIL') {
-                    throw err;
-                  }
-                  setMsg('MNN GPU 崩溃，自动改用 CPU 重试…');
-                  return await sdGenGenerateMnn(
-                    store.mnnModelDir,
-                    finalPrompt,
-                    {
-                      steps,
-                      seed,
-                      useGpu: false,
-                    },
-                  );
-                }
-              })()
+            ? await sdGenGenerateMnn(store.mnnModelDir, finalPrompt, {
+                steps,
+                seed,
+                useGpu: true,
+              })
             : await sdGenGenerate(finalPrompt, {
                 steps,
                 threads: 8,

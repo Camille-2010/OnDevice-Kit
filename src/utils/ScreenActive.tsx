@@ -40,8 +40,8 @@ export const useScreenActive = () => useContext(ScreenActiveContext);
  * 标记为已播、progress 直接停在 1，不播动画。转场结束 Provider 撤掉，
  * effect 重跑时 epoch 没变 → 仍然不播，父页全程落定。
  *
- * 只在**返回**方向开启；前进时新页仍要正常播内容入场（与推入重叠）。
- * 与 ScreenActiveProviderDeferred 的「先 false 后 true」互不干扰：
+ * ⚠️ 只在**返回**方向开启；前进时新页仍要正常播内容入场（与推入重叠）。
+ * ⚠️ 与 ScreenActiveProviderDeferred 的「先 false 后 true」互不干扰：
  *    那里靠 isActive 变化触发播放，这里只在「首次激活且 epoch 未播过」时
  *    拦一次，不会吞掉延迟入场的动画。
  */

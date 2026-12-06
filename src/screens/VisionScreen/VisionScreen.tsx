@@ -71,7 +71,7 @@ export const VisionScreen: React.FC = observer(() => {
 
   // 识别结果：只显示「本次识别」产生的那条 assistant 消息。
   //
-  // 修（上一轮只改了消息类型，没动到真正的根因）：
+  // 2026-11-09 修（上一轮只改了消息类型，没动到真正的根因）：
   //  1) `session.messages` 用 unshift 写入 → index 0 是**最新**。旧代码
   //     `[...messages].reverse().find(...)` 取到的是**最老**一条，永远不是
   //     本次结果，还会翻出上一次的旧答案。
@@ -138,7 +138,7 @@ export const VisionScreen: React.FC = observer(() => {
   // 这段窗口内不要闪「未加载」。
   const [pickingImage, setPickingImage] = useState(false);
 
-  // 必须和 handleSendPress 里的并发守卫用同一组条件。
+  // ⚠️ 必须和 handleSendPress 里的并发守卫用同一组条件。
   //
   // 之前按钮只看 isStreaming，而守卫看 inferencing || isStreaming ||
   // isGenerating —— 「准备阶段」和「生成收尾」这两个窗口里按钮是亮的，
@@ -216,7 +216,7 @@ export const VisionScreen: React.FC = observer(() => {
       const result = await launchImageLibrary({
         mediaType: 'photo',
         quality: 0.8,
-        // 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
+        // ⚠️ 必须限边长：相册原图动辄 4000×3000，mtmd 编码一张这么大的图
         // 在手机上要几十秒到几分钟，n_ctx 2048 也装不下它切出来的 token。
         // 768 与主流应用一致：识别内容够用，视觉编码量比 1024 少约 44%。
         maxWidth: 768,
@@ -291,7 +291,7 @@ export const VisionScreen: React.FC = observer(() => {
     }
     // 云端模式不需要本地引擎 / 视觉模型；只有未启用云端时才做本地校验。
     if (!cloudReady) {
-      // 引擎没就绪时要区分「正在重载」和「从未加载」——
+      // ⚠️ 引擎没就绪时要区分「正在重载」和「从未加载」——
       // 前者等几秒就好，后者要用户去加载。
       if (!engineReady) {
         if (isReloading || pickingImage) {
@@ -333,7 +333,7 @@ export const VisionScreen: React.FC = observer(() => {
     }
   };
 
-  // 自动补初始化：进这个页面时，如果「绑了 mmproj 但当前会话没启用视觉」，
+  // ⚠️ 自动补初始化：进这个页面时，如果「绑了 mmproj 但当前会话没启用视觉」，
   // 直接自动补一次，不等用户点按钮。
   //
   // 用户的原话是「我已经都绑定好了，他说这个」—— 绑定状态是对的，
@@ -724,7 +724,7 @@ const createStyles = (theme: Theme) =>
     placeholderText: {
       color: theme.colors.onSurfaceVariant,
     },
-    // 问题输入框的玻璃容器（GlassTextField 外层）：磨砂加强档
+    // 问题输入框的玻璃容器（ GlassTextField 外层）：磨砂加强档
     inputGlass: {
       borderRadius: cardRadius(),
       backgroundColor: theme.colors.surface,

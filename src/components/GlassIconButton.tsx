@@ -11,7 +11,7 @@ import {PressFeedback} from './PressFeedback';
  * 玻璃模式下 SurfaceCard 会剥掉 glassStyle 里的 backgroundColor（玻璃自带
  * 色调），只留尺寸与圆角；非玻璃模式则原样渲染（浅灰圆底回退）。
  *
- * glassStyle 的 borderRadius 必须是**尺寸的一半**（36→18、32→16、40→20），
+ * ⚠️ glassStyle 的 borderRadius 必须是**尺寸的一半**（36→18、32→16、40→20），
  * 绝不能写 999 —— 原生 LiquidGlassView 会把圆角再乘一次屏幕密度
  * （ReactNativeLiquidGlassView.updateCornerRadius 的 convertDpToPx），
  * 560dpi 机器上 999×3.5 远超半高，四角巨弧重叠会渲染成椭圆。

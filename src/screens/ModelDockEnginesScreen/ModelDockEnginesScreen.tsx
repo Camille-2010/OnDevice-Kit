@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useCallback, useState} from 'react';
 import {
   Alert,
   Linking,
@@ -10,7 +10,7 @@ import {
 import {Icon, Switch, Text} from 'react-native-paper';
 import {ExpandPill} from '../../components/ExpandPill';
 import {observer} from 'mobx-react';
-import {useNavigation} from '@react-navigation/native';
+import {useNavigation, useFocusEffect} from '@react-navigation/native';
 
 import {useTheme} from '../../hooks';
 import {Theme} from '../../utils/types';
@@ -23,6 +23,15 @@ import {SubHeader} from '../../components/SubHeader';
 import {cardBg, cardRadius} from '../../theme/cards';
 import {modelDockStore, userStore} from '../../store';
 import {EngineSpec, QuotaTone} from '../../services/modelDock';
+import {
+  DOCK_KPI_SOURCE_LABEL,
+  getDockKpiSnapshot,
+  renderDockKpiReport,
+  resumeKpiLocalSave,
+  syncDockKpiWithCloud,
+  type DockKpiRow,
+} from '../../services/modelDock/kpi';
+import {exportQqBotLog} from '../../services/qqbot/logExport';
 
 /**
  * 模型扩展坞 · 多引擎路由（独立页面）。
@@ -198,13 +207,9 @@ const EngineRouteCard: React.FC<{
                 hitSlop={4}
                 accessibilityRole="button"
                 accessibilityLabel="设为当前模型">
-                {/* 磨砂玻璃胶囊：真模糊 + 主色描边，肉眼可见的玻璃质感 */}
-                <GlassSurface
-                  forceFrosted
-                  blur
-                  blurAmount={22}
-                  glassType="regular"
-                  tintOpacity={0.6}
+                {/* 朴素描边按钮：不单独画玻璃背景，坐外层大卡片背景上，
+                    零模糊 / 零原生图片；与密钥管理页同款，观感随大卡片跟随 */}
+                <View
                   style={[
                     styles.actionBtn,
                     {borderColor: theme.colors.primary},
@@ -216,7 +221,7 @@ const EngineRouteCard: React.FC<{
                     ]}>
                     设为当前模型
                   </Text>
-                </GlassSurface>
+                </View>
               </Pressable>
             )}
           </View>
@@ -253,6 +258,23 @@ const LegendDot: React.FC<{
   );
 };
 
+/** KPI 单行：来源 · 模型 — 调用数/成功率/平均耗时/token。 */
+const KpiRow: React.FC<{row: DockKpiRow; styles: any}> = ({row, styles}) => {
+  const total = row.ok + row.fail;
+  const rate = total > 0 ? Math.round((row.ok / total) * 100) : 0;
+  const parts = [
+    `${DOCK_KPI_SOURCE_LABEL[row.source] ?? row.source} · ${row.modelName}`,
+    `${total} 次（成功 ${row.ok} / 失败 ${row.fail}，${rate}%）`,
+  ];
+  if (row.avgMs != null) {
+    parts.push(`平均 ${(row.avgMs / 1000).toFixed(1)}s`);
+  }
+  if (row.tokens != null) {
+    parts.push(`${row.tokens} tokens`);
+  }
+  return <Text style={styles.kpiRow}>{parts.join(' · ')}</Text>;
+};
+
 const ModelDockEnginesScreen: React.FC = observer(() => {
   const theme = useTheme();
   const navigation = useNavigation<any>();
@@ -265,9 +287,39 @@ const ModelDockEnginesScreen: React.FC = observer(() => {
   /** 登录门禁：未登录时保存 Key 与云端备份都不可用（持久化 uid，登录/退出即刷新）。 */
   const loggedIn = userStore.isCloudLoggedIn;
 
+  // ── 使用统计（KPI）：本机自动保存；登录时自动云同步，进页面刷新 ──
+  const [kpiSnap, setKpiSnap] = useState(() => getDockKpiSnapshot());
+  const [kpiBusy, setKpiBusy] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setKpiSnap(getDockKpiSnapshot());
+      // 登录态下：先拉云端单调合并（换机恢复），再把本地整份推上去；
+      // 未登录/未配置 → 内部静默跳过，零成本。
+      // ⚠️ 必须在同步完成后再刷一次快照：登录后本机不落盘，冷启动时
+      // 本机是空的，同步前渲染只会显示「暂无数据」。
+      void syncDockKpiWithCloud().then(() => {
+        setKpiSnap(getDockKpiSnapshot());
+      });
+    }, []),
+  );
+  const onExportKpi = async () => {
+    if (kpiBusy) {
+      return;
+    }
+    setKpiBusy(true);
+    try {
+      await exportQqBotLog(renderDockKpiReport(), 'OnDeviceKit-扩展坞KPI');
+      setKpiSnap(getDockKpiSnapshot());
+    } catch (e) {
+      Alert.alert('导出失败', String(e));
+    } finally {
+      setKpiBusy(false);
+    }
+  };
+
   return (
     <View style={styles.page}>
-      <SubHeader title="多引擎路由" onBack={() => navigation.goBack()} />
+      <SubHeader title="多引擎路由" onBack={() => navigation.goBack()} pinned />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
@@ -317,15 +369,19 @@ const ModelDockEnginesScreen: React.FC = observer(() => {
               <View style={styles.cloudSaveText}>
                 <Text style={styles.cloudSaveTitle}>自动云端保存</Text>
                 <Text style={styles.cloudSaveDesc}>
-                  需登录云端账号才能保存 API Key。保存时先在本机加密，再把密文上传到你的腾讯云私有空间（仅你本人可读），云端只保留最新一份，改 Key 会覆盖旧的。关掉开关则只存本机；换新手机登录同一账号后，点下方即可取回。
+                  登录后自动保存 API Key 与使用统计（KPI）。API Key 先在本机加密再上传，云端只留最新一份；KPI 多设备取最大值合并，不重复计数。关闭后两者都只存本机。
                 </Text>
               </View>
               <Switch
                 testID="cloud-key-save-switch-engines"
                 value={modelDockStore.cloudKeySaveEnabledEngines}
-                onValueChange={v =>
-                  modelDockStore.setCloudKeySaveEnabledEngines(v)
-                }
+                onValueChange={v => {
+                  modelDockStore.setCloudKeySaveEnabledEngines(v);
+                  // 关掉云端保存 → 立刻恢复本机落盘（否则之后记的 KPI 只在内存里）
+                  if (!v) {
+                    resumeKpiLocalSave();
+                  }
+                }}
                 disabled={!loggedIn}
                 style={styles.cloudSaveSwitch}
                 accessibilityLabel="自动云端保存"
@@ -333,7 +389,7 @@ const ModelDockEnginesScreen: React.FC = observer(() => {
             </View>
             {!loggedIn ? (
               <Text style={[styles.vaultStatusText, {color: '#D97706'}]}>
-                未登录云端账号 · 保存 API Key 与云端备份都不可用，请先到「我的 →
+                未登录云端账号 · API Key 备份与使用统计同步都不可用，请先到「我的 →
                 个人资料」登录
               </Text>
             ) : null}
@@ -418,6 +474,50 @@ const ModelDockEnginesScreen: React.FC = observer(() => {
           </View>
         </Entrance>
 
+        {/* 使用统计（KPI）：本机自动保存，不登录也生效；不记录任何对话内容 */}
+        <Entrance index={2} screenKey="modelDockEngines">
+          <View style={styles.kpiWrap}>
+            <SectionLabel title="使用统计（KPI）" style={styles.titlePill} />
+            <SurfaceCard noPressScale style={styles.introCard}>
+              <Text style={styles.introText}>
+                每次经扩展坞发出的请求（主聊天 / 扩展坞对话 / QQ 机器人 /
+                操作手机）自动记一条：只有次数、耗时、token，不含任何对话内容，
+                保留 90 天。未登录只存本机；登录并开启「自动云端保存」后同步到
+                你的云端私有空间，本机不再保留，换机登录同一账号即可看到全部。
+              </Text>
+              <Text style={styles.kpiSection}>今日</Text>
+              {kpiSnap.todayRows.length === 0 ? (
+                <Text style={styles.kpiEmpty}>今天还没有经过扩展坞的请求</Text>
+              ) : (
+                kpiSnap.todayRows.map((r, i) => (
+                  <KpiRow key={`t${i}`} row={r} styles={styles} />
+                ))
+              )}
+              <Text style={styles.kpiSection}>累计</Text>
+              {kpiSnap.rows.length === 0 ? (
+                <Text style={styles.kpiEmpty}>暂无数据</Text>
+              ) : (
+                kpiSnap.rows
+                  .slice(0, 12)
+                  .map((r, i) => (
+                    <KpiRow key={`c${i}`} row={r} styles={styles} />
+                  ))
+              )}
+              <Pressable
+                onPress={onExportKpi}
+                disabled={kpiBusy}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="导出 KPI 报告"
+                style={styles.kpiExport}>
+                <Text style={styles.kpiExportText}>
+                  {kpiBusy ? '导出中…' : '导出 KPI 报告（分享 / 存到下载）'}
+                </Text>
+              </Pressable>
+            </SurfaceCard>
+          </View>
+        </Entrance>
+
         {/* 各厂家卡片 */}
         {engines.map((engine, i) => (
           <Entrance key={engine.id} index={3 + i} screenKey="modelDockEngines">
@@ -471,6 +571,38 @@ const createStyles = (theme: Theme) =>
       fontWeight: '800',
       color: theme.colors.primary,
       marginRight: 8,
+    },
+    // ── 使用统计（KPI）卡 ──
+    kpiWrap: {marginTop: 10, marginBottom: 10},
+    kpiSection: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: theme.colors.onSurface,
+      marginTop: 10,
+      marginBottom: 4,
+    },
+    kpiRow: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: theme.colors.onSurfaceVariant,
+    },
+    kpiEmpty: {
+      fontSize: 12,
+      color: theme.colors.onSurfaceVariant,
+      opacity: 0.7,
+    },
+    kpiExport: {
+      marginTop: 12,
+      paddingVertical: 8,
+      alignItems: 'center',
+      borderRadius: cardRadius(),
+      borderWidth: 1,
+      borderColor: theme.colors.outline,
+    },
+    kpiExportText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: theme.colors.primary,
     },
     introLabel: {
       fontSize: 12,
@@ -703,6 +835,10 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 16,
       paddingVertical: 8,
       minWidth: 78,
+      // 朴素描边按钮：极淡底色随主题，不画独立玻璃背景
+      backgroundColor: theme.dark
+        ? 'rgba(255,255,255,0.05)'
+        : 'rgba(255,255,255,0.45)',
     },
     actionBtnText: {
       fontSize: 13,

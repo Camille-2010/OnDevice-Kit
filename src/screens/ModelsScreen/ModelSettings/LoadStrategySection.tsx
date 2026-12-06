@@ -76,7 +76,7 @@ export const LoadStrategySection: React.FC<{modelId?: string}> = observer(
           </Text>
           <Text variant="labelSmall" style={local.tipText}>
             ①「内存映射」选
-            {/* 这里必须是嵌套的 <Text>，不能写 HTML 的 <strong>。
+            {/* ⚠️ 这里必须是嵌套的 <Text>，不能写 HTML 的 <strong>。
                 React Native 只认识自己的宿主组件（View / Text / Image…），
                 <strong> 在原生侧没有对应的 view config，一渲染就抛
                 「Unrecognized component」，整个「模型设置」弹窗直接白掉/红屏。

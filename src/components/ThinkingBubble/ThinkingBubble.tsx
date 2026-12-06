@@ -96,7 +96,7 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
 
     if (isCollapsingTransition) {
       /**
-       * 原来 create/update/delete 全是 Types.spring +
+       * ⚠️ 2026-11-05：原来 create/update/delete 全是 Types.spring +
        * springDamping 0.7（注释直写 "Less damping for more bounce"），
        * 折叠时整块内容会弹过头再收回。按 BAVoice 的 DampingRatioNoBouncy
        * 换成无过冲的标准曲线，时长用 M3 官方 Exit = 200ms。
@@ -170,7 +170,7 @@ export const ThinkingBubble: React.FC<ThinkingBubbleProps> = ({
     const isCollapsingRotation = toValue === 0;
 
     if (isCollapsingRotation) {
-      // 原来是 friction:8 / tension:40 的欠阻尼 spring
+      // ⚠️ 2026-11-05：原来是 friction:8 / tension:40 的欠阻尼 spring
       //（注释直写 "Lower friction for more bounce"），收尾必弹一下。
       // 按 BAVoice 的 DampingRatioNoBouncy 换成 M3 EmphasizedAccelerate
       // 固定时长 timing，到位即止。

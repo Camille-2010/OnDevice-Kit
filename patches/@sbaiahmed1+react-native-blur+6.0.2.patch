@@ -1,9 +1,9 @@
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeBlurFreezeModule.kt b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeBlurFreezeModule.kt
 new file mode 100644
-index 0000000..2c64b13
+index 0000000..aa01d10
 --- /dev/null
 +++ b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeBlurFreezeModule.kt
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,82 @@
 +package com.sbaiahmed1.reactnativeblur
 +
 +import android.graphics.BitmapFactory
@@ -19,7 +19,39 @@ index 0000000..2c64b13
 +
 +  @ReactMethod
 +  fun setSuspended(suspended: Boolean) {
++    val wasSuspended = ReactNativeLiquidGlassView.backdropSuspendedGlobal
 +    ReactNativeLiquidGlassView.backdropSuspendedGlobal = suspended
++    // 2026-12-05 解冻补抓：从「冻结」变为「不冻结」时，通知在场玻璃立即补抓
++    // 一帧（见 ReactNativeLiquidGlassView.onBackdropResumed）。视图操作切到 UI 线程。
++    if (wasSuspended && !suspended) {
++      reactApplicationContext.runOnUiQueueThread {
++        // 每轮解冻先重置去重状态：同一个抓屏源只强制重截一次，所有玻璃
++        // 仍会各自重录采样，视觉结果与逐块补抓一致。
++        SharedBackdropCapture.beginResumeRefresh()
++        for (view in ReactNativeLiquidGlassView.liveViews.toList()) {
++          view.onBackdropResumed()
++        }
++      }
++    }
++  }
++
++  /**
++   * 2026-12-03 MIUIX 半透明「纯磨砂」独立全局开关。
++   * 走本 bridge（已验证可用的 NativeModule 通道），绕开从未生效的 codegen prop flatFrost。
++   * enabled=true → 所有玻璃视图效果链物理摘掉 shader，只剩抓屏 + 高斯模糊：
++   * 保留下滑流动、零折射/反色/高光/自带白色。false → 液态玻璃/标准原样。
++   * generation 自增以驱动视图在下一帧重建效果链。
++   */
++  @ReactMethod
++  fun setPureFrostEnabled(enabled: Boolean) {
++    ReactNativeLiquidGlassView.pureFrostGlobal = enabled
++    ReactNativeLiquidGlassView.pureFrostGeneration += 1
++  }
++
++  /** 诊断日志开关（仅开发验证期用，验证通过后 JS 不再调用）。 */
++  @ReactMethod
++  fun setPureFrostDiag(enabled: Boolean) {
++    ReactNativeLiquidGlassView.diagPureFrost = enabled
 +  }
 +
 +  /**
@@ -68,10 +100,18 @@ index cb38224..dfd832c 100644
    }
  }
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassView.kt b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassView.kt
-index ab47c96..e13fb41 100644
+index ab47c96..9fcbd78 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassView.kt
 +++ b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassView.kt
-@@ -53,6 +53,13 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -1,6 +1,7 @@
+ package com.sbaiahmed1.reactnativeblur
+ 
+ import android.content.Context
++import android.graphics.Bitmap
+ import android.graphics.Canvas
+ import android.graphics.Color
+ import android.graphics.Outline
+@@ -53,6 +54,28 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
    private var glassTintColor: Int = Color.TRANSPARENT
    private var glassOpacity: Float = 1.0f
    private var interactive: Boolean = true
@@ -82,10 +122,25 @@ index ab47c96..e13fb41 100644
 +  // 大卡片不传这个 prop，保持逐帧流动。默认 false，零行为变化。
 +  private var freezeBackdrop: Boolean = false
 +  private var backdropFrozen = false
++  // 2026-11-27「无折射磨砂」开关（仅 MIUIX 半透明档传 true）：
++  // 把 shader 的折射 / 色散 / 深度四个旋钮归零，但保留原有的
++  // SharedBackdropCapture 共享抓屏 + GPU 后置高斯模糊 + 实时跟手。
++  // 观感 = 磨砂塑料板：底下内容照样流动，没有边缘掰弯 / 彩色反射 / 亮边。
++  // 默认 false —— 液态玻璃 / 标准 / 实底 / 关磨砂全部零行为变化。
++  //
++  // 2026-12-03：底层 codegen prop 值单独存 flatFrostProp。实测该 prop 在本机 ROM
++  // 上从未下发到原生（setFlatFrost 0 次调用），故真正生效的判定改为下面的复合 getter
++  // flatFrost = prop OR 全局桥开关 pureFrostGlobal。这样 13 处散落的判定无需逐个改。
++  private var flatFrostProp: Boolean = false
++  /** 2026-12-03 实际生效的纯磨砂判定：codegen prop（兼容）OR NativeModule 全局开关（主路径）。 */
++  private val flatFrost: Boolean
++    get() = flatFrostProp || pureFrostGlobal
++  // 2026-12-03：上次已处理的全局纯磨砂 generation；变化则标脏重建效果链。
++  private var appliedPureFrostGeneration = -1
    private var borderRadius = 0f
    private var borderTopLeftRadius = -1f
    private var borderTopRightRadius = -1f
-@@ -63,6 +70,11 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -63,6 +86,16 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
    private var glassNode: RenderNode? = null
    private var liquidShader: RuntimeShader? = null
    private var shaderFailed = false
@@ -94,10 +149,15 @@ index ab47c96..e13fb41 100644
 +  // 不再触发链重建（切 Tab 时底栏布局动画逐帧改宽高 → 原实现逐帧重建
 +  // GPU 效果链 = 切「模型」Tab 专属卡顿源）。
 +  private var effectChainBlurRadius = -1f
++  // 2026-12-02：当前效果链是否为「纯模糊档」（flatFrost，MIUIX 半透明）。
++  // 纯模糊档物理上不挂 RuntimeShader —— 只有抓屏 bitmap + 高斯模糊，
++  // 从链路上彻底移除折射/色散/提亮（不再靠 uniform 拧到 0，那样边缘仍漏）。
++  // flatFrost 切换时即使 blurRadius 相同也必须重建链，故与半径并列记录。
++  private var effectChainPlainFrost = false
    // Resolved uniform corner radius in px for the shader's lens geometry (the
    // per-corner-aware outline clip is handled separately in updateCornerRadius).
    private var shaderRadiusPx = 0f
-@@ -103,9 +115,24 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -103,9 +136,24 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      }
    }
  
@@ -122,7 +182,26 @@ index ab47c96..e13fb41 100644
      private const val BACKDROP_REFRESH_MS = 33L
  
      // The full-screen software rasterization is the expensive step, so it
-@@ -120,7 +147,9 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -116,11 +164,28 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     // backdrop move together) — only glass fixed OVER scrolling content
+     // sees the backdrop update at this cadence.
+     private const val SHARED_CAPTURE_MAX_AGE_MS = 100L
++    // 2026-11-27 MIUIX 半透明档（flatFrost）静止抓屏节流放宽到 200ms：
++    // 静止时背景基本不变，栅格化频率减半（10fps→5fps）；滑动仍走
++    // updateGlassNode 的 BACKDROP_REFRESH_MS(33ms)，跟手零变化。
++    // ⚠️ 只在 flatFrost=true（= MIUIX 开磨砂+半透明）时消费；其它风格
++    // 依旧用 100L，液态玻璃/标准/实底/关磨砂逐字不变。
++    private const val SHARED_CAPTURE_MAX_AGE_MS_FLAT = 200L
++
++    // 2026-12-05 转场冻结期的「跟随重录」台阶（px）。
++    // 冻结期整页仍在位移，玻璃的采样偏移必须跟着走，否则背景会被焊在卡片
++    // 本地坐标里（观感「玻璃在动、玻璃里的壁纸不动」）。但每次重录都会让挂着
++    // 硬件纹理的整页离屏层重渲染一次，所以只在位移跨过一个台阶时重录：
++    // 38px 的转场只重录 4~5 次，其余帧零绘制。
++    // 8px 在 18px 高斯磨砂下不可见；改小 = 更顺的视差但更费，改大 = 更省但
++    // 可能出现台阶感。别设 0（等于逐帧重录，转场会掉帧）。
++    private const val FROZEN_REBLIT_STEP_PX = 8
+ 
      // Capture at third linear resolution: ~9x fewer bytes and ~9x less
      // software raster work than full-res; the shader's blur consumes the
      // softness.
@@ -133,7 +212,7 @@ index ab47c96..e13fb41 100644
  
      // Shader parameters, softened from the library widget's own defaults
      // (refractionHeight 20dp, refractionOffset -70dp, dispersion 0.5): the
-@@ -136,13 +165,45 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -136,13 +201,83 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      // two iOS materials to a light and a frosty backdrop blur respectively.
      private const val CLEAR_BLUR_RADIUS = 4f
      private const val REGULAR_BLUR_RADIUS = 18f
@@ -142,12 +221,24 @@ index ab47c96..e13fb41 100644
 +    // RenderEffect.createBlurEffect 是真高斯（Skia），不是盒式近似。
 +    private const val STATIC_GAUSSIAN_BLUR_RADIUS = 34f
 +
-+    // 2026-11-20 真磨砂减负：CPU 截图预模糊整体关闭。
-+    // 逐帧抓屏(30fps)下，regular 原先每帧额外跑一次全屏盒式模糊
-+    // (boxBlurInPlace)，是「半透明比液态玻璃还卡」的元凶。改由 GPU 渲染链
-+    // 做后置模糊（见 applyRenderEffect），与 clear 同构；朦胧观感不变。
-+    @Suppress("UNUSED_PARAMETER")
-+    private fun capturePreBlurRadius(glassType: String): Int = 0
++    // 2026-11-20 真磨砂减负：CPU 截图预模糊整体关闭（GPU 后置模糊替代）。
++    //
++    // 2026-12-02 定稿：MIUIX 纯磨砂档（flatFrost）**单独恢复** CPU 预模糊。
++    // 真机（小米 HyperOS）实测：GPU RenderEffect.createBlurEffect 在部分 ROM
++    // 上对「逐帧抓屏的 RenderNode 位图」不稳定生效 —— shader 摘掉后壁纸仍
++    // 清晰透出（能看清人物五官），观感=透明玻璃而非磨砂。改为在抓屏阶段
++    // 就用 CPU 把壁纸糊掉，不依赖 MIUI 的 RenderEffect 行为，100% 确定生效。
++    //
++    // 性能：抓屏是 1/4 分辨率(CAPTURE_DOWNSAMPLE=4) + 全部玻璃卡共享同一张
++    // 副本 + flatFrost 档已有 200ms 节流(≈5fps)，一次盒式模糊只算一张小图，
++    // 比原先「每卡每帧 GPU 18px」更省。18px 屏幕模糊 ÷ 4 降采样 ≈ 5px。
++    // 其余风格（液态玻璃/标准/实底/深色）flatFrost=false → 仍返回 0，
++    // 观感与性能逐字不变。
++    private fun capturePreBlurRadius(glassType: String, flat: Boolean): Int =
++      if (flat) FLAT_FROST_PRE_BLUR_RADIUS else 0
++
++    /** flatFrost 抓屏预模糊半径（1/4 分辨率位图上）：18px 屏幕 ≈ 5px 截图。 */
++    private const val FLAT_FROST_PRE_BLUR_RADIUS = 5
  
      // iOS-style press feedback for isInteractive (the library widget uses the
      // same scale in its touch effect).
@@ -158,6 +249,32 @@ index ab47c96..e13fb41 100644
 +    // 让淡入淡出跑在 HWUI 缓存层上。由 RN 侧 glassFreeze 在转场起止调用。
 +    @Volatile
 +    var backdropSuspendedGlobal: Boolean = false
++
++    // 2026-12-03 MIUIX 半透明「纯磨砂」独立全局开关（走 NativeModule bridge 通道）。
++    // 为什么不用 codegen prop flatFrost：Fabric 的该 prop 在本机 ROM / 新架构下
++    // 从没下发到 Kotlin setter（实测 20 个 view 全 false、setFlatFrost 0 次调用），
++    // 导致此前所有「摘 shader 只留高斯」的实现都是死代码。改走已验证可用的
++    // ReactNativeBlurFreezer bridge（与 setSuspended 同一条通道）下发。
++    // true = 效果链物理摘掉 RuntimeShader，只剩抓屏 + 高斯模糊（纯磨砂、会流动、
++    // 无折射/反色/高光/自带白色）。默认 false —— 液态玻璃/标准/实底零行为变化。
++    @Volatile
++    var pureFrostGlobal: Boolean = false
++    // 每次开关变化时自增，视图在绘制时检测并标脏重建效果链。
++    @Volatile
++    var pureFrostGeneration: Int = 0
++    // 诊断日志开关：仅开发验证期打开，验证通过后关闭。
++    @Volatile
++    var diagPureFrost: Boolean = false
++
++    // 2026-12-05 解冻补抓：当前挂在窗口上的玻璃视图（弱引用，不延长生命周期）。
++    // 只在 UI 线程读写（attach / detach / setSuspended(false) 都切到 UI 线程）。
++    val liveViews: MutableSet<ReactNativeLiquidGlassView> =
++      java.util.Collections.newSetFromMap(
++        java.util.WeakHashMap<ReactNativeLiquidGlassView, Boolean>()
++      )
++
++    /** 解冻后补抓一帧的延迟：给 JS 摘硬件纹理层、属性落定留一帧。 */
++    private const val RESUME_REFRESH_DELAY_MS = 16L
 +
      private val isSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
  
@@ -179,7 +296,43 @@ index ab47c96..e13fb41 100644
      private fun logWarning(message: String, throwable: Throwable? = null) {
        Log.w(TAG, message, throwable)
      }
-@@ -220,6 +281,8 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -157,6 +292,7 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+   override fun onAttachedToWindow() {
+     super.onAttachedToWindow()
+     if (!isSupported) return
++    liveViews.add(this)
+ 
+     // Resolve the capture root once the parent chain has settled (on a
+     // re-attach during navigation it is not settled at attach time — same
+@@ -164,10 +300,15 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     // last resort: software capture self-excludes via the draw() guard.
+     val runnable = Runnable {
+       initRunnable = null
+-      val source =
+-        findNearestScreenAncestor() ?: findNearestReactRootView() ?: parent as? ViewGroup
+-      captureSource = source
+-      source?.let { SharedBackdropCapture.register(it) }
++      // 2026-12-04：若首帧 dispatchDraw 已抢先把抓屏源解析好（见
++      // resolveCaptureSourceNow），这里不能重复 register —— register 是
++      // refCount++，多调一次会导致 cleanup 只减一次、Entry 永久泄漏。
++      if (captureSource == null) {
++        val source =
++          findNearestScreenAncestor() ?: findNearestReactRootView() ?: parent as? ViewGroup
++        captureSource = source
++        source?.let { SharedBackdropCapture.register(it) }
++      }
+       refreshBackdrop()
+     }
+     initRunnable = runnable
+@@ -210,6 +351,7 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+   }
+ 
+   fun cleanup() {
++    liveViews.remove(this)
+     initRunnable?.let { removeCallbacks(it) }
+     initRunnable = null
+     removeCallbacks(backdropTicker)
+@@ -220,6 +362,8 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      }
      registeredTreeObserver = null
      appliedGeneration = -1L
@@ -188,20 +341,89 @@ index ab47c96..e13fb41 100644
      if (isSupported) {
        glassNode?.discardDisplayList()
      }
-@@ -266,6 +329,12 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -248,6 +392,19 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     // directly and would bake the React children into their own backdrop —
+     // the shader would then refract the children along with the background.
+     if (SharedBackdropCapture.captureInProgress) return
++
++    // 2026-12-03：检测全局纯磨砂开关是否变化（设置页切主题时由 bridge 写入）。
++    // generation 变化 → 标脏 → 下一帧 applyRenderEffect 按新的 flatFrost 复合判定
++    // 重建效果链（挂/摘 shader）。这是让 bridge 开关真正驱动渲染的关键一环。
++    if (appliedPureFrostGeneration != pureFrostGeneration) {
++      appliedPureFrostGeneration = pureFrostGeneration
++      effectDirty = true
++      if (diagPureFrost) {
++        Log.i(TAG, "ODK_PUREFROST apply view=$this gen=$pureFrostGeneration " +
++          "prop=$flatFrostProp global=$pureFrostGlobal flatFrost=$flatFrost")
++      }
++    }
++
+     if (isSupported && canvas.isHardwareAccelerated && updateGlassNode()) {
+       glassNode?.let { canvas.drawRenderNode(it) }
+     }
+@@ -264,25 +421,94 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+   private fun updateGlassNode(): Boolean {
+     if (shaderFailed || width <= 0 || height <= 0) return false
      val node = glassNode ?: return false
-     val source = captureSource ?: return false
+-    val source = captureSource ?: return false
+-
++    // 2026-12-04 首帧懒解析抓屏源（「进入新页面玻璃要等一下才出来」根治）。
++    // 原实现只在 onAttachedToWindow 里 post{} 解析 source，此前的每一帧
++    // updateGlassNode 都因 captureSource==null 直接 return false —— 玻璃层
++    // 完全不绘制，用户看到的是「先一块透明/无磨砂，过一会儿玻璃才浮现」。
++    // 页面转场 + 布局繁忙时 post 还会被推迟若干帧，延迟更明显。
++    // dispatchDraw 晚于 attach（布局已完成、parent 链已稳定），同步解析安全；
++    // 抓屏递归由 SharedBackdropCapture.captureInProgress 守卫（见 dispatchDraw 首行）。
++    val source = captureSource ?: resolveCaptureSourceNow() ?: return false
++
++    // 当前位置必须在冻结判断之前算出来：冻结期虽然不重截背景，但采样偏移
++    // 仍要跟着视图走（见下面的 frozen 分支）。
+     source.getLocationInWindow(sourceLocation)
+     getLocationInWindow(ownLocation)
+     val offsetX = ownLocation[0] - sourceLocation[0]
+     val offsetY = ownLocation[1] - sourceLocation[1]
  
 +    // 转场冻结：干净帧（无待应用变化）保持静态画面；冷视图与 effectDirty
 +    // （底栏让位动画逐帧改尺寸）放行，几何/效果实时正确且不触发全屏重截。
 +    if (backdropFrozenClean()) {
++      // 2026-12-05 修复「玻璃在动、玻璃里的壁纸不动」：
++      // 原来这里直接 return true，采样偏移被钉死在卡片本地坐标里。整页转场
++      // 壳做 38px 浮起/下沉时，玻璃跟着整页走、玻璃里的背景却贴着卡不动 ——
++      // 观感就是玻璃和背景「两层」在打架。新页第一帧刚录完还没这个偏移差，
++      // 从第二帧起才钉住，所以正好是「刚切换那一刻最明显」。
++      //
++      // 这里只重做一次 blit（scale + drawBitmap，sub-rect 采样），**不重截
++      // 全屏**：冻结省的是 SharedBackdropCapture 的软件栅格化 + 预模糊。
++      //
++      // ⚠️ 但重录也有代价：它会弄脏这一帧的绘制，挂着
++      // `renderToHardwareTextureAndroid` 的整页离屏层就得重新渲染一次。逐帧
++      // 重录等于把转场「只挪纹理 + 改 alpha」的优化整个废掉，所以按 8px 的
++      // 台阶重录 —— 38px 的转场全程只重录 4~5 次，剩下每帧零绘制。
++      // 8px 的台阶落在 18px 高斯磨砂里完全看不出来（观感与逐帧一致），
++      // 但足够让背景不再「焊」在卡片上。转场结束 onBackdropResumed 会做一次
++      // 精确重抓，残余的 <8px 偏差在那一下抹平。
++      val offsetSettled =
++        appliedOffsetX != Int.MIN_VALUE &&
++          appliedOffsetY != Int.MIN_VALUE &&
++          Math.abs(offsetX - appliedOffsetX) < FROZEN_REBLIT_STEP_PX &&
++          Math.abs(offsetY - appliedOffsetY) < FROZEN_REBLIT_STEP_PX
++      if (offsetSettled && node.hasDisplayList()) {
++        return true
++      }
++      val frozenBitmap =
++          SharedBackdropCapture.peek(source, capturePreBlurRadius(glassType, flatFrost))
++      if (frozenBitmap != null) {
++        appliedGeneration = SharedBackdropCapture.generationOf(source)
++        appliedOffsetX = offsetX
++        appliedOffsetY = offsetY
++        recordBlit(node, frozenBitmap, offsetX, offsetY)
++      }
 +      return true
 +    }
 +
-     source.getLocationInWindow(sourceLocation)
-     getLocationInWindow(ownLocation)
-     val offsetX = ownLocation[0] - sourceLocation[0]
-@@ -277,12 +346,34 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     // While this view is moving across the source (scrolling), a stale
+     // capture shows OTHER scrolling content at its old window position
+     // swimming through the glass. Refresh the shared capture at frame
      // cadence during motion — still one rasterization per interval across
      // all glass views — and fall back to the relaxed idle cadence
      // (SHARED_CAPTURE_MAX_AGE_MS, driven by the ticker) once still.
@@ -227,31 +449,105 @@ index ab47c96..e13fb41 100644
 +        source,
 +        CAPTURE_DOWNSAMPLE,
 +        BACKDROP_REFRESH_MS,
-+        capturePreBlurRadius(glassType),
++        capturePreBlurRadius(glassType, flatFrost),
 +      )
      }
  
      // acquire can recycle and replace the bitmap when the capture root resizes.
 -    val bitmap = SharedBackdropCapture.peek(source) ?: return false
 +    val bitmap =
-+        SharedBackdropCapture.peek(source, capturePreBlurRadius(glassType))
++        SharedBackdropCapture.peek(source, capturePreBlurRadius(glassType, flatFrost))
 +            ?: return false
      val generation = SharedBackdropCapture.generationOf(source)
      if (
        generation == appliedGeneration &&
-@@ -314,6 +405,11 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
-     if (effectDirty) {
-       applyRenderEffect(node)
-     }
+@@ -297,24 +523,77 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     appliedOffsetX = offsetX
+     appliedOffsetY = offsetY
+ 
++    recordBlit(node, bitmap, offsetX, offsetY)
++
++    if (effectDirty) {
++      applyRenderEffect(node)
++    }
 +    // 静态真高斯：首帧背景已成功录制，从这里开始冻结 —— 之后
 +    // backdropFrozenClean() / refreshBackdrop33 都会跳过重截，玻璃静止不动。
 +    if (freezeBackdrop) {
 +      backdropFrozen = true
 +    }
-     return true
++    return true
++  }
++
++  /**
++   * 按窗口偏移把共享截图的本卡 sub-rect 录进 glassNode（纯 blit，不抓屏）。
++   *
++   * 抽出来是因为「冻结期跟随位置重录」（见 updateGlassNode 的 frozen 分支）
++   * 与「正常路径」用的是同一段录制逻辑，两边必须逐字一致，否则冻结前后的
++   * 采样会出现亚像素级错位。
++   *
++   * 位图坐标放大回窗口像素、偏移用 FLOAT：整数 sub-rect 会把背景量化到
++   * CAPTURE_DOWNSAMPLE 像素一格，滚动时会读成玻璃「抖」。
++   */
++  private fun recordBlit(node: RenderNode, bitmap: Bitmap, offsetX: Int, offsetY: Int) {
+     node.setPosition(0, 0, width, height)
+     val downsample = CAPTURE_DOWNSAMPLE.toFloat()
+     val recording = node.beginRecording(width, height)
+     try {
+-      // Scale bitmap pixels up to window pixels and position with FLOAT
+-      // offsets: integer sub-rects quantize the backdrop to
+-      // CAPTURE_DOWNSAMPLE-pixel steps, which reads as the glass "shaking"
+-      // against smoothly-scrolling content.
+       recording.scale(downsample, downsample)
+       recording.drawBitmap(bitmap, -offsetX / downsample, -offsetY / downsample, capturePaint)
+     } finally {
+       node.endRecording()
+     }
++  }
+ 
+-    if (effectDirty) {
+-      applyRenderEffect(node)
+-    }
+-    return true
++  /**
++   * 解冻补抓（2026-12-05）。转场期间玻璃冻结、只画最后一帧静态画面；解冻后
++   * 原本要等 ticker 的抓屏节流（100~200ms）才重截 —— 用户看到「切到新页后
++   * 玻璃底下的背景不马上刷新，卡一下才对」。解冻时主动把节流清零、立即重截
++   * 并重录一次：等待消失，那一次抓屏的开销不变。转场过程中的冻结行为不变。
++   * 由 ReactNativeBlurFreezeModule.setSuspended(false) 在 UI 线程调用。
++   */
++  fun onBackdropResumed() {
++    if (!constructed || !isSupported || !isAttachedToWindow) return
++    // 连续解冻只保留最后一次
++    removeCallbacks(resumeRefresh)
++    postDelayed(resumeRefresh, RESUME_REFRESH_DELAY_MS)
++  }
++
++  private val resumeRefresh: Runnable = Runnable { freshCaptureAfterResume() }
++
++  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
++  private fun freshCaptureAfterResume() {
++    if (!isAttachedToWindow || !canRefreshBackdrop || shaderFailed) return
++    // 期间又开始新一轮转场：交给那一次解冻再补抓
++    if (backdropSuspendedGlobal) return
++    val source = captureSource ?: return
++    if (source.width <= 0 || source.height <= 0) return
++    ensureEngine()
++    // 静态真高斯（顶栏）在转场中截到的首帧同样可能是转场态：解冻一次，
++    // 重录后 updateGlassNode 会重新置冻。冻结的视图原本永远不会重截。
++    backdropFrozen = false
++    // 一轮解冻里，同一个抓屏源只由第一块玻璃强制重截；其余玻璃复用
++    // 新 bitmap。每块视图仍 invalidate 并按自己的 offset 重录 sub-rect，
++    // 所以只是去掉重复全屏抓屏，采样位置与最终画面完全不变。
++    SharedBackdropCapture.acquireForResume(
++        source,
++        CAPTURE_DOWNSAMPLE,
++        capturePreBlurRadius(glassType, flatFrost),
++      )
++    invalidate()
    }
  
-@@ -332,6 +428,19 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+   private fun refreshBackdrop() {
+@@ -332,6 +611,19 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      // dispatchDraw skips it entirely.
      if (shaderFailed) return
  
@@ -271,21 +567,24 @@ index ab47c96..e13fb41 100644
      // One shared, downsampled capture of the source, re-rasterized at most
      // every SHARED_CAPTURE_MAX_AGE_MS across every glass view on the screen.
      // The node itself is re-recorded inside the draw pass (updateGlassNode),
-@@ -339,7 +448,12 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -339,7 +631,15 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      // effect actually changed — a fully idle screen therefore stops
      // invalidating (and stops forcing the window to re-render 30x/s), while
      // scrolling gets per-frame backdrop tracking from dispatchDraw.
 -    SharedBackdropCapture.acquire(source, CAPTURE_DOWNSAMPLE, SHARED_CAPTURE_MAX_AGE_MS)
++    // 2026-11-27：flatFrost（MIUIX 半透明）静止节流放宽到 200ms，
++    // 只省静止时的全屏栅格化；滑动路径在 updateGlassNode 仍按 33ms 抓屏，
++    // 不受此值影响。非 flatFrost 保持 100L，其它风格零行为变化。
 +    SharedBackdropCapture.acquire(
 +        source,
 +        CAPTURE_DOWNSAMPLE,
-+        SHARED_CAPTURE_MAX_AGE_MS,
-+        capturePreBlurRadius(glassType),
++        if (flatFrost) SHARED_CAPTURE_MAX_AGE_MS_FLAT else SHARED_CAPTURE_MAX_AGE_MS,
++        capturePreBlurRadius(glassType, flatFrost),
 +      )
        ?: return
      if (SharedBackdropCapture.generationOf(source) != appliedGeneration || effectDirty) {
        invalidate()
-@@ -366,9 +480,9 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -366,9 +666,9 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      // header retained in the resource) rather than consumed from its AAR: the
      // published artifact requires compileSdk 37+, and only the shader is
      // usable inside RN anyway (see the class comment).
@@ -298,7 +597,47 @@ index ab47c96..e13fb41 100644
    }
  
    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@@ -405,15 +519,34 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -386,13 +686,35 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+     shader.setFloatUniform("size", floatArrayOf(w, h))
+     shader.setFloatUniform("offset", floatArrayOf(0f, 0f))
+     shader.setFloatUniform("cornerRadii", floatArrayOf(radius, radius, radius, radius))
+-    shader.setFloatUniform("refractionHeight", convertDpToPx(REFRACTION_HEIGHT_DP))
+-    shader.setFloatUniform("refractionAmount", -convertDpToPx(REFRACTION_OFFSET_DP))
+-    shader.setFloatUniform("depthEffect", DEPTH_EFFECT)
+-    shader.setFloatUniform("chromaticAberration", DISPERSION)
++    // 2026-11-27 无折射磨砂：仅 flatFrost 档把四个镜片旋钮归零。
++    // 注意 refractionHeight 必须留一个极小正数而不是 0 —— AGSL main() 里
++    // circleMap(1 - (-sd / refractionHeight)) 会拿它作除数，传 0 会在
++    // 边缘像素产生除零（NaN）。0.01px 的边缘带肉眼不可见；同时
++    // refractionAmount / chromaticAberration 已归零，即便进入边缘分支
++    // 也不会有折射位移或色散，只剩纯粹的取样 + 后置高斯模糊。
++    shader.setFloatUniform(
++      "refractionHeight",
++      if (flatFrost) 0.01f else convertDpToPx(REFRACTION_HEIGHT_DP)
++    )
++    shader.setFloatUniform(
++      "refractionAmount",
++      if (flatFrost) 0f else -convertDpToPx(REFRACTION_OFFSET_DP)
++    )
++    shader.setFloatUniform("depthEffect", if (flatFrost) 0f else DEPTH_EFFECT)
++    shader.setFloatUniform("chromaticAberration", if (flatFrost) 0f else DISPERSION)
+     shader.setFloatUniform("contrast", 0f)
+     shader.setFloatUniform("whitePoint", 0f)
+     shader.setFloatUniform("chromaMultiplier", 1f)
++    // 2026-11-28 纯磨砂塑料板：flatFrost（MIUIX 半透明）关掉 shader 的
++    // 自适应提亮（原来「抛光玻璃自发光」的元凶），只留高斯模糊+tint 染色，
++    // 观感=哑光磨砂；因为抓屏仍逐帧刷新，背景照样跟着滑动流动。
++    // 其余风格（液态玻璃/标准/实底/深色）传 0.45，零行为变化。
++    shader.setFloatUniform("lumaLiftStrength", if (flatFrost) 0f else 0.45f)
++    // 2026-12-01 纯磨砂板：flatFrost（MIUIX 半透明档）传 1 → shader main() 早退，
++    // 直接返回原样背景采样、不加 tint 色罩（"纯模糊透壁纸"），整条玻璃管线跳过；
++    // 高斯模糊(18px)与逐帧抓屏仍在效果链/SharedBackdropCapture 中，
++    // 观感=会流动的纯模糊磨砂板。其余风格 flatFrost=false → 传 0，走原玻璃逻辑。
++    shader.setFloatUniform("plainFrost", if (flatFrost) 1f else 0f)
+     // Shader-modulated tint, so the iOS formula (tint's own alpha scaled by
+     // glassOpacity) maps directly — no scrim, no alpha cap needed.
+     shader.setFloatUniform(
+@@ -405,18 +727,71 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
      )
      shader.setFloatUniform("tintAlpha", (Color.alpha(glassTintColor) / 255f) * glassOpacity)
  
@@ -330,19 +669,56 @@ index ab47c96..e13fb41 100644
 +      } else {
 +        CLEAR_BLUR_RADIUS
 +      }
-+    if (effectChainBlurRadius != postBlur) {
-+      val shaderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-+      val effect = RenderEffect.createChainEffect(
-+        shaderEffect,
-+        RenderEffect.createBlurEffect(postBlur, postBlur, Shader.TileMode.CLAMP)
-+      )
++    // 2026-12-02 纯磨砂定稿：MIUIX 半透明档（flatFrost）物理摘掉 shader。
++    // 旧方案靠 uniform 把 refraction/chromatic/luma 拧到 0，但 shader 框架仍在，
++    // 圆角边缘的多重采样 + 18px 高斯仍会读成「液态玻璃边缘折射」（真机实测）。
++    // 现在这一档根本不创建 RuntimeShaderEffect —— 效果链只剩「抓屏 bitmap →
++    // 高斯模糊」，没有镜片、没有采样位移，观感=会流动的纯磨砂，零折射零高光。
++    // 其余风格（液态玻璃/标准/实底/深色）flatFrost=false，原样挂 shader 链，
++    // 行为逐字不变；tint uniform 清不清零都不影响（早退分支已不读）。
++    if (effectChainBlurRadius != postBlur || effectChainPlainFrost != flatFrost) {
++      val blur = RenderEffect.createBlurEffect(postBlur, postBlur, Shader.TileMode.CLAMP)
++      val effect = if (flatFrost) {
++        // 纯模糊档：只挂高斯，shader 一行都不跑。
++        blur
++      } else {
++        val shaderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
++        // shader 档：高斯后置在 shader 之后（先折射再糊），顺序与改动前一致。
++        RenderEffect.createChainEffect(shaderEffect, blur)
++      }
 +      node.setRenderEffect(effect)
 +      effectChainBlurRadius = postBlur
++      effectChainPlainFrost = flatFrost
++      if (diagPureFrost) {
++        Log.i(TAG, "ODK_PUREFROST CHAIN view=$this flatFrost=$flatFrost " +
++          "shaderAttached=${!flatFrost} blur=${postBlur}px")
++      }
 +    }
      effectDirty = false
    }
  
-@@ -440,21 +573,42 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
++  /**
++   * 2026-12-04：同步解析抓屏源，只在 captureSource 仍为 null（首帧）时调用。
++   *
++   * 解析顺序与 onAttachedToWindow 的 post 版本完全一致，保证拿到的 source
++   * 相同（优先最近的 Screen，其次 ReactRootView，最后退化到父容器）。返回
++   * null 表示 parent 链还没建立，调用方保持「本帧不画玻璃」，等 post 兜底。
++   */
++  private fun resolveCaptureSourceNow(): ViewGroup? {
++    val existing = captureSource
++    if (existing != null) return existing
++    val resolved =
++      findNearestScreenAncestor() ?: findNearestReactRootView() ?: (parent as? ViewGroup)
++        ?: return null
++    captureSource = resolved
++    SharedBackdropCapture.register(resolved)
++    return resolved
++  }
++
+   private fun findNearestScreenAncestor(): ViewGroup? {
+     var currentParent = this.parent
+     while (currentParent != null) {
+@@ -440,21 +815,54 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
    }
  
    fun setGlassType(type: String) {
@@ -367,6 +743,18 @@ index ab47c96..e13fb41 100644
 +    effectDirty = true
 +  }
 +
++  /**
++   * 2026-11-27 无折射磨砂开关（仅 MIUIX 半透明档）。
++   * 值变化才标脏，避免 Fabric 每次重渲染重复重建 GPU 效果链。
++   */
++  fun setFlatFrost(flat: Boolean) {
++    // 2026-12-03：底层 prop 写入 flatFrostProp；生效值由复合 getter flatFrost 决定
++    // （prop OR 全局桥开关）。若全局开关已开，即使 prop 传 false 也保持纯磨砂。
++    if (flatFrostProp == flat) return
++    flatFrostProp = flat
++    effectDirty = true
++  }
++
    /**
     * Set the glass tint color.
     * @param color React Native color int, or null for no tint
@@ -387,7 +775,7 @@ index ab47c96..e13fb41 100644
      effectDirty = true
    }
  
-@@ -485,26 +639,31 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
+@@ -485,26 +893,31 @@ class ReactNativeLiquidGlassView(context: Context) : FrameLayout(context) {
    }
  
    fun setBorderRadius(radius: Float) {
@@ -420,10 +808,10 @@ index ab47c96..e13fb41 100644
      updateCornerRadius()
    }
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassViewManager.kt b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassViewManager.kt
-index cdb2732..c696589 100644
+index cdb2732..ac96ec6 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassViewManager.kt
 +++ b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/ReactNativeLiquidGlassViewManager.kt
-@@ -44,6 +44,11 @@ class ReactNativeLiquidGlassViewManager : ViewGroupManager<ReactNativeLiquidGlas
+@@ -44,6 +44,16 @@ class ReactNativeLiquidGlassViewManager : ViewGroupManager<ReactNativeLiquidGlas
      view?.setGlassOpacity(glassOpacity.toFloat())
    }
  
@@ -432,11 +820,16 @@ index cdb2732..c696589 100644
 +    view?.setFreezeBackdrop(freezeBackdrop)
 +  }
 +
++  @ReactProp(name = "flatFrost")
++  override fun setFlatFrost(view: ReactNativeLiquidGlassView?, flatFrost: Boolean) {
++    view?.setFlatFrost(flatFrost)
++  }
++
    @ReactProp(name = "isInteractive")
    override fun setIsInteractive(view: ReactNativeLiquidGlassView?, isInteractive: Boolean) {
      view?.setIsInteractive(isInteractive)
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/SharedBackdropCapture.kt b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/SharedBackdropCapture.kt
-index c15ec61..e45cf22 100644
+index c15ec61..eb50c1b 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/SharedBackdropCapture.kt
 +++ b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/java/com/sbaiahmed1/reactnativeblur/SharedBackdropCapture.kt
 @@ -2,6 +2,7 @@ package com.sbaiahmed1.reactnativeblur
@@ -456,22 +849,38 @@ index c15ec61..e45cf22 100644
    private class Entry {
      var bitmap: Bitmap? = null
      var canvas: Canvas? = null
-@@ -27,10 +30,54 @@ internal object SharedBackdropCapture {
+@@ -27,10 +30,70 @@ internal object SharedBackdropCapture {
      // Bumped on every successful capture so consumers can cheaply detect
      // whether the shared bitmap changed since they last consumed it.
      var generation = 0L
 +    // 2026-11-15 真磨砂 GPU 减负：regular 卡的 18px 模糊从"每卡每帧后置
 +    // pass"改为"共享截图阶段预模糊一次"。这里保存按 regular 半径预模糊
 +    // 的副本（清晰原图保留给 clear 视图），副本按代数/半径失效重算。
-+    var blurred: Bitmap? = null
-+    var blurredRadius = -1
-+    var blurredAtGen = -1L
++    // 2026-12-04 性能修复：预模糊改在后台线程算 → 这几个字段跨线程读写，volatile
++    @Volatile var blurred: Bitmap? = null
++    @Volatile var blurredRadius = -1
++    @Volatile var blurredAtGen = -1L
++    @Volatile var blurBusy = false
 +    // 已同步到的静态背板代数（与 staticGen 不等时重绘一次）
 +    var staticSyncedGen = -1
    }
  
    private val entries = HashMap<View, Entry>()
  
++  // 2026-12-04 性能修复：CPU 盒式预模糊专用后台线程。
++  //
++  // 之前这段（ensureBlurred → boxBlurInPlace）在 UI 线程同步跑：滑动时每
++  // 33ms 一次抓屏，抓完立刻做 2 轮 × (水平+垂直) = 4 遍全图逐像素 Kotlin
++  // 循环 + getPixels/setPixels 整图搬运 + 2×w*h IntArray 分配。小米 12 实测
++  // 单次 25~40ms，直接把 30fps 滑动压到个位数帧。
++  //
++  // 液态玻璃档 preBlurRadius=0 根本不走这段 —— 所以「MIUIX 半透明比液态
++  // 玻璃还卡」。现在只把计算挪到后台，UI 线程仅剩一次 getPixels（约 1ms），
++  // 磨砂图晚 1~2 帧更新，肉眼无感，观感与同步版完全一致。
++  private val blurExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
++    Thread(r, "ODK-FrostBlur").apply { priority = Thread.NORM_PRIORITY - 1 }
++  }
++
 +  // ── 2026-11-18 静态背板模式（真磨砂不卡）────────────────────────────
 +  // 真磨砂的壁纸是 App 内置固定图（整 App 共用一张），本不需要每帧抓屏：
 +  // 原生 WallpaperBlurModule 已把这张壁纸按屏幕尺寸预模糊成 glass PNG。
@@ -511,7 +920,7 @@ index c15ec61..e45cf22 100644
    /**
     * True while a shared capture is rasterizing a source. Glass views check
     * this in draw() so that ALL of them are excluded from the shared backdrop
-@@ -50,6 +97,9 @@ internal object SharedBackdropCapture {
+@@ -50,6 +113,9 @@ internal object SharedBackdropCapture {
      entry.refCount--
      if (entry.refCount <= 0) {
        entry.bitmap?.recycle()
@@ -521,7 +930,7 @@ index c15ec61..e45cf22 100644
        entries.remove(source)
      }
    }
-@@ -59,7 +109,12 @@ internal object SharedBackdropCapture {
+@@ -59,7 +125,12 @@ internal object SharedBackdropCapture {
     * when the cached one is older than [maxAgeMs] — so any number of glass
     * views refreshing in the same interval share a single capture.
     */
@@ -535,7 +944,7 @@ index c15ec61..e45cf22 100644
      val entry = entries[source] ?: return null
      if (source.width <= 0 || source.height <= 0) return null
  
-@@ -69,6 +124,10 @@ internal object SharedBackdropCapture {
+@@ -69,6 +140,10 @@ internal object SharedBackdropCapture {
      val sizeChanged = bitmap == null || bitmap.width != bitmapWidth || bitmap.height != bitmapHeight
      if (sizeChanged) {
        entry.bitmap?.recycle()
@@ -546,7 +955,7 @@ index c15ec61..e45cf22 100644
        bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
        entry.bitmap = bitmap
        entry.canvas = Canvas(bitmap)
-@@ -76,8 +135,48 @@ internal object SharedBackdropCapture {
+@@ -76,8 +151,48 @@ internal object SharedBackdropCapture {
      }
  
      val now = SystemClock.uptimeMillis()
@@ -596,77 +1005,151 @@ index c15ec61..e45cf22 100644
      }
  
      val canvas = entry.canvas ?: return bitmap
-@@ -102,7 +201,34 @@ internal object SharedBackdropCapture {
+@@ -102,14 +217,202 @@ internal object SharedBackdropCapture {
        entry.lastCaptureUptimeMs = now
        entry.generation++
      }
--    return bitmap
 +    // 2026-11-15 真磨砂 GPU 减负：按调用方玻璃类型把截图预模糊成副本。
 +    // regular 的 18px 屏幕模糊 ÷ 降采样 ≈ 5px 截图模糊，在 1/4 分辨率小图
 +    // 上一次算好，所有 regular 卡共享 —— 逐帧的 18px 模糊 pass 全部省掉。
 +    if (preBlurRadius > 0 && captured) {
-+      ensureBlurred(entry, preBlurRadius)
++      scheduleBlurred(entry, preBlurRadius)
 +    }
 +    return if (preBlurRadius > 0) entry.blurred ?: bitmap else bitmap
 +  }
 +
-+  /** 取(或现算)指定半径的预模糊副本；半径/代数变化时重算。 */
-+  private fun ensureBlurred(entry: Entry, radius: Int) {
++  /**
++   * 2026-12-06 解冻补抓去重：一轮解冻里，同一个 source 只允许第一块玻璃
++   * 强制重截，其余玻璃复用这张新图、只重录各自的 sub-rect。
++   *
++   * 旧实现让每块玻璃都用 maxAge=0 调 acquire：即使它们在同一毫秒、共用
++   * 同一个 source，也会各自 source.draw 一次全屏。玻璃越多，解冻那一帧
++   * 越容易出现几十次连续软件栅格化，表现为切页「有时很卡、有时很顺」。
++   *
++   * 弱引用集合避免已经离屏/卸载的 Screen 被这轮状态额外保住；只由 UI 线程
++   * 在 beginResumeRefresh / acquireForResume 中读写。
++   */
++  private val resumeCapturedSources =
++    java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
++
++  /** 开始一轮新的解冻补抓。必须先于本轮所有 acquireForResume 调用。 */
++  fun beginResumeRefresh() {
++    resumeCapturedSources.clear()
++  }
++
++  /**
++   * 本轮第一次碰到 source：maxAge=0，强制拿到正确的新背景。
++   * 后续玻璃：maxAge=Long.MAX_VALUE，尺寸没变就只读共享 bitmap，不再抓屏。
++   * 尺寸变化仍由 acquire 的 sizeChanged 分支正常重截，不能拿旧尺寸位图。
++   *
++   * 第一次抓屏失败时不记录成功，下一块玻璃还可以重试；静态背板没有
++   * source.draw / generation 增长，本来就没有抓屏风暴，直接视为已处理。
++   */
++  fun acquireForResume(
++      source: View,
++      downsample: Int,
++      preBlurRadius: Int = 0,
++  ): Bitmap? {
++    val first = resumeCapturedSources.add(source)
++    val before = generationOf(source)
++    val bitmap = acquire(
++      source,
++      downsample,
++      if (first) 0L else Long.MAX_VALUE,
++      preBlurRadius,
++    )
++    if (
++      first &&
++      !hasStaticBackdrop() &&
++      generationOf(source) == before
++    ) {
++      resumeCapturedSources.remove(source)
++    }
+     return bitmap
+   }
+ 
++  /**
++   * 2026-12-04 性能修复：把 CPU 盒式预模糊提交到后台线程（原 ensureBlurred
++   * 是 UI 线程同步执行，滑动时每 33ms 卡 25~40ms）。
++   *
++   * UI 线程只做一次 getPixels 拷贝（约 1ms），模糊计算与回写在
++   * ODK-FrostBlur 上串行执行；同一 entry 最多一个任务在跑（blurBusy 去重，
++   * 不排队、不积压内存）。结果仍写进 entry.blurred，观感与同步版逐像素一致。
++   */
++  private fun scheduleBlurred(entry: Entry, radius: Int) {
++    if (entry.blurBusy) return
 +    val sharp = entry.bitmap ?: return
++    val w = sharp.width
++    val h = sharp.height
++    if (w <= 0 || h <= 0) return
 +    if (entry.blurred != null && entry.blurredRadius == radius &&
 +        entry.blurredAtGen == entry.generation
 +    ) {
 +      return
 +    }
-+    if (entry.blurred == null || entry.blurred!!.width != sharp.width ||
-+        entry.blurred!!.height != sharp.height
-+    ) {
-+      entry.blurred?.recycle()
-+      entry.blurred =
-+          Bitmap.createBitmap(sharp.width, sharp.height, Bitmap.Config.ARGB_8888)
++    // 源位图会被 UI 线程下一帧 eraseColor + source.draw 重写，必须先拷一份像素。
++    val srcPixels =
++        try {
++          IntArray(w * h).also { sharp.getPixels(it, 0, w, 0, 0, w, h) }
++        } catch (_: Throwable) {
++          return
++        }
++    val srcGen = entry.generation
++    entry.blurBusy = true
++    try {
++      blurExecutor.execute {
++        try {
++          // 已注销（切页/卸载）：丢弃结果，避免写入孤儿 bitmap
++          if (entry.refCount > 0) {
++            val tmp = IntArray(w * h)
++            var cur = srcPixels
++            var buf = tmp
++            repeat(2) {
++              horizontalPass(cur, buf, w, h, radius)
++              verticalPass(buf, cur, w, h, radius)
++            }
++            // repeat 偶数次后 cur 仍是 srcPixels，模糊结果已就地写回
++            val dst =
++                entry.blurred?.takeIf { !it.isRecycled && it.width == w && it.height == h }
++                    ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
++                        .also { entry.blurred = it }
++            dst.setPixels(cur, 0, w, 0, 0, w, h)
++            entry.blurredRadius = radius
++            entry.blurredAtGen = srcGen
++          }
++        } catch (_: Throwable) {
++          // 后台失败（如 dst 已被回收）：保留上一次的 blurred，UI 回落清晰图
++        } finally {
++          entry.blurBusy = false
++        }
++      }
++    } catch (_: Throwable) {
++      entry.blurBusy = false
 +    }
-+    entry.blurred!!.eraseColor(0)
-+    boxBlurInPlace(entry.blurred!!, sharp, 2, radius)
-+    entry.blurredRadius = radius
-+    entry.blurredAtGen = entry.generation
-   }
- 
++  }
++
    /** Generation of the last successful capture for [source]; consumers use it
-@@ -111,5 +237,92 @@ internal object SharedBackdropCapture {
+    * to skip re-recording when neither the bitmap nor their sub-rect moved. */
+   fun generationOf(source: View): Long = entries[source]?.generation ?: 0L
  
    /** The current shared bitmap for [source] WITHOUT capturing — safe to call
     * from inside a draw pass, where rasterizing the source is not. */
 -  fun peek(source: View): Bitmap? = entries[source]?.bitmap
 +  fun peek(source: View, preBlurRadius: Int = 0): Bitmap? {
 +    val entry = entries[source] ?: return null
-+    return if (preBlurRadius > 0 &&
-+        entry.blurred != null &&
-+        entry.blurredRadius == preBlurRadius &&
-+        entry.blurredAtGen == entry.generation
-+    ) {
-+      entry.blurred
-+    } else {
-+      entry.bitmap
++    // 2026-12-04：预模糊已异步化，blurredAtGen 必然滞后 1~2 帧。这里不能再
++    // 用「blurredAtGen == generation」判断 —— 否则每次抓屏后到后台算完之间
++    // 都会回落清晰图，画面逐帧在「糊/清晰」之间闪。只要模糊副本存在且未
++    // 回收就直接用（旧一帧的磨砂图肉眼不可见）。
++    if (preBlurRadius > 0) {
++      val b = entry.blurred
++      if (b != null && !b.isRecycled) return b
 +    }
++    return entry.bitmap
 +  }
 +
-+  /** 2 轮迭代盒式模糊：src 保留，结果写 dst（滑动窗口 O(N)）。 */
-+  private fun boxBlurInPlace(dst: Bitmap, src: Bitmap, iterations: Int, radius: Int) {
-+    val w = src.width
-+    val h = src.height
-+    if (w <= 0 || h <= 0) return
-+    val pixels = IntArray(w * h)
-+    src.getPixels(pixels, 0, w, 0, 0, w, h)
-+    val tmp = IntArray(w * h)
-+    var cur = pixels
-+    var buf = tmp
-+    repeat(iterations) {
-+      horizontalPass(cur, buf, w, h, radius)
-+      verticalPass(buf, cur, w, h, radius)
-+    }
-+    dst.eraseColor(0)
-+    dst.setPixels(cur, 0, w, 0, 0, w, h)
-+  }
++  // 2026-12-04：原 boxBlurInPlace（UI 线程同步盒式模糊）已由 scheduleBlurred
++  // 取代 —— 同样的像素算法，搬到 ODK-FrostBlur 后台线程执行。
 +
 +  private fun horizontalPass(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
 +    val window = 2 * r + 1
@@ -727,10 +1210,30 @@ index c15ec61..e45cf22 100644
 +
  }
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/res/raw/rnblur_liquidglass_effect.agsl b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/res/raw/rnblur_liquidglass_effect.agsl
-index cce751f..57adc91 100644
+index cce751f..3bc7779 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/android/src/main/res/raw/rnblur_liquidglass_effect.agsl
 +++ b/node_modules/@sbaiahmed1/react-native-blur/android/src/main/res/raw/rnblur_liquidglass_effect.agsl
-@@ -111,6 +111,25 @@ half4 saturateColor(half4 color, float amount) {
+@@ -46,6 +46,19 @@ uniform float contrast;
+ uniform float whitePoint;
+ uniform float chromaMultiplier;
+ 
++// 2026-11-28 磨砂板开关：控制 applyLumaLift 的自适应提亮强度。
++// MIUIX 半透明档(flatFrost)传 0 = 彻底关掉「自发光/抛光玻璃」质感，
++// 只留高斯模糊 + tint 染色 = 哑光磨砂塑料板；其余风格传 0.45 保持原样。
++uniform float lumaLiftStrength;
++
++// 2026-12-01 纯磨砂板开关（plainFrost = MIUIX 半透明档 flatFrost）：
++// 传 1 时 main() 直接早退，只返回原样背景采样 —— 不加任何 tint 色罩，
++// 整条玻璃管线（折射/色散/提亮/饱和/边缘多重采样）全部跳过。
++// 18px 后置高斯模糊在 Kotlin 效果链、逐帧抓屏在 SharedBackdropCapture，
++// 都不在本 shader 内，故观感 = 会流动的「纯模糊透壁纸」磨砂板。
++// 其余风格（液态玻璃/标准/实底/深色）flatFrost=false → 传 0，走原玻璃逻辑。
++uniform float plainFrost;
++
+ uniform float3 tintColor;
+ uniform float tintAlpha;
+ 
+@@ -111,7 +124,39 @@ half4 saturateColor(half4 color, float amount) {
      return half4(sat, color.a);
  }
  
@@ -746,17 +1249,31 @@ index cce751f..57adc91 100644
 + * 暗壁纸上的提亮收一档，配合全局 tint 透明度下调共同解决。
 + */
 +half3 applyLumaLift(half3 rgb) {
++    // 2026-11-28：提亮强度改由 uniform 控制（原来是写死的 0.45）。
++    // lumaLiftStrength=0（MIUIX 半透明磨砂板）→ lift=0 → mix(f,白,0)=f，
++    // 数学上确定性关掉「暗处往白提亮」，纯靠 mix 无需 if 早退，观感=哑光磨砂；
++    // 其余风格传 0.45，零行为变化。
 +    float3 f = float3(rgb);
 +    float y = clamp(dot(f, float3(rgbToY)), 0.0, 1.0);
 +    float t = clamp(dot(float3(tintColor), float3(rgbToY)), 0.0, 1.0);
-+    float lift = 0.45 * t * pow(1.0 - y, 1.5);
++    float lift = lumaLiftStrength * t * pow(1.0 - y, 1.5);
 +    return half3(mix(f, float3(1.0), lift));
 +}
 +
  half4 main(float2 coord) {
++    // 2026-12-01 纯磨砂板早退：MIUIX 半透明档(plainFrost=1)直接返回
++    // 原样背景采样，不加任何 tint 色罩（"纯模糊透壁纸"）。
++    // 高斯模糊由 Kotlin 效果链里的 createBlurEffect 完成（半径不变，18px），
++    // 背景流动由 SharedBackdropCapture 逐帧抓屏完成 —— 两者都不在此 shader 内。
++    // 观感 = 糊掉的壁纸 + 背景跟手流动，无白色染色。
++    if (plainFrost > 0.5) {
++        return content.eval(coord);
++    }
++
      float2 halfSize = size * 0.5;
      float2 centeredCoord = (coord + offset) - halfSize;
-@@ -126,7 +145,7 @@ half4 main(float2 coord) {
+     float radius = radiusAt(centeredCoord, cornerRadii);
+@@ -126,7 +171,7 @@ half4 main(float2 coord) {
          baseColor.rgb = (baseColor.rgb - 0.5) * (1.0 + contrast) + 0.5;
  
          half3 tintedRGB = mix(baseColor.rgb, tintColor, tintAlpha);
@@ -765,7 +1282,7 @@ index cce751f..57adc91 100644
      }
  
      sd = min(sd, 0.0);
-@@ -182,5 +201,5 @@ half4 main(float2 coord) {
+@@ -182,5 +227,5 @@ half4 main(float2 coord) {
      color.rgb = (color.rgb - 0.5) * (1.0 + contrast) + 0.5;
  
      half3 tintedRGB = mix(color.rgb, tintColor, tintAlpha);
@@ -773,10 +1290,10 @@ index cce751f..57adc91 100644
 +    return half4(applyLumaLift(tintedRGB), color.a);
  }
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/src/LiquidGlassView.tsx b/node_modules/@sbaiahmed1/react-native-blur/src/LiquidGlassView.tsx
-index ed548f3..065239f 100644
+index ed548f3..ec28ed9 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/src/LiquidGlassView.tsx
 +++ b/node_modules/@sbaiahmed1/react-native-blur/src/LiquidGlassView.tsx
-@@ -21,6 +21,12 @@ export interface LiquidGlassViewProps extends ViewProps {
+@@ -21,6 +21,19 @@ export interface LiquidGlassViewProps extends ViewProps {
     */
    glassType?: GlassType;
  
@@ -786,35 +1303,46 @@ index ed548f3..065239f 100644
 +   */
 +  freezeBackdrop?: boolean;
 +
++  /**
++   * @description 无折射磨砂：shader 的折射/色散/深度归零，保留共享抓屏与
++   * 后置高斯模糊——底下内容照样流动，但像一块磨砂塑料板。Android only。
++   * @default false
++   */
++  flatFrost?: boolean;
++
    /**
     * @description The tint color of the glass effect. Accepts hex color strings
     * like '#FFFFFF' or color names. On platforms without native glass it also
-@@ -138,6 +144,7 @@ const LiquidGlassViewComponent = forwardRef<
+@@ -138,6 +151,8 @@ const LiquidGlassViewComponent = forwardRef<
    (
      {
        glassType = 'clear',
 +      freezeBackdrop = false,
++      flatFrost = false,
        glassTintColor = 'transparent',
        glassOpacity = 1.0,
        reducedTransparencyFallbackColor = '#FFFFFF',
-@@ -186,6 +193,7 @@ const LiquidGlassViewComponent = forwardRef<
+@@ -186,6 +201,8 @@ const LiquidGlassViewComponent = forwardRef<
        <ReactNativeLiquidGlassView
          ref={ref}
          glassType={glassType}
 +        freezeBackdrop={freezeBackdrop}
++        flatFrost={flatFrost}
          glassTintColor={glassTintColor}
          glassOpacity={glassOpacity}
          reducedTransparencyFallbackColor={reducedTransparencyFallbackColor}
 diff --git a/node_modules/@sbaiahmed1/react-native-blur/src/ReactNativeLiquidGlassViewNativeComponent.ts b/node_modules/@sbaiahmed1/react-native-blur/src/ReactNativeLiquidGlassViewNativeComponent.ts
-index ac1058e..40fdc4f 100644
+index ac1058e..7303003 100644
 --- a/node_modules/@sbaiahmed1/react-native-blur/src/ReactNativeLiquidGlassViewNativeComponent.ts
 +++ b/node_modules/@sbaiahmed1/react-native-blur/src/ReactNativeLiquidGlassViewNativeComponent.ts
-@@ -10,6 +10,8 @@ export interface NativeProps extends ViewProps {
+@@ -10,6 +10,10 @@ export interface NativeProps extends ViewProps {
    reducedTransparencyFallbackColor?: ColorValue;
    isInteractive?: CodegenTypes.WithDefault<boolean, true>;
    ignoreSafeArea?: CodegenTypes.WithDefault<boolean, true>;
 +  /** 静态真高斯（顶栏/小标题）：抓一次背景后冻结，用更大高斯半径 */
 +  freezeBackdrop?: CodegenTypes.WithDefault<boolean, false>;
++  /** 2026-11-27 无折射磨砂（仅 MIUIX 半透明档）：shader 折射/色散/深度归零 */
++  flatFrost?: CodegenTypes.WithDefault<boolean, false>;
  }
  
  export default codegenNativeComponent<NativeProps>(

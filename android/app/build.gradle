@@ -68,7 +68,9 @@ react {
 // R8 混淆 + 裁剪：release 的 Java/Kotlin 层不混淆时反编译即读（jadx 一键
 // 还原）。开启后配合 Hermes 字节码（JS 层），逆向成本大幅提高。
 // 2026-11-10：面向用户发布，开启。配套 keep 规则见 proguard-rules.pro。
-def enableProguardInReleaseBuilds = true
+// 2026-12-04 诊断：R8 在本机连续两次卡死（CPU 停摆 + 零文件变更），
+// 允许用 -PdisableR8 临时关闭以定位/绕开。默认仍 true，不影响日常构建。
+def enableProguardInReleaseBuilds = !(project.hasProperty('disableR8'))
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -99,8 +101,16 @@ android {
         // 202(1.20.1)：安全加固补丁版（控件树注入包裹 / 深链字段限长 /
         // PRoot 软链校验 / 相机解码采样 / 反馈入口 / JPush 幂等）。
         // 必须比已发的 201 大，官网「检查更新」才能识别出新版本。
-        versionCode 202
-        versionName "1.20.1"
+        // 203(1.20.2)：KPI 云端同步 + QQ 机器人 brain chain + MIUIX 纯模糊档。
+        // 必须比已发的 202 大，官网「检查更新」才能识别出新版本。
+        // 204(1.20.3)：二维码刷新优化 / MIUIX 展开区透彩修正 / 转场淡入淡出+浮起 /
+        // 位图图标与头像静默失败自愈 / Kitten 语音包下载修复 / 云端备份签名字段修复。
+        // 205(1.20.4)：MIUIX 半透明档物理摘除玻璃 shader（只剩抓屏+高斯，零折射/
+        // 零高光/零白色，保留流动）/ 位图静默失败自愈扩到 PalsHub 与 QQ 群二维码。
+        // 206(1.20.5)：MIUIX 纯磨砂恢复抓屏阶段 CPU 预模糊（GPU RenderEffect 在
+        // HyperOS 上不生效致壁纸清晰透出），壁纸真正糊成雾面、零彩色零玻璃感。
+        versionCode 206
+        versionName "1.20.5"
         // 极光推送 JPush：AppKey/Channel 通过 manifestPlaceholders 注入到 SDK 的 meta-data
         manifestPlaceholders = [JPUSH_APPKEY: "6418239ea5db303b4c079337", JPUSH_CHANNEL: "developer-default"]
         ndk {
@@ -144,7 +154,15 @@ android {
             def releaseKeyPassword = ksProps.getProperty("keyPassword") ?: System.getenv("APP_RELEASE_KEY_PASSWORD")
 
             if (releaseStorePassword && releaseKeyPassword) {
-                storeFile file(ksProps.getProperty("storeFile") ?: "pocketpal-release-key.keystore")
+                def configuredStore = ksProps.getProperty("storeFile") ?: "pocketpal-release-key.keystore"
+                def resolvedStore = rootProject.file(configuredStore)
+                if (!resolvedStore.exists() && configuredStore == "pocketpal-release-key.keystore") {
+                    resolvedStore = rootProject.file("app/pocketpal-release-key.keystore")
+                }
+                if (!resolvedStore.exists()) {
+                    throw new GradleException("Release 密钥库不存在：${resolvedStore}")
+                }
+                storeFile resolvedStore
                 storePassword releaseStorePassword
                 keyAlias ksProps.getProperty("keyAlias") ?: "pocketpal_key_alias"
                 keyPassword releaseKeyPassword

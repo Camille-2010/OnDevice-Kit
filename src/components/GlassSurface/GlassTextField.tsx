@@ -16,14 +16,14 @@ import {SurfaceCard} from './GlassSurface';
  * 文字是玻璃上信息密度最高的内容，糊得不够时背后的壁纸会和文字互相干扰，
  * 所以输入框单独用一档更重的参数，而不是跟卡片共用。
  *
- * cursorColor 必须显式给：玻璃模式下外层 SurfaceCard 会剥掉
+ * ⚠️ cursorColor 必须显式给：玻璃模式下外层 SurfaceCard 会剥掉
  * TextInput 的默认背景，Paper 的光标色继承链断掉，不设就是透明/黑，
  * 用户看到的就是「能打字、找不到光标」。
  *
- * 外层 `style` 是玻璃容器样式（圆角/内边距/外边距），
+ * ⚠️ 外层 `style` 是玻璃容器样式（圆角/内边距/外边距），
  *    输入文字本身的样式走 `inputStyle`。
  *
- * ## 修复：MIUIX 关磨砂后输入框「和背景连成一片」
+ * ## 2026-11-06 修复：MIUIX 关磨砂后输入框「和背景连成一片」
  *
  * 根因：`SurfaceCard` 把「传了 tintOpacity / blur / tint / forceFrosted」
  * 当作**显式玻璃豁免**（注释里连输入框一起列进去了），所以关磨砂时

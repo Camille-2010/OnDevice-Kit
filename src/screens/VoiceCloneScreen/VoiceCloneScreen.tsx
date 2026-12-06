@@ -5,6 +5,9 @@ import {GlassButton as Button} from '../../components/GlassButton';
 import {observer} from 'mobx-react';
 
 import {useTheme} from '../../hooks';
+import {usePersistentMode} from '../../hooks/usePersistentMode';
+import {ModeToggle} from '../../components/ModeToggle';
+import {SubHeader} from '../../components/SubHeader';
 import {Entrance} from '../../components/Entrance';
 import {SectionLabel} from '../../components/SectionLabel';
 import {cardRadius, glassButton} from '../../theme/cards';
@@ -27,8 +30,6 @@ import {SurfaceCard, GlassTextField} from '../../components/GlassSurface';
  */
 const CLONE_MESSAGE_ID = 'voice-clone';
 
-type Mode = 'local' | 'cloud';
-
 /**
  * 语音克隆（二级页）。
  *
@@ -43,8 +44,8 @@ type Mode = 'local' | 'cloud';
  *   本机没有克隆引擎（本地神经引擎是固定音色 TTS，不是克隆）。本地模式
  *   用已下载的固定音色把文字念出来，并如实标注：真正的音色克隆请用云端。
  */
-export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
-  ({header}: {header?: React.ReactNode}) => {
+export const VoiceCloneScreen: React.FC<{onBack?: () => void}> = observer(
+  ({onBack}: {onBack?: () => void}) => {
     const theme = useTheme();
     const styles = useMemo(() => createStyles(theme), [theme]);
 
@@ -54,7 +55,8 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
     // 玻璃底上的主操作用主色文字（Paper contained 的实底被玻璃底覆盖）
     const glassBtnText = theme.colors.primary;
     const [text, setText] = useState('');
-    const [mode, setMode] = useState<Mode>('cloud');
+    // 2026-12-04：默认本机，切换后持久化
+    const [mode, setMode] = usePersistentMode('voiceClone');
 
     // ── 云端状态 ──
     const gsv = gptSovitsStore;
@@ -108,443 +110,422 @@ export const VoiceCloneScreen: React.FC<{header?: React.ReactNode}> = observer(
       mode === 'local' ? playingLocal || playPreparing : cloudBusy;
 
     return (
-      <KeyboardAwareScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag">
-        {header}
-        <View style={styles.content}>
-          <Entrance index={0} screenKey="voiceClone">
-            <SurfaceCard paper elevation={0} style={styles.tipCard}>
-              <Card.Content>
-                <Text style={styles.tipTitle}>语音克隆</Text>
-                <Text style={styles.tipText}>
-                  给一段参考音频，克隆出它的音色，再用这个音色朗读任意文字。
-                  云端走 GPT-SoVITS，本地模式用固定音色朗读。
-                </Text>
-              </Card.Content>
-            </SurfaceCard>
-          </Entrance>
+      // 2026-12-04：顶栏固定在滚动容器外（与模型/更多一致），不随滚动滚走。
+      <View style={styles.root}>
+        <SubHeader
+          title="语音克隆"
+          onBack={onBack}
+          pinned
+          right={
+            <ModeToggle
+              mode={mode}
+              onChange={next => {
+                onStop();
+                setMode(next);
+              }}
+            />
+          }
+        />
+        <KeyboardAwareScrollView
+          style={styles.scrollFlex}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag">
+          <View style={styles.content}>
+            <Entrance index={0} screenKey="voiceClone">
+              <SurfaceCard paper elevation={0} style={styles.tipCard}>
+                <Card.Content>
+                  <Text style={styles.tipTitle}>语音克隆</Text>
+                  <Text style={styles.tipText}>
+                    给一段参考音频，克隆出它的音色，再用这个音色朗读任意文字。
+                    云端走 GPT-SoVITS，本地模式用固定音色朗读。
+                  </Text>
+                </Card.Content>
+              </SurfaceCard>
+            </Entrance>
 
-          <Entrance index={1} screenKey="voiceClone">
-            <SectionLabel title="合成方式" style={styles.sectionLabel} />
-            <View style={styles.chipWrap}>
-              {(
-                [
-                  ['cloud', '云端服务'],
-                  ['local', '本地引擎'],
-                ] as [Mode, string][]
-              ).map(([key, label]) => {
-                const active = mode === key;
-                return (
-                  <SurfaceCard
-                    key={key}
-                    forceFrosted
-                    blur
-                    blurAmount={12}
-                    blurRounds={2}
-                    radius={18}
-                    rimWidth={active ? 1.6 : 0.8}
-                    tint={active ? theme.colors.secondary : undefined}
-                    tintOpacity={active ? 0.42 : undefined}
-                    style={styles.modeBtn}
-                    contentStyle={styles.modeBtnInner}
-                    onPress={() => {
-                      onStop();
-                      setMode(key);
-                    }}>
-                    <Text
-                      style={[
-                        styles.modeBtnLabel,
-                        active && {
-                          color: '#000000',
-                          fontWeight: '700',
-                        },
-                      ]}>
-                      {label}
-                    </Text>
-                  </SurfaceCard>
-                );
-              })}
-            </View>
-          </Entrance>
-
-          {mode === 'cloud' ? (
-            <>
-              <Entrance index={2} screenKey="voiceClone">
-                <SectionLabel
-                  title="GPT-SoVITS 服务"
-                  style={styles.sectionLabel}
-                />
-                <SurfaceCard paper elevation={0} style={styles.card}>
-                  <Card.Content>
-                    <Text style={styles.fieldLabel}>服务地址</Text>
-                    <GlassTextField
-                      tintOpacity={0.68}
-                      value={gsv.apiBaseUrl}
-                      onChangeText={v => gsv.setApiBaseUrl(v)}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.input}
-                      inputStyle={styles.inputText}
-                      placeholder="http://192.168.x.x:9880"
-                    />
-                    <View style={styles.rowBetween}>
-                      <Text style={styles.statusText}>
-                        {gsv.apiStatus === 'online'
-                          ? `● 已连接${gsv.apiLatency != null ? ` · ${gsv.apiLatency}ms` : ''}`
-                          : gsv.apiStatus === 'checking'
-                            ? '检测中…'
-                            : gsv.apiStatus === 'offline'
-                              ? '未连接'
-                              : '尚未检测'}
-                      </Text>
-                      <Button
-                        mode="outlined"
-                        compact
-                        style={[styles.smallBtn, glassBtnOutlined]}
-                        labelStyle={styles.smallBtnLabel}
-                        loading={gsv.apiStatus === 'checking'}
-                        onPress={() => gsv.checkConnection()}>
-                        检测连接
-                      </Button>
-                    </View>
-                  </Card.Content>
-                </SurfaceCard>
-              </Entrance>
-
-              <Entrance index={3} screenKey="voiceClone">
-                <SectionLabel
-                  title="参考音频（要克隆的音色）"
-                  style={styles.sectionLabel}
-                />
-                <SurfaceCard paper elevation={0} style={styles.card}>
-                  <Card.Content>
-                    <Text style={styles.fieldLabel}>服务端音频路径</Text>
-                    <GlassTextField
-                      tintOpacity={0.68}
-                      value={gsv.refAudioPath}
-                      onChangeText={v => gsv.setRefAudioPath(v)}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.input}
-                      inputStyle={styles.inputText}
-                      placeholder="D:/GPT-SoVITS/refs/me.wav"
-                    />
-                    <Text style={styles.fieldLabel}>参考音频里说的文本</Text>
-                    <GlassTextField
-                      tintOpacity={0.68}
-                      value={gsv.promptText}
-                      onChangeText={v => gsv.setPromptText(v)}
-                      style={styles.input}
-                      inputStyle={styles.inputText}
-                      placeholder="这段参考音频对应的文字（尽量一致）"
-                    />
-                    <SurfaceCard style={styles.hintPill}>
-                      <Text style={styles.hintText}>
-                        参考音频建议 5~15
-                        秒、安静环境、单人连续说话。填的是服务端能看到的路径
-                        （GPT-SoVITS 跑在哪台机器上，就填那台机器上的路径）。
-                      </Text>
-                    </SurfaceCard>
-
-                    <SurfaceCard rimWidth={1.6} style={styles.audioBox}>
-                      <Text style={styles.audioTitle}>
-                        或从手机录音 / 选文件（仅本地试听）
-                      </Text>
-                      <View style={styles.rowGap}>
-                        {voiceChangeStore.isRecording ? (
-                          <Button
-                            mode="contained"
-                            icon="stop"
-                            compact
-                            style={[styles.smallBtn, glassBtnFilled]}
-                            labelStyle={styles.smallBtnLabel}
-                            textColor={glassBtnText}
-                            onPress={() => voiceChangeStore.endRecording()}>
-                            停止录音
-                          </Button>
-                        ) : (
-                          <Button
-                            mode="outlined"
-                            icon="microphone"
-                            compact
-                            style={[styles.smallBtn, glassBtnOutlined]}
-                            labelStyle={styles.smallBtnLabel}
-                            onPress={() => voiceChangeStore.beginRecording()}>
-                            录音
-                          </Button>
-                        )}
+            {mode === 'cloud' ? (
+              <>
+                <Entrance index={2} screenKey="voiceClone">
+                  <SectionLabel
+                    title="GPT-SoVITS 服务"
+                    style={styles.sectionLabel}
+                  />
+                  <SurfaceCard paper elevation={0} style={styles.card}>
+                    <Card.Content>
+                      <Text style={styles.fieldLabel}>服务地址</Text>
+                      <GlassTextField
+                        tintOpacity={0.68}
+                        value={gsv.apiBaseUrl}
+                        onChangeText={v => gsv.setApiBaseUrl(v)}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={styles.input}
+                        inputStyle={styles.inputText}
+                        placeholder="http://192.168.x.x:9880"
+                      />
+                      <View style={styles.rowBetween}>
+                        <Text style={styles.statusText}>
+                          {gsv.apiStatus === 'online'
+                            ? `● 已连接${gsv.apiLatency != null ? ` · ${gsv.apiLatency}ms` : ''}`
+                            : gsv.apiStatus === 'checking'
+                              ? '检测中…'
+                              : gsv.apiStatus === 'offline'
+                                ? '未连接'
+                                : '尚未检测'}
+                        </Text>
                         <Button
                           mode="outlined"
-                          icon="folder-open"
                           compact
                           style={[styles.smallBtn, glassBtnOutlined]}
                           labelStyle={styles.smallBtnLabel}
-                          onPress={() => voiceChangeStore.chooseSourceFile()}>
-                          选文件
+                          loading={gsv.apiStatus === 'checking'}
+                          onPress={() => gsv.checkConnection()}>
+                          检测连接
                         </Button>
-                        {voiceChangeStore.hasSource ? (
-                          <Button
-                            mode="text"
-                            compact
-                            icon={voiceChangeStore.isPlaying ? 'stop' : 'play'}
-                            style={[styles.smallBtn, glassBtnOutlined]}
-                            labelStyle={styles.smallBtnLabel}
-                            onPress={() => voiceChangeStore.previewSource()}>
-                            {voiceChangeStore.isPlaying ? '停止' : '试听'}
-                          </Button>
-                        ) : null}
                       </View>
-                      <Text style={styles.valueMeta} numberOfLines={1}>
-                        {voiceChangeStore.sourceName
-                          ? `当前：${voiceChangeStore.sourceName}`
-                          : '录音/选文件只在本地试听，云端克隆仍需上面的服务端路径'}
-                      </Text>
-                    </SurfaceCard>
+                    </Card.Content>
+                  </SurfaceCard>
+                </Entrance>
 
-                    {gsv.roles.length > 0 ? (
-                      <SurfaceCard rimWidth={1.6} style={styles.rolesBox}>
-                        <Text style={styles.rolesTitle}>已保存的角色包</Text>
-                        {gsv.roles.map(r => (
-                          <View key={r.id} style={styles.roleRow}>
-                            <Text style={styles.roleName} numberOfLines={1}>
-                              {r.name}
-                              {gsv.activeRoleId === r.id ? '（当前）' : ''}
-                            </Text>
+                <Entrance index={3} screenKey="voiceClone">
+                  <SectionLabel
+                    title="参考音频（要克隆的音色）"
+                    style={styles.sectionLabel}
+                  />
+                  <SurfaceCard paper elevation={0} style={styles.card}>
+                    <Card.Content>
+                      <Text style={styles.fieldLabel}>服务端音频路径</Text>
+                      <GlassTextField
+                        tintOpacity={0.68}
+                        value={gsv.refAudioPath}
+                        onChangeText={v => gsv.setRefAudioPath(v)}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={styles.input}
+                        inputStyle={styles.inputText}
+                        placeholder="D:/GPT-SoVITS/refs/me.wav"
+                      />
+                      <Text style={styles.fieldLabel}>参考音频里说的文本</Text>
+                      <GlassTextField
+                        tintOpacity={0.68}
+                        value={gsv.promptText}
+                        onChangeText={v => gsv.setPromptText(v)}
+                        style={styles.input}
+                        inputStyle={styles.inputText}
+                        placeholder="这段参考音频对应的文字（尽量一致）"
+                      />
+                      <SurfaceCard style={styles.hintPill}>
+                        <Text style={styles.hintText}>
+                          参考音频建议 5~15
+                          秒、安静环境、单人连续说话。填的是服务端能看到的路径
+                          （GPT-SoVITS 跑在哪台机器上，就填那台机器上的路径）。
+                        </Text>
+                      </SurfaceCard>
+
+                      <SurfaceCard rimWidth={1.6} style={styles.audioBox}>
+                        <Text style={styles.audioTitle}>
+                          或从手机录音 / 选文件（仅本地试听）
+                        </Text>
+                        <View style={styles.rowGap}>
+                          {voiceChangeStore.isRecording ? (
                             <Button
-                              mode="text"
+                              mode="contained"
+                              icon="stop"
+                              compact
+                              style={[styles.smallBtn, glassBtnFilled]}
+                              labelStyle={styles.smallBtnLabel}
+                              textColor={glassBtnText}
+                              onPress={() => voiceChangeStore.endRecording()}>
+                              停止录音
+                            </Button>
+                          ) : (
+                            <Button
+                              mode="outlined"
+                              icon="microphone"
                               compact
                               style={[styles.smallBtn, glassBtnOutlined]}
                               labelStyle={styles.smallBtnLabel}
-                              onPress={() => gsv.selectRole(r.id)}>
-                              选用
+                              onPress={() => voiceChangeStore.beginRecording()}>
+                              录音
                             </Button>
-                          </View>
-                        ))}
+                          )}
+                          <Button
+                            mode="outlined"
+                            icon="folder-open"
+                            compact
+                            style={[styles.smallBtn, glassBtnOutlined]}
+                            labelStyle={styles.smallBtnLabel}
+                            onPress={() => voiceChangeStore.chooseSourceFile()}>
+                            选文件
+                          </Button>
+                          {voiceChangeStore.hasSource ? (
+                            <Button
+                              mode="text"
+                              compact
+                              icon={
+                                voiceChangeStore.isPlaying ? 'stop' : 'play'
+                              }
+                              style={[styles.smallBtn, glassBtnOutlined]}
+                              labelStyle={styles.smallBtnLabel}
+                              onPress={() => voiceChangeStore.previewSource()}>
+                              {voiceChangeStore.isPlaying ? '停止' : '试听'}
+                            </Button>
+                          ) : null}
+                        </View>
+                        <Text style={styles.valueMeta} numberOfLines={1}>
+                          {voiceChangeStore.sourceName
+                            ? `当前：${voiceChangeStore.sourceName}`
+                            : '录音/选文件只在本地试听，云端克隆仍需上面的服务端路径'}
+                        </Text>
                       </SurfaceCard>
-                    ) : null}
-                  </Card.Content>
-                </SurfaceCard>
-              </Entrance>
-            </>
-          ) : (
-            <>
-              {!localAvailable ? (
-                <Entrance index={2} screenKey="voiceClone">
-                  <SurfaceCard style={styles.warnBox}>
-                    <Icon
-                      source="alert-circle-outline"
-                      size={16}
-                      color={theme.colors.onSurfaceVariant}
-                    />
-                    <View style={styles.warnBody}>
-                      <Text style={styles.warnText}>
-                        {ttsStore.ttsBlockMessage}
-                      </Text>
-                      <Button
-                        mode="text"
-                        compact
-                        style={[styles.warnBtn, glassBtnOutlined]}
-                        onPress={() => ttsStore.setUserTTSOverride(true)}
-                        labelStyle={styles.warnBtnLabel}>
-                        打开语音功能
-                      </Button>
-                    </View>
+
+                      {gsv.roles.length > 0 ? (
+                        <SurfaceCard rimWidth={1.6} style={styles.rolesBox}>
+                          <Text style={styles.rolesTitle}>已保存的角色包</Text>
+                          {gsv.roles.map(r => (
+                            <View key={r.id} style={styles.roleRow}>
+                              <Text style={styles.roleName} numberOfLines={1}>
+                                {r.name}
+                                {gsv.activeRoleId === r.id ? '（当前）' : ''}
+                              </Text>
+                              <Button
+                                mode="text"
+                                compact
+                                style={[styles.smallBtn, glassBtnOutlined]}
+                                labelStyle={styles.smallBtnLabel}
+                                onPress={() => gsv.selectRole(r.id)}>
+                                选用
+                              </Button>
+                            </View>
+                          ))}
+                        </SurfaceCard>
+                      ) : null}
+                    </Card.Content>
                   </SurfaceCard>
                 </Entrance>
-              ) : null}
-
-              <Entrance index={3} screenKey="voiceClone">
-                <SectionLabel title="音色" style={styles.sectionLabel} />
-                <SurfaceCard paper elevation={0} style={styles.card}>
-                  <Card.Content>
-                    <View style={styles.voiceRow}>
-                      <View style={styles.voiceInfo}>
-                        <Text style={styles.valueName} numberOfLines={1}>
-                          {voice ? voice.name : '还没有选择音色'}
+              </>
+            ) : (
+              <>
+                {!localAvailable ? (
+                  <Entrance index={2} screenKey="voiceClone">
+                    <SurfaceCard style={styles.warnBox}>
+                      <Icon
+                        source="alert-circle-outline"
+                        size={16}
+                        color={theme.colors.onSurfaceVariant}
+                      />
+                      <View style={styles.warnBody}>
+                        <Text style={styles.warnText}>
+                          {ttsStore.ttsBlockMessage}
                         </Text>
-                        <Text style={styles.valueMeta} numberOfLines={1}>
-                          {voice
-                            ? `来源：${
-                                voice.engine === 'system'
-                                  ? '系统引擎'
-                                  : voice.engine.charAt(0).toUpperCase() +
-                                    voice.engine.slice(1)
-                              }${voice.language ? ` · ${voice.language}` : ''}`
-                            : '点「更换」挑一个，系统音色开箱即用'}
-                        </Text>
+                        <Button
+                          mode="text"
+                          compact
+                          style={[styles.warnBtn, glassBtnOutlined]}
+                          onPress={() => ttsStore.setUserTTSOverride(true)}
+                          labelStyle={styles.warnBtnLabel}>
+                          打开语音功能
+                        </Button>
                       </View>
-                      <View style={styles.voiceActions}>
-                        {voice ? (
+                    </SurfaceCard>
+                  </Entrance>
+                ) : null}
+
+                <Entrance index={3} screenKey="voiceClone">
+                  <SectionLabel title="音色" style={styles.sectionLabel} />
+                  <SurfaceCard paper elevation={0} style={styles.card}>
+                    <Card.Content>
+                      <View style={styles.voiceRow}>
+                        <View style={styles.voiceInfo}>
+                          <Text style={styles.valueName} numberOfLines={1}>
+                            {voice ? voice.name : '还没有选择音色'}
+                          </Text>
+                          <Text style={styles.valueMeta} numberOfLines={1}>
+                            {voice
+                              ? `来源：${
+                                  voice.engine === 'system'
+                                    ? '系统引擎'
+                                    : voice.engine.charAt(0).toUpperCase() +
+                                      voice.engine.slice(1)
+                                }${voice.language ? ` · ${voice.language}` : ''}`
+                              : '点「更换」挑一个，系统音色开箱即用'}
+                          </Text>
+                        </View>
+                        <View style={styles.voiceActions}>
+                          {voice ? (
+                            <Button
+                              mode="outlined"
+                              compact
+                              loading={previewing && previewPreparing}
+                              icon={previewing ? 'stop' : 'play'}
+                              style={[styles.smallBtn, glassBtnOutlined]}
+                              labelStyle={styles.smallBtnLabel}
+                              onPress={() => {
+                                if (previewing) {
+                                  onStop();
+                                } else {
+                                  ttsStore.preview(voice).catch(() => {});
+                                }
+                              }}>
+                              {previewing
+                                ? previewPreparing
+                                  ? '加载中…'
+                                  : '停止'
+                                : '试听'}
+                            </Button>
+                          ) : null}
                           <Button
                             mode="outlined"
                             compact
-                            loading={previewing && previewPreparing}
-                            icon={previewing ? 'stop' : 'play'}
                             style={[styles.smallBtn, glassBtnOutlined]}
                             labelStyle={styles.smallBtnLabel}
-                            onPress={() => {
-                              if (previewing) {
-                                onStop();
-                              } else {
-                                ttsStore.preview(voice).catch(() => {});
-                              }
-                            }}>
-                            {previewing
-                              ? previewPreparing
-                                ? '加载中…'
-                                : '停止'
-                              : '试听'}
+                            onPress={() => ttsStore.openSetupSheet()}>
+                            更换
                           </Button>
-                        ) : null}
-                        <Button
-                          mode="outlined"
-                          compact
-                          style={[styles.smallBtn, glassBtnOutlined]}
-                          labelStyle={styles.smallBtnLabel}
-                          onPress={() => ttsStore.openSetupSheet()}>
-                          更换
-                        </Button>
+                        </View>
                       </View>
-                    </View>
-                  </Card.Content>
-                </SurfaceCard>
-              </Entrance>
+                    </Card.Content>
+                  </SurfaceCard>
+                </Entrance>
 
-              <Entrance index={4} screenKey="voiceClone">
-                <SurfaceCard style={styles.warnBox}>
-                  <Icon
-                    source="information-outline"
-                    size={16}
-                    color={theme.colors.onSurfaceVariant}
+                <Entrance index={4} screenKey="voiceClone">
+                  <SurfaceCard style={styles.warnBox}>
+                    <Icon
+                      source="information-outline"
+                      size={16}
+                      color={theme.colors.onSurfaceVariant}
+                    />
+                    <Text style={styles.warnText}>
+                      本机没有音色克隆引擎，本地模式用固定音色朗读文字，不是真克隆。
+                      要「从一段音频克隆出音色」，请切到云端服务。
+                    </Text>
+                  </SurfaceCard>
+                </Entrance>
+              </>
+            )}
+
+            <Entrance index={5} screenKey="voiceClone">
+              <SectionLabel title="要朗读的文字" style={styles.sectionLabel} />
+              <SurfaceCard paper elevation={0} style={styles.card}>
+                <Card.Content>
+                  <GlassTextField
+                    tintOpacity={0.68}
+                    multiline
+                    numberOfLines={4}
+                    value={text}
+                    onChangeText={setText}
+                    style={styles.textArea}
+                    inputStyle={styles.textAreaText}
+                    placeholder="输入想用克隆音色朗读的内容"
                   />
-                  <Text style={styles.warnText}>
-                    本机没有音色克隆引擎，本地模式用固定音色朗读文字，不是真克隆。
-                    要「从一段音频克隆出音色」，请切到云端服务。
-                  </Text>
-                </SurfaceCard>
-              </Entrance>
-            </>
-          )}
+                  {mode === 'local' && langMismatch.mismatched ? (
+                    isRoutable ? (
+                      <SurfaceCard
+                        tint="#3B82F6"
+                        tintOpacity={0.12}
+                        style={[styles.warnBox, styles.warnBoxInCard]}>
+                        <Text style={[styles.warnText, {color: '#475569'}]}>
+                          检测到
+                          {langMismatch.textLang === 'zh'
+                            ? '中文'
+                            : langMismatch.textLang === 'ja'
+                              ? '日语'
+                              : '韩语'}
+                          ，播放时会自动改用 Supertonic（或系统语音）朗读。
+                        </Text>
+                      </SurfaceCard>
+                    ) : (
+                      <SurfaceCard
+                        style={[styles.warnBox, styles.warnBoxInCard]}>
+                        <Text style={styles.warnText}>{langMismatch.hint}</Text>
+                        <Button
+                          mode="text"
+                          compact
+                          style={[styles.warnBtn, glassBtnOutlined]}
+                          onPress={() => ttsStore.openSetupSheet()}
+                          labelStyle={styles.warnBtnLabel}>
+                          更换音色
+                        </Button>
+                      </SurfaceCard>
+                    )
+                  ) : null}
+                </Card.Content>
+              </SurfaceCard>
+            </Entrance>
 
-          <Entrance index={5} screenKey="voiceClone">
-            <SectionLabel title="要朗读的文字" style={styles.sectionLabel} />
-            <SurfaceCard paper elevation={0} style={styles.card}>
-              <Card.Content>
-                <GlassTextField
-                  tintOpacity={0.68}
-                  multiline
-                  numberOfLines={4}
-                  value={text}
-                  onChangeText={setText}
-                  style={styles.textArea}
-                  inputStyle={styles.textAreaText}
-                  placeholder="输入想用克隆音色朗读的内容"
-                />
-                {mode === 'local' && langMismatch.mismatched ? (
-                  isRoutable ? (
-                    <SurfaceCard
-                      tint="#3B82F6"
-                      tintOpacity={0.12}
-                      style={[styles.warnBox, styles.warnBoxInCard]}>
-                      <Text style={[styles.warnText, {color: '#475569'}]}>
-                        检测到
-                        {langMismatch.textLang === 'zh'
-                          ? '中文'
-                          : langMismatch.textLang === 'ja'
-                            ? '日语'
-                            : '韩语'}
-                        ，播放时会自动改用 Supertonic（或系统语音）朗读。
-                      </Text>
-                    </SurfaceCard>
-                  ) : (
-                    <SurfaceCard style={[styles.warnBox, styles.warnBoxInCard]}>
-                      <Text style={styles.warnText}>{langMismatch.hint}</Text>
-                      <Button
-                        mode="text"
-                        compact
-                        style={[styles.warnBtn, glassBtnOutlined]}
-                        onPress={() => ttsStore.openSetupSheet()}
-                        labelStyle={styles.warnBtnLabel}>
-                        更换音色
-                      </Button>
-                    </SurfaceCard>
-                  )
-                ) : null}
-              </Card.Content>
-            </SurfaceCard>
-          </Entrance>
-
-          <Entrance index={6} screenKey="voiceClone">
-            {mode === 'local' ? (
-              playPreparing ? (
-                <SurfaceCard style={styles.hintPill}>
-                  <Text style={styles.hintText}>
-                    正在加载音色…首次使用这个音色要先把它读进内存，可能要几秒。
-                  </Text>
-                </SurfaceCard>
-              ) : ttsStore.speechError ? (
+            <Entrance index={6} screenKey="voiceClone">
+              {mode === 'local' ? (
+                playPreparing ? (
+                  <SurfaceCard style={styles.hintPill}>
+                    <Text style={styles.hintText}>
+                      正在加载音色…首次使用这个音色要先把它读进内存，可能要几秒。
+                    </Text>
+                  </SurfaceCard>
+                ) : ttsStore.speechError ? (
+                  <SurfaceCard
+                    tint="#EF4444"
+                    tintOpacity={0.14}
+                    style={styles.errorBox}>
+                    <Text style={styles.errorText}>{ttsStore.speechError}</Text>
+                  </SurfaceCard>
+                ) : ttsStore.speechHint ? (
+                  <SurfaceCard style={styles.hintPill}>
+                    <Text style={styles.hintText}>{ttsStore.speechHint}</Text>
+                  </SurfaceCard>
+                ) : null
+              ) : gsv.error ? (
                 <SurfaceCard
                   tint="#EF4444"
                   tintOpacity={0.14}
                   style={styles.errorBox}>
-                  <Text style={styles.errorText}>{ttsStore.speechError}</Text>
+                  <Text style={styles.errorText}>{gsv.error}</Text>
                 </SurfaceCard>
-              ) : ttsStore.speechHint ? (
+              ) : (
                 <SurfaceCard style={styles.hintPill}>
-                  <Text style={styles.hintText}>{ttsStore.speechHint}</Text>
+                  <Text style={styles.hintText}>
+                    云端模式会把参考音频路径和文字发给 GPT-SoVITS
+                    服务端，注意内容是否需要外发。
+                  </Text>
                 </SurfaceCard>
-              ) : null
-            ) : gsv.error ? (
-              <SurfaceCard
-                tint="#EF4444"
-                tintOpacity={0.14}
-                style={styles.errorBox}>
-                <Text style={styles.errorText}>{gsv.error}</Text>
-              </SurfaceCard>
-            ) : (
-              <SurfaceCard style={styles.hintPill}>
-                <Text style={styles.hintText}>
-                  云端模式会把参考音频路径和文字发给 GPT-SoVITS
-                  服务端，注意内容是否需要外发。
-                </Text>
-              </SurfaceCard>
-            )}
+              )}
 
-            {playing ? (
-              <Button
-                mode="contained"
-                style={[styles.genBtn, glassBtnFilled]}
-                loading={mode === 'local' && playPreparing}
-                icon="stop"
-                textColor={glassBtnText}
-                onPress={onStop}>
-                {mode === 'local' && playPreparing ? '正在加载音色…' : '停止'}
-              </Button>
-            ) : (
-              <Button
-                mode="contained"
-                style={[styles.genBtn, glassBtnFilled]}
-                icon="play"
-                textColor={glassBtnText}
-                disabled={mode === 'local' ? !canLocal : !canCloud}
-                onPress={onGenerate}>
-                {mode === 'cloud' ? '克隆并生成' : '生成语音'}
-              </Button>
-            )}
-          </Entrance>
+              {playing ? (
+                <Button
+                  mode="contained"
+                  style={[styles.genBtn, glassBtnFilled]}
+                  loading={mode === 'local' && playPreparing}
+                  icon="stop"
+                  textColor={glassBtnText}
+                  onPress={onStop}>
+                  {mode === 'local' && playPreparing ? '正在加载音色…' : '停止'}
+                </Button>
+              ) : (
+                <Button
+                  mode="contained"
+                  style={[styles.genBtn, glassBtnFilled]}
+                  icon="play"
+                  textColor={glassBtnText}
+                  disabled={mode === 'local' ? !canLocal : !canCloud}
+                  onPress={onGenerate}>
+                  {mode === 'cloud' ? '克隆并生成' : '生成语音'}
+                </Button>
+              )}
+            </Entrance>
 
-          <View style={styles.bottomSpace} />
-        </View>
-      </KeyboardAwareScrollView>
+            <View style={styles.bottomSpace} />
+          </View>
+        </KeyboardAwareScrollView>
+      </View>
     );
   },
 );
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    // 顶栏固定在容器外层，滚动区占满剩余高度
+    root: {flex: 1},
+    scrollFlex: {flex: 1, backgroundColor: 'transparent'},
     scroll: {flex: 1, backgroundColor: 'transparent'},
     scrollContent: {paddingBottom: 0},
     content: {paddingHorizontal: 16, paddingTop: 4, paddingBottom: 126},

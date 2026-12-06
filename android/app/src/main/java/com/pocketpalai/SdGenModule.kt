@@ -503,13 +503,12 @@ class SdGenModule(reactContext: ReactApplicationContext) :
   // 输出固定 512×512 JPG（MNN SD1.5 管线内置尺寸）；diffusion 在 GPU(CPU) 上
   // 的计算后端由 useGpu 决定（3=OpenCL / 0=CPU）。
 
-  private fun mnnDemoFile(): File =
-      File(reactApplicationContext.applicationInfo.nativeLibraryDir, "libdiffusion_demo.so")
-
-  private fun mnnRequiredFiles() =
+  private fun mnnModelFiles() =
       listOf("text_encoder.mnn", "text_encoder.mnn.weight", "unet.mnn", "unet.mnn.weight",
-          "vae_decoder.mnn", "vae_decoder.mnn.weight", "tokenizer.mtok", "vocab.json",
+          "vae_decoder.mnn", "vae_decoder.mnn.weight", "vocab.json",
           "merges.txt", "alphas.txt")
+
+  private fun mnnRequiredFiles() = mnnModelFiles() + "tokenizer.mtok"
 
   private fun copyMnnTokenizerAsset(modelDir: File) {
     val dst = File(modelDir, "tokenizer.mtok")
@@ -521,13 +520,13 @@ class SdGenModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  /** MNN 引擎是否就绪：demo 可执行 + 模型目录文件齐全。 */
+  /** MNN 引擎是否就绪：JNI 已加载 + 模型文件齐全（tokenizer 首次生成时复制）。 */
   @ReactMethod
   fun isMnnReady(modelDir: String, promise: Promise) {
     try {
       val dir = File(modelDir)
-      val ok = mnnDemoFile().exists() && dir.isDirectory &&
-          mnnRequiredFiles().all { File(dir, it).exists() }
+      val ok = SdMnnJni.available && dir.isDirectory &&
+          mnnModelFiles().all { File(dir, it).exists() }
       promise.resolve(ok)
     } catch (e: Exception) {
       promise.resolve(false)
@@ -558,12 +557,10 @@ class SdGenModule(reactContext: ReactApplicationContext) :
     }
     cancelRequested.set(false)
     Thread {
-      var proc: Process? = null
       try {
         val ctx = reactApplicationContext
-        val demo = mnnDemoFile()
-        if (!demo.exists()) {
-          promise.reject("NO_BIN", "MNN 引擎未就位（APK 应内置 libdiffusion_demo.so）")
+        if (!SdMnnJni.available) {
+          promise.reject("NO_JNI", "进程内 MNN 引擎未就位（APK 应内置 libsdmnnjni.so）")
           return@Thread
         }
         val dir = File(modelDir)
@@ -576,68 +573,65 @@ class SdGenModule(reactContext: ReactApplicationContext) :
         val out = File(ctx.filesDir, "sd_out.jpg")
         if (out.exists()) out.delete()
 
-        emit("loading", "加载模型…")
-        val backendType = if (useGpu) "3" else "0" // 3=OpenCL, 0=CPU
-        val cmd = mutableListOf(
-            demo.absolutePath,
-            dir.absolutePath,
-            "0",          // model_type: SD1.5
-            "0",          // memory_mode: 省内存
-            backendType,
-            steps.toString(),
-            seed.toString(),
-            out.absolutePath,
-            prompt,
-        )
-        android.util.Log.i("SdGen", "mnn cmd: ${cmd.joinToString(" ")}")
-        val pb = ProcessBuilder(cmd)
-        pb.redirectErrorStream(true)
-        pb.directory(ctx.filesDir)
-        pb.environment()["LD_LIBRARY_PATH"] =
-            reactApplicationContext.applicationInfo.nativeLibraryDir
-        proc = pb.start()
-        currentProc = proc
-
-        // 引擎输出三路处理：① 全部进 logcat（adb logcat -s SdGen 可查）；
-        // ② Progress 行转进度事件；③ 尾部留在 tailBuf，失败时拼进错误
-        // 消息——MNN 崩溃前往往会打印 OpenCL 内核报错/加载失败原因，
-        // 不留尾就等于"几秒后悄悄没了"，用户拿不到任何线索。
-        val tailBuf = ArrayDeque<String>()
-        proc.inputStream.bufferedReader().forEachLine { line ->
-          android.util.Log.d("SdGen", "mnn: $line")
-          if (tailBuf.size >= 40) tailBuf.removeFirst()
-          tailBuf.addLast(line)
-          val m = Regex("""Progress:\s*(\d+)%""").find(line)
-          if (m != null) {
-            val pct = m.groupValues[1].toIntOrNull() ?: -1
-            emit("sampling", "生成中 $pct%", pct, 100)
-          }
+        // OpenCL 前置探测：失败直接报错，不静默回退 CPU——MNN 的 CPU 后端
+        // 没有 GroupNorm 实现（上游未实现），SD1.5 的 unet 在 CPU 上必然
+        // 失败，回退只是白等一轮（真机实证）。
+        //
+        // ⚠️ probe 必须在主线程跑：shim（libOpenCL.so）首次加载要初始化
+        // framework 私有库（libutils），在普通 JNI 工作线程上首触会与主线程
+        // 死锁（真机实证：非确定性 futex 挂起）。改为主线程同步完成首次
+        // dlopen + 平台枚举，一次性成本，之后 generate 在工作线程安全。
+        val probeRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val probeLatch = java.util.concurrent.CountDownLatch(1)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                probeRef.set(SdMnnJni.probeOpenCL())
+            } catch (t: Throwable) {
+                probeRef.set("probe EX: $t")
+            } finally {
+                probeLatch.countDown()
+            }
         }
-
-        val code = proc.waitFor()
-        val tail = if (tailBuf.isEmpty()) "" else
-            "\n引擎日志尾部：\n" + tailBuf.joinToString("\n")
-        if (code == 0 && out.exists() && out.length() > 0) {
-          val b64 = android.util.Base64.encodeToString(out.readBytes(), android.util.Base64.NO_WRAP)
-          emit("done", "完成", 100, 100)
-          promise.resolve("data:image/jpeg;base64,$b64")
-        } else if (cancelRequested.get()) {
-          emit("cancelled", "已取消")
-          promise.reject("CANCELLED", "已取消")
-        } else {
-          // 常见退出码翻译：Android 的 waitFor 对被信号杀死的进程返回
-          // 128+信号值；137=SIGKILL(多半被 LMKD 内存不足杀)、139=SIGSEGV
-          // (段错误，OpenCL 内核不兼容时典型)、134=SIGABRT(致命断言)。
-          val hint = when (code) {
-            137, 9 -> "（被系统杀死，多半是内存不足）"
-            139, 11 -> "（段错误崩溃，常见于该机 GPU/OpenCL 内核不兼容，可试 CPU 模式）"
-            134, 6 -> "（引擎致命错误崩溃）"
-            else -> ""
-          }
+        probeLatch.await(90, java.util.concurrent.TimeUnit.SECONDS)
+        val probe = probeRef.get() ?: "probe 超时（主线程 90 秒未完成枚举）"
+        android.util.Log.i("SdGen", "mnn opencl probe: $probe")
+        if (useGpu && !probe.startsWith("OK")) {
           emit("done", "失败")
           promise.reject(
               "SD_FAIL",
-              "MNN 引擎异常退出 $code$hint$tail",
+              "MNN GPU 不可用：$probe\n（OpenCL 初始化失败；此引擎没有可用的 CPU 回退）",
+          )
+          return@Thread
+        }
+
+        emit("loading", "加载模型…")
+        val sink = object : SdMnnJni.ProgressSink {
+          override fun onProgress(pct: Int) {
+            android.util.Log.d("SdGen", "mnn: Progress: $pct%")
+            emit("sampling", "生成中 $pct%", pct, 100)
+          }
+        }
+        val code = SdMnnJni.generate(
+            dir.absolutePath,
+            out.absolutePath,
+            prompt,
+            steps,
+            seed,
+            useGpu,
+            sink,
+        )
+        if (cancelRequested.get()) {
+          emit("cancelled", "已取消")
+          promise.reject("CANCELLED", "已取消")
+        } else if (code == 0 && out.exists() && out.length() > 0) {
+          val b64 = android.util.Base64.encodeToString(out.readBytes(), android.util.Base64.NO_WRAP)
+          emit("done", "完成", 100, 100)
+          promise.resolve("data:image/jpeg;base64,$b64")
+        } else {
+          emit("done", "失败")
+          promise.reject(
+              "SD_FAIL",
+              "MNN 进程内推理失败（code=$code，详见 logcat -s SdMnn）",
           )
         }
       } catch (e: Exception) {
@@ -647,7 +641,6 @@ class SdGenModule(reactContext: ReactApplicationContext) :
           promise.reject("SD_ERR", e.message ?: "未知错误", e)
         }
       } finally {
-        currentProc = null
         running.set(false)
       }
     }.start()

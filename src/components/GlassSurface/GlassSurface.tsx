@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
   ViewStyle,
+  ImageStyle,
 } from 'react-native';
 import Svg, {Defs, LinearGradient, Path, Rect, Stop} from 'react-native-svg';
 import SheenGradient from 'react-native-linear-gradient';
@@ -17,6 +18,7 @@ import {Card as PaperCard} from 'react-native-paper';
 import {observer} from 'mobx-react';
 
 import {useTheme} from '../../hooks';
+import {useImageRetry} from '../../hooks/useImageRetry';
 import {
   cardBg,
   cardRadius,
@@ -24,6 +26,7 @@ import {
   solidOutline,
 } from '../../theme/cards';
 import {isWallpaperDark} from '../../theme/wallpaperLuminance';
+import {getCurrentPageBackground} from '../../theme/pageBackgrounds';
 import {motionSpring} from '../../utils/disableMotion';
 import {PRESS_SCALE, SPRING_PRESS} from '../../theme/motion';
 import {uiStore} from '../../store';
@@ -34,14 +37,17 @@ import {
   FrostedMaterial,
   frostedMaterial,
   frostedMode,
+  frostedQuality,
   miuixMaterialMode,
   resolveFrostedLevel,
   solidFrostedMode,
   translucentFrostedMode,
   withAlpha,
 } from '../../theme/frosted';
-import {getCurrentPageBackground} from '../../theme/pageBackgrounds';
-import {useWallpaperBlurCachePath} from '../../services/wallpaperBlur';
+import {
+  useWallpaperBlurCachePath,
+  useWallpaperBlurChipPath,
+} from '../../services/wallpaperBlur';
 
 /**
  * 卡片按压缩放总开关。false = 关闭（排查布局问题用）；
@@ -51,13 +57,19 @@ import {useWallpaperBlurCachePath} from '../../services/wallpaperBlur';
 const GLASS_PRESS_SCALE = true;
 
 /**
- * 真磨砂（静态背板采样）的 tint 不透明度。
- * 磨砂的模糊由预糊 glass 背板负责，这里只控制盖在其上的薄色层。
- * 值比静态贴纸低很多 —— 尽量透出壁纸、只留磨砂雾感，同时保住文字对比度。
- * 只作用于 MIUIX + 开磨砂 + 「半透明」+ 静态背板已就绪的普通卡片。
+ * ── MIUIX 半透明档「零白色」定稿（2026-12-02 三次）──
+ *
+ * 曾在此叠过一层近白色罩（顶栏 0.52 / 卡片 0.68）试图压住「透彩色」，
+ * 但那层用的就是近白 tintColor（浅色主题 #F1F2F7），正是「发白」的来源。
+ * 用户明确要求「纯粹的磨砂、没有一点自带的白色」，故**整层移除**。
+ *
+ * 为什么移除后仍是磨砂：原生效果链在 flatFrost 档**根本不挂玻璃 shader**
+ * （物理摘除，折射/色散/提亮连链路都不进），只剩 Kotlin 的 18px 高斯模糊
+ * + SharedBackdropCapture 逐帧抓屏 —— 两者都不叠白色、也没有镜片可折射。
+ * 液态玻璃 / 标准 / 实底 / 关磨砂 / 深色风格从不读这里，观感零变化。
+ * 若日后要回「带色磨砂」，应在原生层用去饱和（chromaMultiplier）糊平彩色，
+ * 不要再往 JS 叠白色罩（那必然发白）。
  */
-const REAL_FROSTED_TINT_OPACITY = 0.32;
-const REAL_FROSTED_TINT_OPACITY_DARK = 0.38;
 /**
  * 全 App 统一的「玻璃表面」容器。
  *
@@ -254,45 +266,52 @@ const FROSTED_NOISE_SOURCE = {uri: FROSTED_NOISE_URI};
 const MaterialDecoration: React.FC<{
   material: FrostedMaterial;
   minimal?: boolean;
+  /**
+   * 2026-12-06：卡片本身不再 overflow:hidden（elevation 阴影与 overflow
+   * 同层时，Android/HyperOS 会把阴影裁到卡片内侧，呈现一圈深灰边）。圆角
+   * 裁剪下放到装饰层：传了 cornerStyle 时，发丝线 + 颗粒单独裁成圆角，
+   * 内容（children）保持不裁。
+   */
+  cornerStyle?: ViewStyle;
   children?: React.ReactNode;
-}> = ({material, minimal = false, children}) => (
+}> = ({material, minimal = false, cornerStyle, children}) => (
   <>
     {!minimal ? (
       <View
         pointerEvents="none"
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          height: material.topEdgeHeight,
-          backgroundColor: material.topEdgeColor,
-        }}
-      />
-    ) : null}
-    {!minimal && material.bottomEdgeColor ? (
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: material.bottomEdgeHeight,
-          backgroundColor: material.bottomEdgeColor,
-        }}
-      />
-    ) : null}
-    {/* 静态颗粒：一次性内嵌 128×128 PNG。
-        ⚠️ 用 stretch 而非 repeat（Android 的 repeat 会给每个实例重建 bitmap）。
-        Image 不接受 pointerEvents，外面包一层 View 让触摸穿透到卡片 */}
-    {!minimal ? (
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image
-          source={FROSTED_NOISE_SOURCE}
-          resizeMode="stretch"
-          style={[StyleSheet.absoluteFill, {opacity: material.noiseOpacity}]}
+        style={[StyleSheet.absoluteFill, cornerStyle, {overflow: 'hidden'}]}>
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: material.topEdgeHeight,
+            backgroundColor: material.topEdgeColor,
+          }}
         />
+        {material.bottomEdgeColor ? (
+          <View
+            style={{
+              position: 'absolute',
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: material.bottomEdgeHeight,
+              backgroundColor: material.bottomEdgeColor,
+            }}
+          />
+        ) : null}
+        {/* 静态颗粒：一次性内嵌 128×128 PNG。
+            ⚠️ 用 stretch 而非 repeat（Android 的 repeat 会给每个实例重建 bitmap）。
+            Image 不接受 pointerEvents，外面包一层 View 让触摸穿透到卡片 */}
+        <View style={StyleSheet.absoluteFill}>
+          <Image
+            source={FROSTED_NOISE_SOURCE}
+            resizeMode="stretch"
+            style={[StyleSheet.absoluteFill, {opacity: material.noiseOpacity}]}
+          />
+        </View>
       </View>
     ) : null}
     {children}
@@ -305,32 +324,76 @@ const FrostedMaterialSurface: React.FC<{
   material: FrostedMaterial;
   /** 只留磨砂本体：去掉噪声颗粒/发丝线装饰（2026-11-18「不要别的、减负」） */
   minimal?: boolean;
+  /**
+   * 2026-11-26：材质层级，用于区分「小胶囊(thin)」和「大卡片(regular/thick)」。
+   * 仅 dev 下给 thin 档额外加深实时模糊 —— 用户要求「小卡片/胶囊的模糊格外
+   * 加深，但不要动大卡片」。大卡片层级不传此值，模糊保持原样。
+   */
+  level?: FrostedLevel;
   onLayout: (e: {
     nativeEvent: {layout: {width: number; height: number}};
   }) => void;
   children?: React.ReactNode;
-}> = ({style, cornerStyle, material, minimal = false, onLayout, children}) => {
+}> = ({style, cornerStyle, material, minimal = false, level, onLayout, children}) => {
+  // cornerStyle 只含 borderRadius（单一或分角），对 ImageStyle 同样合法；
+  // ViewStyle 的 overflow 联合类型比 ImageStyle 宽（多 'scroll'），需显式收窄。
+  const imageCornerStyle = cornerStyle as ImageStyle;
   // 2026-11-15 磨砂挂载卡顿根治：预模糊缓存就绪时，所有卡片共享同一张
   // 预模糊壁纸文件（原生 WallpaperBlurModule 按相同参数生成一次），
   // 替代逐卡的 Fresco CPU 模糊 —— 挂载期零模糊计算；未就绪/生成失败
   // 时回落原路径（运行时模糊），观感一致。
   const blurCachePath = useWallpaperBlurCachePath();
+  /**
+   * 贴纸自愈（2026-12-05）：卡片底图是一个普通 `<Image>`，失败时不会重试。
+   * 用户实测「MIUIX 实底切后台再回来，卡片重新加载，有的磨砂质感丢了」——
+   * 回前台时整批卡片重新请求贴纸，个别请求失败后这张卡就永久只剩色罩。
+   * 这里复用图标的重试机制（onError / 看门狗 / 用尽后慢速续试）；
+   * 加载成功的卡 onLoad 立刻到，不会重建、观感零变化。
+   */
+  const stickerRetry = useImageRetry();
+  const fallbackRetry = useImageRetry();
   const baseStyle: StyleProp<ViewStyle> = [
     style,
     cornerStyle,
     {
-      overflow: 'hidden',
+      // ⚠️ 不再 overflow:hidden：elevation 阴影与 overflow 同层时，Android/
+      // HyperOS 会把阴影裁到卡片内侧（一圈深灰边，实底档尤其明显）。圆角
+      // 背景靠 cornerStyle 的 borderRadius 自己裁，色罩单独加 cornerStyle
+      // 裁圆角，阴影渲染回卡片之外。
       backgroundColor: material.backgroundColor,
       ...material.shadowStyle,
     },
   ];
 
+  // 2026-11-26：dev 实时模糊叠加强度。用户要求「每一个卡片都再糊一点，
+  // 大卡片小卡片都提、但别太厉害」——统一小步 +8：thin 档（胶囊/小控件）
+  // 76 → 84，大卡片 28 → 36。release 一律 0（叠加关闭），正式包零变化。
+  // tierBlur 为同层级共用一个值 → Fresco 按 (URI,半径) 缓存，同档只糊一次共享。
+  const tierDevBlur = level === 'thin' ? 84 : 36;
   if (material.kind === 'glass' && material.cardBlurRadius > 0) {
     if (blurCachePath) {
       return (
         <ImageBackground
+          key={`sticker-${stickerRetry.attempt}`}
+          onLoad={stickerRetry.onLoad}
+          onError={stickerRetry.onError}
           source={{uri: `file://${blurCachePath}`}}
           resizeMode="cover"
+          // 2026-12-04：关掉 Fresco 的 300ms 淡入。RN 对非 resource 的图源
+          // （file:// 预糊贴纸就属于这类）默认 fadeDuration=300，
+          // 卡片底色早已铺好，这张纹理再淡入 300ms，观感就是「进入新页面
+          // 要等一下磨砂纹理才浮现」。贴纸是静态背景，淡入没有任何意义。
+          fadeDuration={0}
+          // 2026-11-26：热重载（dev）只更新 JS，手机里的原生预糊图仍是装机时的
+          // 旧参数，改 JS 半径看不到。故 dev 下在这张共享糊图上再叠一层 JS
+          // 实时模糊，保证热重载能立即看见「模糊加深」；同层级共用同一 URI +
+          // 同一半径，Fresco 只糊一次、结果共享，不会逐卡重复计算。release 下
+          // 传 0（叠加关闭），保持原生共享图零二次模糊的性能底线不变。
+          blurRadius={__DEV__ ? tierDevBlur : 0}
+          // 外层不再 overflow:hidden（阴影要渲染到卡外），改由 imageStyle 把
+          // 图片本身裁成圆角 —— ImageBackground 的 borderRadius 挂在 View 上、
+          // 不会裁内部 Image，必须显式给 Image 加圆角。
+          imageStyle={imageCornerStyle}
           style={baseStyle}
           onLayout={onLayout}>
           {/* 均匀 tint 压在模糊壁纸之上，把整卡收成**一个颜色** */}
@@ -338,6 +401,7 @@ const FrostedMaterialSurface: React.FC<{
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
+              cornerStyle,
               {backgroundColor: material.backgroundColor},
             ]}
           />
@@ -355,14 +419,23 @@ const FrostedMaterialSurface: React.FC<{
     // bitmap 池/解码线程占满，后续本地图片（首页轮播 banner 的背景图）
     // 直接加载失败 —— 用户看到「MIUIX 开磨砂后首页轮播壁纸不显示」。
     //
-    // 14 仍是一眼可辨的磨砂，但成本低一个数量级；预模糊缓存就绪后
-    // （release 包）这段根本不执行，观感与缓存方案完全一致。
-    const fallbackBlurRadius = Math.min(material.cardBlurRadius, 14);
+    // 2026-11-26：缓存未就绪时的 JS 实时模糊，统一小步 +8：大卡片 24 → 32、
+    // thin 档 88 → 96，让「每张卡再糊一点」在未就绪时也成立。
+    // release 缓存就绪后不走这条，观感与性能零变化。
+    const fallbackBlurRadius = Math.min(
+      material.cardBlurRadius,
+      level === 'thin' ? 96 : 32,
+    );
     return (
       <ImageBackground
+        key={`fallback-${fallbackRetry.attempt}`}
+        onLoad={fallbackRetry.onLoad}
+        onError={fallbackRetry.onError}
         source={getCurrentPageBackground().source}
         resizeMode="cover"
+        fadeDuration={0}
         blurRadius={fallbackBlurRadius}
+        imageStyle={imageCornerStyle}
         style={baseStyle}
         onLayout={onLayout}>
         {/* 均匀 tint 压在模糊壁纸之上，把整卡收成**一个颜色** */}
@@ -370,6 +443,7 @@ const FrostedMaterialSurface: React.FC<{
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
+            cornerStyle,
             {backgroundColor: material.backgroundColor},
           ]}
         />
@@ -381,12 +455,94 @@ const FrostedMaterialSurface: React.FC<{
   }
 
   // 关磨砂：不透明磨砂板（底色 alpha=1，壁纸明暗不可能透进来）
+  //
+  // ⚠️ 阴影与 overflow:hidden 分层（2026-12-06 修复「卡片外圈深灰、中间全白」）：
+  // elevation 阴影 + overflow:hidden 同层时，Android/HyperOS 会把阴影裁到
+  // 卡片内侧，呈现一圈深灰边。这里卡片本身不再 overflow:hidden —— 圆角背景
+  // 靠 cornerStyle 的 borderRadius 自己裁（borderRadius 本来就会裁背景/边框），
+  // 发丝线 + 颗粒的圆角裁剪下放到 MaterialDecoration，阴影渲染回卡片之外，
+  // 恢复「浮在壁纸上」的观感。
   return (
-    <View style={baseStyle} onLayout={onLayout}>
-      <MaterialDecoration material={material} minimal={minimal}>
+    <View
+      style={[
+        style,
+        cornerStyle,
+        {backgroundColor: material.backgroundColor, ...material.shadowStyle},
+      ]}
+      onLayout={onLayout}>
+      <MaterialDecoration
+        material={material}
+        minimal={minimal}
+        cornerStyle={cornerStyle}>
         {children}
       </MaterialDecoration>
     </View>
+  );
+};
+
+/**
+ * 小按键的「特别模糊」铺底（2026-11-25，仅 MIUIX 磨砂实底档未选中态使用）。
+ *
+ * 需求：小按键的卡片背景也要像大卡片一样「特别模糊」。它们此前是纯色 View
+ * （见 GlassSurface 的 flatMaterial 分支），因为当年为修「切换选中态后白块、
+ * 文字被吞」才刻意去掉了所有原生层。为避免把那个 bug 带回来，这里：
+ *   · 不新增任何实时模糊 —— 直接复用全 App 共享的预模糊壁纸图（blurRadius=0，
+ *     Fresco 按 URI 只解码一次），零逐帧计算、不抢 bitmap 池；
+ *   · 结构保持极简 —— 无 elevation / 无 shadow / 无 overflow:hidden 裁剪 /
+ *     无 Animated 合成层 / 无噪声装饰层，圆角靠自身的 borderRadius；
+ *   · 色罩铺在模糊图之上、文字是最后挂载的子节点，确保任何重渲染都盖不住字。
+ *
+ * 缓存未就绪（首次/换壁纸的生成窗口）时回退纯 View，观感与改动前一致。
+ */
+const FrostedChipSurface: React.FC<{
+  style: StyleProp<ViewStyle>;
+  cornerStyle: ViewStyle;
+  tintColor: string;
+  onLayout: (e: {
+    nativeEvent: {layout: {width: number; height: number}};
+  }) => void;
+  children?: React.ReactNode;
+}> = ({style, cornerStyle, tintColor, onLayout, children}) => {
+  // 2026-11-26：小按键改用「格外更糊更亮」的专用 chip 贴纸（原生多生成一张，
+  // 250dp 3 轮 + 提亮 14%），与大卡片那张（170dp + 提亮 8%）拉开可见差距。
+  // 缓存未就绪时回退纯 View（下方分支），观观与改动前一致。
+  const blurCachePath = useWallpaperBlurChipPath();
+  const chipStyle: StyleProp<ViewStyle> = [
+    style,
+    cornerStyle,
+    {
+      backgroundColor: tintColor,
+      elevation: 0,
+      shadowOpacity: 0,
+    },
+  ];
+  if (!blurCachePath) {
+    return (
+      <View style={chipStyle} onLayout={onLayout}>
+        {children}
+      </View>
+    );
+  }
+  return (
+    <ImageBackground
+      source={{uri: `file://${blurCachePath}`}}
+      resizeMode="cover"
+      // 2026-12-04：同大卡片，关掉 file:// 图源默认的 300ms 淡入。
+      fadeDuration={0}
+      // 2026-11-26：小按键 dev 实时模糊叠加 28→56→76→84，统一小步再 +8。
+      // 明显强于大卡片的 36（原生 chip 图是装机时的旧参数、JS 改不到）。
+      // 所有小按键共用同一 chip URI + 同一 radius → Fresco 只糊一次共享；
+      // release 下传 0（叠加关闭），完全不影响正式包。
+      blurRadius={__DEV__ ? 84 : 0}
+      style={chipStyle}
+      onLayout={onLayout}>
+      {/* 均匀色罩压在模糊壁纸之上，保证文字对比度、把整块收成一个颜色 */}
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, cornerStyle, {backgroundColor: tintColor}]}
+      />
+      {children}
+    </ImageBackground>
   );
 };
 
@@ -411,6 +567,9 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
   children,
 }) => {
   const theme = useTheme();
+  // 2026-11-25 顶栏恢复磨砂纹理：预模糊壁纸路径必须在组件顶层无条件取
+  // （React Hooks 规则），只在下面的实底档顶栏分支里消费。其它分支忽略。
+  const sharedBlurPath = useWallpaperBlurCachePath();
   // 2026-11-18 真磨砂改「逐帧实时抓屏」：半透明卡片直接走原生 LiquidGlassView，
   // 引擎每帧抓屏、玻璃映出滑过的真实内容（哗哗流动）。不再依赖预糊背板图，
   // 故 debug/热重载同样生效（实时抓屏抓的是屏幕内容，不需要壁纸图片解码）。
@@ -698,7 +857,16 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
     // 选中态传的是 theme.colors.secondary（实色蓝 + 白字），需要足够不透明；
     // 未选中态用半透明，让开磨砂时透出壁纸、关磨砂时近似实底。
     const solidTint = tint === theme.colors.secondary;
-    const chipAlpha = solidTint ? 0.92 : frostedMode() ? 0.55 : 0.88;
+    // 2026-11-26：实底档未选中态色罩调透（0.55→0.46），让底下那张
+    // 250dp 3 轮的「格外更糊 + 提亮 14%」chip 图透出更多，糊感肉眼可见。
+    // 半透明档 / 选中蓝底 / 关磨砂一律不动。
+    const chipAlpha = solidTint
+      ? 0.92
+      : solidFrostedMode()
+        ? 0.46
+        : frostedMode()
+          ? 0.55
+          : 0.88;
     // 2026-11-21：开磨砂 + 实底档的小按键底色也跟着卡片一起「柔和 + 亮一点」，
     // 只在未选中、无自定义 tint 时生效；选中蓝底 / 半透明档 / 液态玻璃不读它。
     const chipBase = tint
@@ -710,13 +878,36 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
         : theme.dark
           ? '#262A32'
           : '#FFFFFF';
+    const chipTintColor = withAlpha(chipBase, chipAlpha);
+    /**
+     * 2026-11-25「小按键背景也特别模糊」：仅 MIUIX 磨砂实底档、未选中态、
+     * 无自定义实色（tint）时用共享预模糊壁纸铺底。选中蓝底（保白字对比度）、
+     * 半透明档 / 液态玻璃 / 关磨砂一律走原纯 View，观感零变化。
+     */
+    if (solidFrostedMode() && !solidTint && !tint) {
+      return (
+        <FrostedChipSurface
+          style={[
+            style,
+            {
+              // 关键：去掉裁剪与阴影，避免原生层重绘时把文字吞掉
+              overflow: 'visible',
+            },
+          ]}
+          cornerStyle={cornerStyle}
+          tintColor={chipTintColor}
+          onLayout={onLayout}>
+          {children}
+        </FrostedChipSurface>
+      );
+    }
     return (
       <View
         style={[
           style,
           cornerStyle,
           {
-            backgroundColor: withAlpha(chipBase, chipAlpha),
+            backgroundColor: chipTintColor,
             // 关键：去掉裁剪与阴影，避免原生层重绘时把文字吞掉
             overflow: 'visible',
             elevation: 0,
@@ -755,28 +946,153 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
    * 2026-11-24 —— MIUIX 半透明档减负：顶栏 / 小标题这类 staticFrost 小卡片，
    * 不要原生冻结高斯层（仍是一次抓屏 + 原生合成层），直接走纯 View 静态实底，
    * 颜色与「实底档」同款 solidFrostTint。零抓屏 / 零模糊 / 零原生层，最省。
-   * 只在 MIUIX + 半透明档 + 无自定义实色时命中；大内容卡片（materialLevel 路径）、
-   * 实底档 / 关磨砂 / 液态玻璃 / 标准一律不读，观感零变化。
+   *
+   * 2026-11-25 —— 合并实底档（solidFrostedMode）：
+   * 「开磨砂 + 实底」的顶栏底色 frostedMaterial() 走 kind:'glass' 半透明色罩，
+   * 本身并**不**不透明，靠底层那张静态模糊壁纸贴纸糊住壁纸。快速上下滑动时，
+   * 贴纸合成层与滚动内容错位 / 被冲掉，半透明色罩就直接透出清晰壁纸 ——
+   * 就是「顶部状态栏露出壁纸缝、时有时无」。顶栏 / 小标题这类必须稳定遮挡的
+   * 小卡片，改为与半透明档同款纯 View 实底（solidFrostTint，颜色同源），
+   * 彻底不依赖底层贴纸：任何滑动都不透壁纸，观感仍是实底色。
+   * 命中范围仍是 MIUIX + staticFrost + 无自定义实色；大内容卡片
+   *（materialLevel 路径）、关磨砂 / 液态玻璃 / 标准一律不读，观感零变化。
    */
   if (
     staticFrost &&
     tint === undefined &&
     miuixMaterialMode() &&
-    translucentFrostedMode()
+    (translucentFrostedMode() || solidFrostedMode()) &&
+    // 2026-12-02：半透明档的顶栏重新走原生玻璃（与卡片同源：逐帧跟手 +
+    // flatFrost 不挂 shader + 零 tint 纯磨砂），否则顶栏会是一块不动的贴纸，
+    // 和下面会流动的卡片质感对不上。实底档 / thin 小胶囊仍走静态贴纸。
+    !(translucentFrostedMode() && materialLevel !== 'thin')
   ) {
     // 剥掉顶栏传入的半透明 backgroundColor（headerTranslucent），否则会盖掉实底色
     const flat = (StyleSheet.flatten([style]) ?? {}) as ViewStyle;
     const {backgroundColor: _bg, ...viewStyle} = flat;
     void _bg;
+    const solidBase = theme.dark
+      ? FROSTED.solidFrostTint.dark
+      : FROSTED.solidFrostTint.light;
+    // 2026-11-26 二次：顶栏直接用卡片 regular 档的**同一个 material 对象**，
+    // 色罩和模糊半径都取自它（此前只取了色罩，fallback 仍自己写死纯白）。
+    // 今后调卡片材质，顶栏两条路径都自动跟随，不会再跑偏。
+    const headerMaterial = frostedMaterial(theme, 'regular');
+    const headerTint = headerMaterial.backgroundColor;
+    // 2026-11-25「顶栏恢复成和卡片背景一样」：
+    // 用户反馈实底档顶栏是一块纯色、和下面磨砂卡片的质感不一致。这里让顶栏
+    // 也铺上与卡片同源的那张预模糊壁纸（共享 PNG，零逐帧计算），上面压一层
+    // 实底色罩 —— 既有卡片的模糊纹理观感，又保留「不透明」这个防露缝的底线
+    // （贴纸即便在快速滑动中被冲掉，底下仍有 solidBase 兜底，不会透出壁纸）。
+    // 仅「开磨砂 + 实底」档走纹理层；半透明档保持原纯色（它有自己的实时玻璃）。
+    // 2026-11-26：staticFrost 分支同时服务「顶栏」和「无 tint 的小胶囊」
+    //（PillLabel）。两者都要求 tint===undefined，无法靠 tint 区分，但胶囊
+    // 额外传了 materialLevel='thin'、顶栏没有 —— 用它能精确区分：
+    // 胶囊 76 → 84（统一小步再 +8，小卡片更糊）；顶栏保持 28（不动，前几轮刚统一过）。
+    // release 一律 0，正式包零变化。
+    const staticFrostDevBlur = materialLevel === 'thin' ? 84 : 28;
+    // 🔴 2026-11-28：MIUIX 半透明档的「小标题胶囊」(thin)改成与实底档一致的
+    // 静态磨砂贴纸 —— 用户要「小卡片背景跟实底风格一样、滑动时不跟着背景走」。
+    // 小胶囊本来就是 staticFrost 静态不流动，差别只在观感：实底档是模糊壁纸贴纸
+    // + 色罩，半透明档此前是纯色 #FCFDFF 块（看着白/死板）。这里让 thin 小胶囊
+    // 也用同一张预模糊贴纸 + 同一色罩(headerTint)，观感与实底档统一。
+    // ⚠️ 仅限 thin 小胶囊：顶栏(regular/undefined)在半透明档被 908 行排除、
+    // 根本到不了这里；大内容卡片非 staticFrost、也到不了。液态玻璃/标准/
+    // 关磨砂/深色档全部不进这条分支，零行为变化。
+    // 2026-12-02：半透明档的顶栏走原生玻璃（见上），这里只服务实底档与
+    // thin 小胶囊 —— 它们仍是静态贴纸，观感不变。
+    const blurCachePath =
+      solidFrostedMode() ||
+      (translucentFrostedMode() && materialLevel === 'thin')
+        ? sharedBlurPath
+        : null;
+    if (blurCachePath) {
+      return (
+        <ImageBackground
+          source={{uri: `file://${blurCachePath}`}}
+          resizeMode="cover"
+          // 2026-12-04：顶栏/小标题同理，关掉默认 300ms 淡入（切页时最先被
+          // 看到的就是这一层，淡入延迟最扎眼）。
+          fadeDuration={0}
+          // children 是后挂载的子节点，叠加只作用于背景图，不影响文字清晰。
+          blurRadius={__DEV__ ? staticFrostDevBlur : 0}
+          style={[
+            viewStyle,
+            cornerStyle,
+            {
+              overflow: 'hidden',
+              backgroundColor: solidBase,
+              elevation: 0,
+              shadowOpacity: 0,
+            },
+          ]}
+          onLayout={onLayout}>
+          {/* 实底色罩压在模糊壁纸之上：卡片同款观感 + 不露缝 */}
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              // 与卡片同款色罩（headerTint 来自 frostedMaterial regular，
+              // 颜色 + alpha 与卡片完全一致），顶栏不再是更白的一块纯色。
+              // 不透明兜底仍在 ImageBackground 的 backgroundColor(solidBase)
+              // 上，滑动时贴纸即便被冲掉也不会透出壁纸，防露缝不变。
+              {backgroundColor: headerTint},
+            ]}
+          />
+          {children}
+        </ImageBackground>
+      );
+    }
+    // 2026-11-26 二次：缓存未就绪时不再回落成纯 #FCFDFF 白块——那正是
+    // 「顶栏一条纯白、卡片却有纹理」的根因。这里与卡片 FrostedMaterialSurface
+    // 的 fallback 完全同构：铺当前壁纸 + 有界盒式模糊 + 同源色罩；solidBase
+    // 只作图片加载前的兜底，仍是任意时刻都不透壁纸的实底（防露缝底线不变）。
+    // 半透明档保持原纯色回落（它有自己的实时玻璃，观感不变）。
+    if (
+      solidFrostedMode() ||
+      (translucentFrostedMode() && materialLevel === 'thin')
+    ) {
+      // 2026-11-26：顶栏 fallback 保持 24（不动）；走到这里的小胶囊(thin)
+      // 88 → 96（统一小步再 +8），和材质面 fallback 同源。
+      // 2026-11-28：半透明档 thin 小胶囊也走这条 fallback，避免贴纸未就绪时
+      // 闪成纯白块（与上面 blurCachePath 的改动配套）。
+      const fallbackBlurRadius = Math.min(
+        headerMaterial.cardBlurRadius,
+        materialLevel === 'thin' ? 96 : 24,
+      );
+      return (
+        <ImageBackground
+          source={getCurrentPageBackground().source}
+          resizeMode="cover"
+          fadeDuration={0}
+          blurRadius={fallbackBlurRadius}
+          style={[
+            viewStyle,
+            cornerStyle,
+            {
+              overflow: 'hidden',
+              backgroundColor: solidBase,
+              elevation: 0,
+              shadowOpacity: 0,
+            },
+          ]}
+          onLayout={onLayout}>
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, {backgroundColor: headerTint}]}
+          />
+          {children}
+        </ImageBackground>
+      );
+    }
+    // 半透明档 / 其它：回落到原来的纯色实底（行为与改动前一致）
     return (
       <View
         style={[
           viewStyle,
           cornerStyle,
           {
-            backgroundColor: theme.dark
-              ? FROSTED.solidFrostTint.dark
-              : FROSTED.solidFrostTint.light,
+            backgroundColor: solidBase,
             overflow: 'hidden',
             // 防御：顶栏若有 elevation/shadow，配 overflow:hidden 会在 MIUI
             // 重渲染时把子内容刷成背景色（项目老坑），静态实底不需要它们
@@ -800,22 +1116,58 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
     try {
       const Native = require('@sbaiahmed1/react-native-blur').LiquidGlassView;
       if (Native) {
-        // 更亮：磨砂透明原本用 REAL_FROSTED_* 的暗色调，这里给静态高斯
-        // 一档明显更亮的 tint（浅色近白、深色中灰）+ 更高不透明度，
-        // 配合原生着色器的亮度提升，观感「更亮」但不至于白蒙蒙。
+        // 液态玻璃风格沿用原来「更亮」的静态高斯 tint（浅色近白、深色中灰）
+        // + 更高不透明度 + 冻结（34px）；保持原样不受影响。
         const staticTint = theme.dark ? '#4A5361' : '#F7F8FC';
+        // 2026-11-27：顶栏质感/透明度跟卡片统一。此分支同时被液态玻璃风格复用，
+        // 两者互斥——只有 MIUIX 半透明档走卡片那套参数，液态玻璃保持原样。
+        const topBarIsTranslucent = translucentFrostedMode();
+        // 🔴 2026-11-27 二次修复「比之前更白」：顶栏调用方（SubHeader /
+        // ImageGenScreen 等）在 style 里带了 headerTranslucent() 的近白底色
+        //（MIUIX 磨砂下 = rgba(241,242,247,0.38)）。原先第 893 纯色分支会
+        // 剥掉它，上一版把顶栏挪到这条原生玻璃分支时漏剥 —— 那层白直接盖在
+        // 玻璃 tint 上，于是「比纯白顶栏还白」。卡片分支没这层底色，所以卡片
+        // 一直正常。这里与第 893 分支同一处理：剥掉 backgroundColor，只保留
+        // 几何/圆角/分隔线，让顶栏与卡片真正同源。液态玻璃风格同样剥（它的
+        // 底色也来自 headerTranslucent，剥掉只消除叠加白，观感更干净）。
+        const {backgroundColor: _headerBg, ...headerViewStyle} = flat;
+        void _headerBg;
         return (
           <Native
             // glassType 只能用 codegen 枚举合法值 'clear'|'regular'，
             // 传别的值会让 C++ convertRawProp<GlassType> abort()（启动即崩）。
             // 「静态冻结」改由独立 boolean prop freezeBackdrop 控制。
             glassType="regular"
-            freezeBackdrop={true}
-            glassTintColor={staticTint}
-            glassOpacity={0.62}
+            // 🔴 顶栏发白的真正根因就是 freezeBackdrop：原生一旦冻结，就强制
+            // 走 STATIC_GAUSSIAN_BLUR_RADIUS=34px 高斯，且抓一帧亮壁纸就定住，
+            // 白茫茫。MIUIX 半透明档关掉冻结 → 与卡片同源的实时 18px 路径，
+            // 配合下面的 flatFrost/同 tint/同 opacity，顶栏与卡片彻底统一。
+            // 液态玻璃风格仍为 true，保持原来的静态冻结观感。
+            freezeBackdrop={!topBarIsTranslucent}
+            // 2026-11-27 无折射磨砂：MIUIX 半透明档的顶栏也去掉折射，
+            // 与卡片统一质感；液态玻璃风格下为 false，保持原样不受影响。
+            flatFrost={topBarIsTranslucent}
+            // MIUIX 半透明档：顶栏与卡片同 tint、同透明度（0.32/暗 0.38）；
+            // 液态玻璃沿用 staticTint/0.62。
+            // 2026-12-02 三次：MIUIX 半透明档连原生 tint 也清零（传透明），
+            // 彻底「没有一点自带的白色」；液态玻璃风格仍用 staticTint/0.62。
+            glassTintColor={topBarIsTranslucent ? 'transparent' : staticTint}
+            glassOpacity={
+              topBarIsTranslucent
+                ? 0
+                : 0.62
+            }
             isInteractive={false}
-            style={[style, cornerStyle, {overflow: 'hidden'}]}
+            // 只有 MIUIX 半透明档剥掉近白底色（避免叠加发白）；
+            // 液态玻璃风格沿用原 style，观感零变化。
+            style={[
+              topBarIsTranslucent ? headerViewStyle : style,
+              cornerStyle,
+              {overflow: 'hidden'},
+            ]}
             onLayout={onLayout}>
+            {/* 2026-12-02 三次：不再叠任何 JS 色罩 —— 原生 plainFrost 早退已
+                零 tint，这层近白罩是「发白」唯一来源，移除后只剩纯模糊磨砂。 */}
             {children}
           </Native>
         );
@@ -839,19 +1191,24 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
    */
   if (miuixMaterialMode() && materialLevel !== undefined) {
     /**
-     * ── 真磨砂（2026-11-18 逐帧实时抓屏：滑动哗哗流动）──
+     * ── 真磨砂（逐帧实时抓屏：滑动时玻璃里的内容跟着流动）──
      *
-     * 用户明确要「滑动时玻璃里的内容跟着流动」，故回到逐帧实时抓屏。
-     * 已保留此前全部减负优化：多卡共享一次全屏栅格化（SharedBackdropCapture）、
-     * 1/4 降采样、截图阶段预模糊副本共享、33ms 刷新节拍。相比最初的
-     * 「每卡每帧各自全屏抓屏+模糊」，这里每帧只栅格化一次、N 卡共享，
-     * 已是可实时抓屏前提下的最省方案。
+     * 2026-12-02 定稿（用户：「滑动时玻璃里内容哗哗流动一定要保留，但要去掉
+     * 液态玻璃才有的折射等效果」）：
      *
-     * 命中条件：MIUIX + 开磨砂 + 选「半透明」+ 无自定义实色
-     * （自定义色气泡走静态贴纸，保住白字对比度）。
+     *   · 流动 —— 保留。仍走 LiquidGlassView + SharedBackdropCapture 逐帧抓屏，
+     *     背景跟着手指实时走。
+     *   · 折射/色散/厚度/自发光 —— **物理移除**（2026-12-02 定稿二次）。原先
+     *     靠 flatFrost=true 把各 uniform 拧到 0 + shader plainFrost 早退，但真机
+     *     实测圆角边缘仍漏「液态玻璃折射」。现在原生效果链在 flatFrost 档**根本
+     *     不挂 RuntimeShader**，只剩「抓屏 bitmap → 18px 高斯模糊」——没有镜片、
+     *     没有采样位移，物理上不可能有折射或高光。
+     *   · 纯磨砂的观感由「18px 高斯模糊 + 逐帧抓屏」直接提供 —— 背景被糊成
+     *     均匀雾面、跟着手指流动，但**不加任何白/tint 色罩**。
      *
-     * 「只要磨砂」：只渲染一块 LiquidGlassView，不叠高光/描边/颗粒装饰。
-     * 容错：原生模块缺失（旧包/不支持 ROM）静默回落静态贴纸。
+     * 2026-12-02 三次：用户要求「纯粹的磨砂、没有一点自带的白色」。此前为压
+     * 「透彩色」叠过近白色罩（顶栏 0.52 / 卡片 0.68），那正是发白来源，已整层
+     * 移除；玻璃 tinted 也传 transparent。液态玻璃/标准/实底/关磨砂零变化。
      */
     if (
       translucentFrostedMode() &&
@@ -864,16 +1221,35 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
           return (
             <Native
               glassType="regular"
-              glassTintColor={tintColor}
-              glassOpacity={
-                theme.dark
-                  ? REAL_FROSTED_TINT_OPACITY_DARK
-                  : REAL_FROSTED_TINT_OPACITY
-              }
+              // flatFrost：原生效果链物理摘除玻璃 shader（连 RuntimeShader 都不挂）。
+              // 只留「共享抓屏 + 后置高斯 + 逐帧跟手」，没有任何镜片效果。
+              flatFrost={true}
+              // 2026-12-02 三次：tint 清零，纯模糊磨砂零白色。
+              glassTintColor="transparent"
+              glassOpacity={0}
               isInteractive={false}
               style={[style, cornerStyle, {overflow: 'hidden'}]}
               onLayout={onLayout}>
+              {/* 2026-12-02 三次：移除近白色罩（原 0.68/0.74）——
+                  它是「发白」唯一来源；原生 plainFrost 已是零 tint 的纯模糊。 */}
               {children}
+              {/* 2026-12-06：补一圈中性发丝描边（同实底的 solidOutline）。
+                  半透明磨砂 tint 清零后，卡片与壁纸只剩「模糊」一种差异，
+                  平滑壁纸上 18px 模糊几乎不可见 → 边缘分不清（用户反馈）。
+                  描边必须是 Native 的 React 子节点：原生玻璃的 RenderNode 在
+                  dispatchDraw 里先于子节点绘制，直接给 Native 加 borderWidth
+                  会被玻璃层盖住；作为子节点则画在玻璃之上，才真正可见。 */}
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  cornerStyle,
+                  {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: solidOutline(theme),
+                  },
+                ]}
+              />
             </Native>
           );
         }
@@ -883,7 +1259,7 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
     }
 
     /**
-     * ── 静态磨砂贴纸（真磨砂未命中时的回落：零 GPU、最稳）──
+     * ── 静态磨砂贴纸（原生玻璃未命中时的回落：零 GPU、最稳）──
      *
      * · 半透明（frostedTranslucent=true）= 糊壁纸 + 半透明 tint 的磨砂玻璃；
      * · 实底  (frostedTranslucent=false)= 不透明磨砂板。
@@ -898,8 +1274,13 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
       // 保留旧玻璃路径的 tintOpacity 下限，自定义实色控件不会变透
       tintOpacity,
     });
-    // 半透明磨砂走「纯净」贴纸：只保留模糊 + tint；实底 / 关磨砂保持原装饰。
-    const minimalFrosted = translucentFrostedMode();
+    // 2026-11-26：实底档也走「纯净」贴纸，只保留模糊壁纸 + tint。
+    // 原因：实底档此前仍叠一张 128×128 静态噪点 PNG，被 stretch 拉满整卡后
+    // 颗粒放大数倍（用户反馈「卡片上有大颗粒的感觉」）；且这层颗粒让卡片
+    // 与没有颗粒的顶栏质感不一致。半透明档早已 minimal，这里统一——两档
+    // 都只剩「预模糊壁纸 + 色罩」，颗粒/发丝线全去，观感更干净、也更一致。
+    // 关磨砂（board）不受影响，仍保留原装饰。
+    const minimalFrosted = frostedMode();
 
     return (
       <FrostedMaterialSurface
@@ -907,6 +1288,7 @@ export const GlassSurface: React.FC<GlassSurfaceProps> = ({
         cornerStyle={cornerStyle}
         material={baseMaterial}
         minimal={minimalFrosted}
+        level={materialLevel}
         onLayout={onLayout}>
         {children}
       </FrostedMaterialSurface>

@@ -21,7 +21,7 @@ interface Props {
 export const ExpandPill: React.FC<Props> = ({expanded}) => {
   const theme = useTheme();
 
-  // 呼吸灯已移除：胶囊恒定磨砂底
+  // 呼吸灯已按用户要求移除（2026-11-08）：胶囊恒定磨砂底
   return (
     <View style={[styles.pill, {borderColor: buttonRing(theme)}]}>
       <View

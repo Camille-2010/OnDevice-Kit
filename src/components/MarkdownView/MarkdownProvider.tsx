@@ -59,7 +59,7 @@ const renderers = {
 /**
  * 链接点击的**真正**入口。
  *
- * react-native-render-html v6 已废弃 `onLinkPress` 顶层 prop（库会打
+ * ⚠️ react-native-render-html v6 已废弃 `onLinkPress` 顶层 prop（库会打
  * `outdatedOnLinkPressProp` 警告，release 包连警告都不打），那个 prop 的
  * 返回值被完全忽略——之前挂在它上面的 scheme 白名单因此是死代码，
  * `<a href="intent://…">` / `file://` 仍会被库默认实现交给
@@ -89,7 +89,7 @@ const RENDERERS_PROPS = {
  * `ignoredDomTags` 会连同子节点一起丢弃，所以脚本文本也不会漏成正文。
  * 保留 a / code / pre / table 等纯排版标签，文本类 Markdown 渲染效果不变。
  *
- * `img` **不在**这个列表里，但也不是走库自带的默认渲染器：它由
+ * ⚠️ `img` **不在**这个列表里，但也不是走库自带的默认渲染器：它由
  * `SafeImageRenderer` 接管，只放行公网 `https:` 的地址（详见该文件）。
  * 这样正文可以显示正常的网络图片，而模型输出无法让客户端去请求
  * `http:` / `data:` / 内网 IP（跟踪像素或局域网探测）。

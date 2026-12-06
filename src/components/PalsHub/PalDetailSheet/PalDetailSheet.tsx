@@ -9,6 +9,7 @@ import {Surface} from '../../ui';
 import {StarIcon, DownloadIcon, UserIcon} from '../../../assets/icons';
 
 import {useTheme} from '../../../hooks';
+import {useImageRetry} from '../../../hooks/useImageRetry';
 import {formatBytes, L10nContext} from '../../../utils';
 import {getDisplayNameFromFilename} from '../../../utils/formatters';
 import {getFullThumbnailUri} from '../../../utils/imageUtils';
@@ -48,6 +49,15 @@ export const PalDetailSheet: React.FC<PalDetailSheetProps> = observer(
 
     // Use detailed pal information if available, otherwise fall back to basic pal
     const displayPal = detailedPal || pal;
+
+    /**
+     * 2026-12-02：详情页缩略图是裸 `<Image>`（网络图），Fresco 在内存压力下
+     * 静默丢请求时会一直空着 —— 接上通用自愈（见 hooks/useImageRetry）。
+     * 没有缩略图时不启用，避免无谓的定时器与监听。
+     */
+    const thumbnailRetry = useImageRetry({
+      enabled: !!displayPal?.thumbnail_url,
+    });
 
     // Fetch detailed pal information when sheet opens
     useEffect(() => {
@@ -126,8 +136,12 @@ export const PalDetailSheet: React.FC<PalDetailSheetProps> = observer(
           <View style={styles.thumbnailContainer}>
             {displayPal.thumbnail_url ? (
               <Image
+                // attempt 拼进 key：值变化 = 重新挂载 = 重新发一次请求
+                key={`${displayPal.thumbnail_url}-${thumbnailRetry.attempt}`}
                 source={{uri: getFullThumbnailUri(displayPal.thumbnail_url)}}
                 style={styles.thumbnail}
+                onLoad={thumbnailRetry.onLoad}
+                onError={thumbnailRetry.onError}
               />
             ) : (
               <View style={styles.thumbnailPlaceholder}>

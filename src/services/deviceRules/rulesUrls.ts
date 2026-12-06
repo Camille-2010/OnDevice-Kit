@@ -1,7 +1,7 @@
 import {Platform} from 'react-native';
 
 /**
- * jsDelivr 的 GitHub CDN 有多个等价域名。国内实测：
+ * jsDelivr 的 GitHub CDN 有多个等价域名。国内实测（2026-11-09）：
  * `cdn.jsdelivr.net` 的 TCP 能连、但 TLS 握手被重置，在线规则更新会永远
  * 失败并回落到内置规则；`fastly` / `gcore` 两个备用域名都能正常返回规则 JSON。
  * 按顺序回退，主域名仍是首选（在不受干扰的网络里它最快）。

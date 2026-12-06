@@ -12,6 +12,8 @@ import {
 import {Button, Icon, Switch, Text} from 'react-native-paper';
 import {ExpandPill} from '../../components/ExpandPill';
 import {GlassButton} from '../../components/GlassButton';
+import {PressFeedback} from '../../components/PressFeedback';
+import {PRESS_SCALE} from '../../theme/motion';
 import {observer} from 'mobx-react';
 import {useNavigation} from '@react-navigation/native';
 
@@ -517,7 +519,7 @@ const ModelDockScreen: React.FC<Props> = observer(({header}) => {
                 </Text>
               </View>
 
-              {/* 主动提示：总闸开了但无障碍没开 = 操作手机完全不生效。
+              {/* ⚠️ 主动提示：总闸开了但无障碍没开 = 操作手机完全不生效。
                   不能等用户发消息才发现——卡片上直接给出醒目警示 +
                   一键跳转按钮（openAccessibilitySettings 内部已做
                   系统版本适配与打不开时的兜底）。 */}
@@ -787,12 +789,17 @@ const ModelDockScreen: React.FC<Props> = observer(({header}) => {
           </Entrance>
           {/* 各厂家卡片已集中到独立页面：这里只留一个入口，避免首页过长 */}
           <Entrance index={1} screenKey="modelDock">
-            <Pressable
+            {/*
+              按下反馈只做整卡放大（1.05 弹簧，原生驱动），不改透明度。
+              原来外面套 Pressable + opacity:0.75，会把半透明磨砂卡压成双重透光：
+              卡底几乎不变、深色文字却被壁纸抬成灰色，看起来像「蒙了一层雾」。
+              glowOpacity={0} 关掉高光层，保证按下时只有尺寸变化。
+            */}
+            <PressFeedback
               onPress={() => navigation.navigate(ROUTES.MODEL_DOCK_ENGINES)}
-              style={({pressed}) => [
-                styles.engineEntryCard,
-                pressed && styles.engineEntryCardPressed,
-              ]}>
+              scaleTo={PRESS_SCALE}
+              glowOpacity={0}
+              style={styles.engineEntryCard}>
               <SurfaceCard noPressScale style={styles.engineEntryInner}>
                 <View style={styles.rowBetween}>
                   <View style={styles.flex1}>
@@ -825,7 +832,7 @@ const ModelDockScreen: React.FC<Props> = observer(({header}) => {
                   </Text>
                 ) : null}
               </SurfaceCard>
-            </Pressable>
+            </PressFeedback>
           </Entrance>
 
           {/* ── 当前模型的路由信息 ── */}
@@ -852,12 +859,12 @@ const ModelDockScreen: React.FC<Props> = observer(({header}) => {
           </Entrance>
           {/* 密钥填写已移到独立页面：这里只留一个入口，按模型逐项管理 */}
           <Entrance index={4} screenKey="modelDock">
-            <Pressable
+            {/* 同上：按下只有整卡放大，不压透明度，文字不会发灰 */}
+            <PressFeedback
               onPress={() => navigation.navigate(ROUTES.MODEL_DOCK_KEYS)}
-              style={({pressed}) => [
-                styles.keyEntryCard,
-                pressed && styles.keyEntryCardPressed,
-              ]}>
+              scaleTo={PRESS_SCALE}
+              glowOpacity={0}
+              style={styles.keyEntryCard}>
               <SurfaceCard noPressScale style={styles.keyEntryInner}>
                 <View style={styles.rowBetween}>
                   <View style={styles.flex1}>
@@ -885,7 +892,7 @@ const ModelDockScreen: React.FC<Props> = observer(({header}) => {
                   </Text>
                 </View>
               </SurfaceCard>
-            </Pressable>
+            </PressFeedback>
           </Entrance>
 
           {/* ── 三、上下文记忆 ── */}
@@ -1044,9 +1051,6 @@ const createStyles = (theme: Theme) =>
     // 密钥管理入口
     keyEntryCard: {
       marginBottom: 8,
-    },
-    keyEntryCardPressed: {
-      opacity: 0.75,
     },
     keyEntryInner: {
       backgroundColor: cardBg(theme),
@@ -1250,9 +1254,6 @@ const createStyles = (theme: Theme) =>
     // 多引擎路由入口卡（厂家卡片已集中到独立页面）
     engineEntryCard: {
       marginBottom: 8,
-    },
-    engineEntryCardPressed: {
-      opacity: 0.75,
     },
     engineEntryInner: {
       backgroundColor: cardBg(theme),

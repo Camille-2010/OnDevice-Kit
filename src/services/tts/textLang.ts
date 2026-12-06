@@ -96,7 +96,7 @@ export const normalizeLangCode = (code?: string): string =>
 /**
  * 语言码是否属于目标语言。
  *
- * 中文不能只判 `zh` 前缀：Android TTS 引擎（含 Google、讯飞）经常把
+ * ⚠️ 中文不能只判 `zh` 前缀：Android TTS 引擎（含 Google、讯飞）经常把
  * 普通话报成 `cmn-CN` / `cmn-Hans-CN`，粤语报成 `yue-HK`。只按 `zh` 匹配
  * 会漏掉这些音色，回退到「语言兜底音色」后系统找不到对应嗓音 ——
  * 用户看到的就是「选了中文音色但读不出中文」。

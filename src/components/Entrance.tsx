@@ -4,11 +4,11 @@ import {StyleProp, View, ViewStyle} from 'react-native';
 /**
  * 页面内容区块容器（**静态**）。
  *
- * ## 改动：区块级入场动画已移除
+ * ## 2026-11-06 改动：区块级入场动画已移除
  *
  * 之前每个区块各建一个 Reanimated 节点，按 index 错峰 18ms 依次上浮：
  *   · `MAX_ANIMATED_INDEX=6` 之后的区块直接静态 → 前 7 个动、后面全不动，
- *     视觉上一段一段蹦出来，就是「一卡一卡」；
+ *     视觉上一段一段蹦出来，就是用户说的「一卡一卡」；
  *   · `ScreenActiveProviderDeferred` 延迟两帧激活 → 页面先静态出现再突然开动；
  *   · 切页时几十个动画节点一起 start，和布局抢线程。
  *

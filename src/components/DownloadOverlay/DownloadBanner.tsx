@@ -63,7 +63,7 @@ export const DownloadBanner: React.FC = observer(() => {
   // 进场动画：横幅出现时淡入 + 从上方轻轻滑入（原来是条件渲染硬弹出）。
   // 只动 opacity / translateY，元素照常在树上、动画期间也能点。
   // 消失保持瞬时：内容来自实时 store，退出快照会把进度条冻住，不值得。
-  // hooks 必须在任何条件 return 之前调用。
+  // ⚠️ hooks 必须在任何条件 return 之前调用。
   const [entered, setEntered] = useState(false);
   const anim = useRef(new Animated.Value(0)).current;
   const bannerAnim = {
@@ -122,7 +122,9 @@ export const DownloadBanner: React.FC = observer(() => {
         : []),
     ].join(', ');
     return (
-      <View testID="download-banner-failed" style={[styles.root, bannerAnim]}>
+      <Animated.View
+        testID="download-banner-failed"
+        style={[styles.root, bannerAnim]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={failedLabel}
@@ -181,7 +183,7 @@ export const DownloadBanner: React.FC = observer(() => {
             stroke={theme.colors.onSurfaceVariant}
           />
         </Pressable>
-      </View>
+      </Animated.View>
     );
   }
 
@@ -202,7 +204,7 @@ export const DownloadBanner: React.FC = observer(() => {
   );
 
   return (
-    <View style={[styles.root, bannerAnim]}>
+    <Animated.View style={[styles.root, bannerAnim]}>
       <Pressable
         testID="download-banner"
         accessibilityRole="button"
@@ -256,6 +258,6 @@ export const DownloadBanner: React.FC = observer(() => {
         hitSlop={8}>
         <XIcon width={14} height={14} stroke={theme.colors.onSurfaceVariant} />
       </Pressable>
-    </View>
+    </Animated.View>
   );
 });

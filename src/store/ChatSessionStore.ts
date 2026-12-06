@@ -654,7 +654,7 @@ class ChatSessionStore {
         palIdForSettings,
       );
       await this.createNewSession(NEW_SESSION_TITLE, [message], settings);
-      // 兜底：确保调用方拿到的 message 一定带回真实 id。
+      // ⚠️ 兜底：确保调用方拿到的 message 一定带回真实 id。
       // 没有 id 时，上层（prepareCompletion → messageInfo.id）会拿到空串，
       // 后续所有流式写入都会因找不到消息而静默丢弃 —— 表现为「模型答完了
       // 但界面没有回答」。repository.createSession 现已回填 id，这里再兜一层。
@@ -1263,9 +1263,9 @@ class ChatSessionStore {
   /**
    * 给当前会话绑定助手（Pal）。
    *
-   * 必须落库：只改内存的话，「选中助手」在下次从数据库重读会话
+   * ⚠️ 必须落库：只改内存的话，「选中助手」在下次从数据库重读会话
    * （切换会话 / 重启 App）后就丢了 —— 用户看到的就是「选了没反应」。
-   * 实测报告：对话页 + 号和模型设置的「系统提示词」下拉
+   * 2026-10-20 实测报告：对话页 + 号和模型设置的「系统提示词」下拉
    * 都走这个方法，两边同时失效。
    *
    * 顺手把 settingsSource 置回 'pal'：换助手意味着改用该助手的

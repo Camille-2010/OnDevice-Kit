@@ -40,7 +40,7 @@ export const GlassButton: React.FC<PaperButtonProps> = observer(props => {
       ? undefined
       : {
           // MIUIX 两种材质态：小按键底色直接取材质同源色，避免按钮与卡片
-          // 各用一套半透明白（都覆盖）；其它风格保持原值。
+          // 各用一套半透明白（用户要求「都覆盖」）；其它风格保持原值。
           backgroundColor: miuixMaterialMode()
             ? frostedMaterial(theme, 'thin').backgroundColor
             : theme.dark

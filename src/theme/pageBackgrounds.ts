@@ -5,7 +5,8 @@ import {uiStore} from '../store';
  * 页面背景选项（设置 → 外观 → 页面背景）。
  *
  * 全部为图片背景，素材来自桌面「壁纸竖屏/_enhanced」文件夹（共 58 张，
- * 已按手机尺寸 1644×2400 压缩，quality 82）。新增背景图：把图片放进
+ * 已按手机尺寸 1644×2400 压缩，quality 82）。2026-11-27 追加 8 张
+ * （portrait-059~066，q:v=4 压缩），现共 66 张。新增背景图：把图片放进
  * src/assets/home-bg/portrait/ 下并在此追加一项即可。
  */
 export type PageBackground = {
@@ -304,6 +305,46 @@ export const PAGE_BACKGROUNDS: PageBackground[] = [
     key: 'wall-058',
     label: '壁纸 58',
     source: require('../assets/home-bg/portrait/portrait-058.jpg'),
+  },
+  {
+    key: 'wall-059',
+    label: '壁纸 59',
+    source: require('../assets/home-bg/portrait/portrait-059.jpg'),
+  },
+  {
+    key: 'wall-060',
+    label: '壁纸 60',
+    source: require('../assets/home-bg/portrait/portrait-060.jpg'),
+  },
+  {
+    key: 'wall-061',
+    label: '壁纸 61',
+    source: require('../assets/home-bg/portrait/portrait-061.jpg'),
+  },
+  {
+    key: 'wall-062',
+    label: '壁纸 62',
+    source: require('../assets/home-bg/portrait/portrait-062.jpg'),
+  },
+  {
+    key: 'wall-063',
+    label: '壁纸 63',
+    source: require('../assets/home-bg/portrait/portrait-063.jpg'),
+  },
+  {
+    key: 'wall-064',
+    label: '壁纸 64',
+    source: require('../assets/home-bg/portrait/portrait-064.jpg'),
+  },
+  {
+    key: 'wall-065',
+    label: '壁纸 65',
+    source: require('../assets/home-bg/portrait/portrait-065.jpg'),
+  },
+  {
+    key: 'wall-066',
+    label: '壁纸 66',
+    source: require('../assets/home-bg/portrait/portrait-066.jpg'),
   },
 ];
 

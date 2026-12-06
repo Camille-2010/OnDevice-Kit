@@ -87,7 +87,7 @@ export const PersonalInfoScreen: React.FC = observer(() => {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <SubHeader title={content.title} onBack={() => navigation.goBack()} />
+      <SubHeader title={content.title} onBack={() => navigation.goBack()} pinned />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}>

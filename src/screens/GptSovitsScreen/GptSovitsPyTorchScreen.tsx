@@ -742,158 +742,12 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       marginBottom: 18,
     },
-    perfCard: {
-      borderWidth: 1,
-      borderColor: theme.colors.outlineVariant,
-    },
-    perfHead: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 4,
-    },
-    verdictBox: {
-      borderWidth: 1,
-      borderRadius: 12,
-      padding: 12,
-      marginTop: 10,
-      marginBottom: 10,
-    },
-    verdictText: {
-      fontSize: 14,
-      fontWeight: '700',
-      lineHeight: 20,
-    },
-    verdictBasis: {
-      fontSize: 12,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 4,
-    },
-    reasonsTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.onSurface,
-      marginBottom: 6,
-    },
-    reasonRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      marginBottom: 4,
-    },
-    reasonDot: {
-      width: 5,
-      height: 5,
-      borderRadius: 3,
-      backgroundColor: theme.colors.onSurfaceVariant,
-      marginTop: 7,
-      marginRight: 8,
-    },
-    reasonText: {
-      flex: 1,
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-    },
-    modeRow: {
-      flexDirection: 'row',
-      marginBottom: 6,
-    },
-    modeBtn: {
-      borderRadius: 22,
-      marginRight: 10,
-    },
-    modeHint: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-    },
-    modeHintPill: {
-      padding: 12,
-      borderRadius: cardRadius(),
-      marginBottom: 10,
-    },
-    voiceName: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: theme.colors.onSurface,
-    },
-    rowBetween: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 6,
-    },
     flex1: {
       flex: 1,
     },
     changeBtn: {
       borderRadius: 20,
       marginLeft: 8,
-    },
-    modelRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 6,
-    },
-    modelName: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.onSurface,
-    },
-    rtfText: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 8,
-    },
-    playingBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginTop: 10,
-    },
-    playingDot: {
-      width: 8,
-      height: 8,
-      borderRadius: 4,
-      backgroundColor: '#2E7D32',
-      marginRight: 8,
-    },
-    playingText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: '#2E7D32',
-    },
-    warnBox: {
-      backgroundColor: 'rgba(249, 168, 37, 0.12)',
-      borderRadius: 12,
-      padding: 10,
-      marginBottom: 8,
-    },
-    warnText: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: '#B26A00',
-    },
-    warnBoxInfo: {
-      backgroundColor: 'rgba(59, 130, 246, 0.1)',
-      borderRadius: 12,
-      padding: 10,
-      marginBottom: 8,
-    },
-    warnTextInfo: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-    },
-    hintText: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 4,
-    },
-    tip: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 6,
     },
     cardTitle: {
       fontSize: 15,
@@ -908,32 +762,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: 10,
     },
     // ── 设备信息网格 ──
-    grid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      justifyContent: 'space-between',
-    },
-    gridItem: {
-      width: '48%',
-      marginBottom: 14,
-    },
-    gridLabel: {
-      fontSize: 12,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 4,
-    },
-    gridValue: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: theme.colors.onSurface,
-      marginTop: 2,
-    },
-    gridFootnote: {
-      fontSize: 12,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 2,
-    },
-    // ── 表单 ──
+// ── 表单 ──
     fieldLabel: {
       fontSize: 13,
       fontWeight: '600',
@@ -962,11 +791,6 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       marginTop: 4,
       marginBottom: 6,
-    },
-    flexBtn: {
-      flex: 1,
-      borderRadius: 24,
-      marginRight: 10,
     },
     actionBtn: {
       borderRadius: 24,
@@ -1006,25 +830,9 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    chipActive: {
-      backgroundColor:
-        uiStore.themeStyle === 'liquid-glass'
-          ? theme.dark
-            ? 'rgba(59, 130, 246, 0.55)'
-            : 'rgba(59, 130, 246, 0.62)'
-          : theme.colors.secondaryContainer,
-      borderColor: 'transparent',
-    },
     chipText: {
       fontSize: 13,
       color: theme.colors.onSurfaceVariant,
-    },
-    chipTextActive: {
-      color:
-        uiStore.themeStyle === 'liquid-glass'
-          ? '#FFFFFF'
-          : theme.colors.onSurface,
-      fontWeight: '700',
     },
     errorText: {
       fontSize: 13,
@@ -1053,38 +861,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onSurface,
     },
     // ── 时间轴 ──
-    timelineItem: {
-      flexDirection: 'row',
-      marginBottom: 12,
-    },
-    timelineDot: {
-      width: 18,
-      height: 18,
-      borderRadius: 9,
-      borderWidth: 2,
-      borderColor: theme.colors.outlineVariant,
-      marginTop: 2,
-      marginRight: 10,
-    },
-    timelineBody: {
-      flex: 1,
-    },
-    timelineTitle: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: theme.colors.onSurface,
-    },
-    timelineState: {
-      fontSize: 12,
-      fontWeight: '500',
-      color: theme.colors.onSurfaceVariant,
-    },
-    timelineDesc: {
-      fontSize: 12,
-      lineHeight: 18,
-      color: theme.colors.onSurfaceVariant,
-      marginTop: 2,
-    },
     // ── 日志 ──
     logBox: {
       backgroundColor: theme.dark

@@ -1,11 +1,14 @@
 /**
  * 「个人信息收集清单」文案。
  *
- * 内容必须与代码实际行为一致，不能照抄模板：
+ * ⚠️ 内容必须与代码实际行为一致，不能照抄模板：
  *   · 本应用不读取通讯录 / 短信 / 通话记录 / 精确位置 / 已安装应用列表
  *     （对应权限已在 AndroidManifest 里 tools:node="remove" 剔除）；
  *   · 对话、生成内容、导入的模型只存本机，不做自动上传；
- *   · 云端仅同步账号资料（邮箱 / 用户名 / 昵称 / 头像 / 简介），需用户主动登录；
+ *   · 云端仅同步账号资料（邮箱 / 用户名 / 昵称 / 头像 / 简介）、
+ *     加密后的密钥备份与使用统计（KPI），均需用户主动登录；
+ *   · 使用统计只记模型名 / 来源 / 成败次数 / 耗时 / token，保留 90 天，不含对话内容；
+ *   · QQ 机器人为用户自行部署的协议端，仅在其开启后处理消息；
  *   · 诊断日志只在用户主动「生成并发送」时离开设备。
  * 若后续新增上传或 SDK，请同步改这里。
  */
@@ -39,11 +42,12 @@ const zh: PersonalInfoContent = {
     {
       key: 'account',
       title: '账号与身份信息',
-      summary: '邮箱、用户名、昵称、头像、个人简介（仅登录后）',
+      summary: '邮箱、用户名、昵称、头像、个人简介；登录密码（仅登录后）',
       details: [
-        '收集内容：邮箱、用户名、昵称、头像、个人简介。',
+        '收集内容：邮箱、用户名、昵称、头像、个人简介；注册与登录时还需设置密码，密码只由云端认证服务处理，本机不保存明文。',
         '用途：登录云端账号、在「我的」与 Pals 广场展示你的资料、换设备后恢复资料。',
         '保存位置：腾讯云开发（国内节点）；未登录时这些资料只存在于本机。',
+        '开启「自动云端保存」后，还会同步你加密后的密钥备份与使用统计（见下方条目）。',
       ],
     },
     {
@@ -54,6 +58,17 @@ const zh: PersonalInfoContent = {
         '收集内容：设备型号、系统版本、CPU 架构、内存大小、应用版本、界面风格与语言。',
         '用途：判断可运行多大的模型、给出默认推理参数、生成跑分结果。',
         '保存位置：仅本机。只有你主动「分享成绩」且该功能在当前版本可用时，才会连同成绩一起上传。',
+      ],
+    },
+    {
+      key: 'usage',
+      title: '使用统计（扩展坞）',
+      summary: '模型与引擎名、来源、成败次数、耗时、token；不含对话内容，保留 90 天',
+      details: [
+        '收集内容：每次经扩展坞发出的请求对应的模型 / 引擎名称、请求来源（主聊天、扩展坞对话、QQ 机器人、操作手机）、成功与失败次数、请求耗时、响应返回的 token 数量。',
+        '不收集：你的提问、模型回答、图片、音频、密钥等任何内容。',
+        '保存位置：默认仅本机；登录并开启「自动云端保存」后随账号同步到腾讯云私有存储（仅你本人可读），上传成功后本机不再保留，界面改为从云端读取。',
+        '保留期限：只保留最近 90 天，超出自动清理。多台设备用同一账号时按字段取较大值合并，不会重复计数。',
       ],
     },
     {
@@ -99,6 +114,17 @@ const zh: PersonalInfoContent = {
       ],
     },
     {
+      key: 'qqbot',
+      title: 'QQ 机器人（可选）',
+      summary: '你自行部署的协议端与收到的消息；开启后才处理',
+      details: [
+        '处理内容：机器人收到的消息文本，含群聊中其他成员的发言，用于生成回答并按原路发回。',
+        '去向：本机模型，或你在扩展坞配置的第三方模型服务；消息经你自行运行的 QQ 协议端（如 OneBot / MaiBot）收发。',
+        '前提：需要你自己部署协议端并填写地址，功能默认关闭。',
+        '提醒：在群聊中使用前，请取得群成员的必要同意，并遵守 QQ 平台规则；请勿让机器人处理支付、验证码等敏感内容。',
+      ],
+    },
+    {
       key: 'feedback',
       title: '你主动提交的信息',
       summary: '反馈内容、可选联系方式、你附带的诊断报告',
@@ -114,10 +140,10 @@ const zh: PersonalInfoContent = {
     {
       key: 'cloudbase',
       title: '腾讯云开发 CloudBase',
-      summary: '账号登录、资料与头像同步',
+      summary: '账号登录、资料与头像同步、加密密钥备份、使用统计',
       details: [
-        '处理的信息：邮箱、用户名、昵称、头像、个人简介。',
-        '场景：登录/注册、换设备恢复资料；不登录则不启用。',
+        '处理的信息：邮箱、用户名、昵称、头像、个人简介，以及你开启「自动云端保存」后上传的加密密钥备份与使用统计。',
+        '场景：登录/注册、换设备恢复资料与统计、密钥备份取回；不登录则不启用。',
       ],
     },
     {
@@ -167,7 +193,7 @@ const zh: PersonalInfoContent = {
     },
   ],
   footer:
-    '本清单依据当前版本的实际功能整理，随功能更新调整。权限均在使用对应功能时申请，可在系统设置中随时关闭；未列出的类别（通讯录、短信、通话记录、精确位置、已安装应用列表）不在本应用业务范围内，不会被读取。详细规则请同时阅读《服务条款》中的个人信息处理章节。',
+    '本清单依据当前版本的实际功能整理，随功能更新调整。权限均在使用对应功能时申请，可在系统设置中随时关闭；未列出的类别（通讯录、短信、通话记录、精确位置、已安装应用列表）不在本应用业务范围内，不会被读取。使用统计只记次数、耗时与 token，不含任何对话内容。详细规则请同时阅读《服务条款》中的个人信息处理与使用统计章节。',
   termsLink: '查看《服务条款》',
 };
 
@@ -180,11 +206,12 @@ const en: PersonalInfoContent = {
     {
       key: 'account',
       title: 'Account & identity',
-      summary: 'Email, username, display name, avatar, bio (only after sign-in)',
+      summary: 'Email, username, display name, avatar, bio; password (only after sign-in)',
       details: [
-        'Collected: email, username, display name, avatar, bio.',
+        'Collected: email, username, display name, avatar, bio. Creating an account and signing in also require a password, handled only by the cloud auth service — the app never stores it in plain text.',
         'Purpose: sign in to the cloud account, show your profile, restore it on a new device.',
         'Storage: Tencent CloudBase (China region). Without sign-in, this stays on your device.',
+        'With "automatic cloud save" on, your encrypted key backup and usage stats are synced as well (see below).',
       ],
     },
     {
@@ -195,6 +222,17 @@ const en: PersonalInfoContent = {
         'Collected: device model, OS version, CPU architecture, memory size, app version, theme and language.',
         'Purpose: decide which models can run, pick default inference settings, produce benchmark results.',
         'Storage: on device only. Uploaded with a result only if you explicitly share it and the service is enabled in this build.',
+      ],
+    },
+    {
+      key: 'usage',
+      title: 'Usage stats (model dock)',
+      summary: 'Engine/model name, source, success/failure, duration, tokens; no chat content, 90 days',
+      details: [
+        'Collected: for each request sent through the model dock — engine and model name, source (main chat, dock chat, QQ bot, phone control), success and failure counts, request duration, and token counts returned in the response.',
+        'Not collected: your prompts, model output, images, audio, keys or any other content.',
+        'Storage: on device by default. After signing in with "automatic cloud save" on, it syncs to your private Tencent Cloud storage (readable only by you) and the local copy is removed once the upload succeeds; the screen then reads from the cloud.',
+        'Retention: the last 90 days only. With several devices on one account, values are merged field by field (taking the larger value), so nothing is counted twice.',
       ],
     },
     {
@@ -240,6 +278,17 @@ const en: PersonalInfoContent = {
       ],
     },
     {
+      key: 'qqbot',
+      title: 'QQ bot (optional)',
+      summary: 'Your own protocol endpoint and received messages; only when enabled',
+      details: [
+        "Processed: the message text the bot receives, including other members' messages in group chats, used to generate a reply and send it back.",
+        'Where it goes: an on-device model, or the third-party model service you configured in the model dock; messages travel through the QQ protocol endpoint you run yourself (e.g. OneBot / MaiBot).',
+        'Requirement: you deploy the endpoint and fill in its address; the feature is off by default.',
+        'Obtain the necessary consent of group members before use, follow QQ platform rules, and never route payments or verification codes through the bot.',
+      ],
+    },
+    {
       key: 'feedback',
       title: 'Information you submit',
       summary: 'Feedback text, optional contact, diagnostics you attach',
@@ -255,10 +304,10 @@ const en: PersonalInfoContent = {
     {
       key: 'cloudbase',
       title: 'Tencent CloudBase',
-      summary: 'Sign-in, profile and avatar sync',
+      summary: 'Sign-in, profile and avatar sync, encrypted key backup, usage stats',
       details: [
-        'Processed: email, username, display name, avatar, bio.',
-        'When: sign-in/registration and profile restore; inactive if you never sign in.',
+        'Processed: email, username, display name, avatar, bio, plus the encrypted key backup and usage stats uploaded when "automatic cloud save" is on.',
+        'When: sign-in/registration, restoring profile and stats on a new device, retrieving the key backup; inactive if you never sign in.',
       ],
     },
     {
@@ -308,7 +357,7 @@ const en: PersonalInfoContent = {
     },
   ],
   footer:
-    'This list reflects the current version and is updated as features change. Permissions are requested only when you use the related feature and can be revoked in system settings. Categories not listed here (contacts, SMS, call logs, precise location, installed apps) are outside this app’s scope and are never read. See the personal information section of the Terms of Service for details.',
+    'This list reflects the current version and is updated as features change. Permissions are requested only when you use the related feature and can be revoked in system settings. Categories not listed here (contacts, SMS, call logs, precise location, installed apps) are outside this app’s scope and are never read. Usage stats record counts, duration and tokens only — never chat content. See the personal information and usage-stat sections of the Terms of Service for details.',
   termsLink: 'Read the Terms of Service',
 };
 

@@ -200,7 +200,7 @@ export const VisionConfigSection: React.FC<{
       </SurfaceCard>
 
       {/*
-        关键：区分「配了 mmproj」和「当前会话能用图」。
+        ⚠️ 关键：区分「配了 mmproj」和「当前会话能用图」。
         visionActive 是**加载时**的判定 —— initMultimodal 成功才算。
         用户绑完 mmproj 若不重新加载模型，这里会明确告诉他需要重载，
         而不是让他以为绑了就能用、然后在聊天页点 + 得到一句
@@ -288,7 +288,7 @@ export const VisionConfigSection: React.FC<{
 
           {/*
             元数据面板。
-            「查看元数据看不了」—— 原来按钮只是
+            ⚠️ 2026-10-19 用户反馈「查看元数据看不了」—— 原来按钮只是
             静默调 fetchAndPersistGGUFMetadata(...).catch(() => {})，
             不 loading、不展示、不报错，用户点了像坏了一样。
             现在：读完就地展开，读不到就明确说为什么。
@@ -382,7 +382,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 14,
     padding: 12,
-    // 原来只有 marginTop，警告框**紧贴**下面的 mmproj 卡片，
+    // ⚠️ 原来只有 marginTop，警告框**紧贴**下面的 mmproj 卡片，
     // 看起来像两张卡片挤在一起。上下都要留白。
     marginTop: 12,
     marginBottom: 14,
@@ -418,7 +418,7 @@ const s = StyleSheet.create({
     color: '#6b7280',
   },
   tipBox: {
-    // 蓝色提示框原来上下留白不一致（只有 marginBottom），
+    // 2026-10-19：蓝色提示框原来上下留白不一致（只有 marginBottom），
     // 和后面的卡片视觉上贴在一起。现在上下各留一段。
     marginTop: 2,
     marginBottom: 14,

@@ -325,7 +325,7 @@ class DiskInferModule(reactContext: ReactApplicationContext) :
       cmd.add("-no-cnv")
     }
 
-    Log.i("DiskInfer", "cmd: ${cmd.joinToString(" ")}")
+    Log.i("DiskInfer", "cmd: ${cmd.firstOrNull()} args=${(cmd.size - 1).coerceAtLeast(0)} (prompt redacted)")
     Log.i("DiskInfer", "engine=${if (wantVision) "vision/mtmd" else "text/completion"}  arena=$arenaMiB MiB  oDirect=$oDirect mlock=$mlock prefetch=$prefetch verbose=$verbose debug=$debug lookahead=$lookahead")
     Log.i("DiskInfer", "arena=$arenaMiB MiB  oDirect=$oDirect mlock=$mlock prefetch=$prefetch verbose=$verbose debug=$debug lookahead=$lookahead")
 

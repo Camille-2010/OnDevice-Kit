@@ -90,6 +90,23 @@ class MainActivity : ReactActivity() {
   }
 
   /**
+   * 维护「界面是否可见」，供 clearFrescoMemoryCaches() 判断。
+   *
+   * ⚠️ 不能只靠 onTrimMemory 的 level 判断：部分 ROM 在前台也会发
+   * TRIM_MEMORY_BACKGROUND(40)，那样会把正在用的位图清掉 → 冷启动偶尔
+   * 整页位图图标/头像变空白。见 MainApplication.appUiVisible 的说明。
+   */
+  override fun onStart() {
+      super.onStart()
+      appUiVisible = true
+  }
+
+  override fun onStop() {
+      appUiVisible = false
+      super.onStop()
+  }
+
+  /**
    * App 退到后台（UI_HIDDEN = 界面已完全不可见）那一刻清掉 Fresco
    * 图片内存缓存，降低后台常驻内存；前台 RUNNING_* 级别（5/10/15）
    * 一律不响应，避免使用中突然清缓存导致图片闪烁重解码。

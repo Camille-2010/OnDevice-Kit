@@ -19,7 +19,7 @@ import {VoicePickerView} from './VoicePickerView';
  * affordances inline. No separate Manage Engines route — it lives in
  * the group headers.
  *
- * gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
+ * 2026-10-23：gorhom 的 Sheet 底层是 RN Modal（独立窗口），原生玻璃
  * 采不到壁纸 → 弹窗内全部显白。改用 AnimatedSheet 的 inPage 模式
  * （页面内覆盖层，capture root 是页面 Screen），面板走 SheetGlass
  * 真玻璃，与「添加助手 / 图像生成」两个弹窗同一套机制。

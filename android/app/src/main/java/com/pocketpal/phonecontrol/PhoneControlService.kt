@@ -114,7 +114,7 @@ class PhoneControlService : AccessibilityService() {
   /**
    * 截全屏并同步等待结果（最多 timeoutMs）。失败返回 null。
    *
-   * 返回的是 ARGB_8888 的**软件位图**：`wrapHardwareBuffer` 拿到的是硬件位图，
+   * ⚠️ 返回的是 ARGB_8888 的**软件位图**：`wrapHardwareBuffer` 拿到的是硬件位图，
    * 直接 `compress` 在部分机型上会抛 "Software rendering doesn't support hardware bitmaps"，
    * 必须 copy 一份到软件位图。
    */

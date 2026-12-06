@@ -192,7 +192,7 @@ export function migrateContextInitParams(
      * 2.3 → 2.4：Android 上把 use_mmap 从 'false' 纠正为 'true'。
      *
      * 旧默认把权重整块 read 进堆内存，导致 4B 级 Q4 模型（约 2.3GB）在
-     * 6~8GB 手机上直接 OOM。「同一个模型别的 App 能跑，我们提示
+     * 6~8GB 手机上直接 OOM。用户反馈「同一个模型别的 App 能跑，我们提示
      * 内存不足 / 加载失败」，根因就在这里。
      *
      * 只在 Android 且值确实是旧默认 'false' 时改；用户手动设过的其他值
@@ -239,7 +239,7 @@ export function createDefaultContextInitParams(): ContextInitParams {
     n_threads: 4,
     cache_type_k: 'f16',
     cache_type_v: 'f16',
-    // 原来这里是 99（全部层）。开满的代价是显存线性上升，
+    // 2026-10-19：原来这里是 99（全部层）。开满的代价是显存线性上升，
     // 低端机容易 GPU OOM / 闪退，而 CPU 侧 mmap 权重内核可换出、更安全。
     // 这里给一个保守的兜底值，真正的值由 ModelStore 按 deviceTier 覆盖
     // （low 0 / mid 8 / high 16 / flagship 24）。
@@ -279,7 +279,7 @@ export function createDefaultContextInitParams(): ContextInitParams {
 /**
  * 按设备档位给出**默认 GPU 层数**。
  *
- * 关键原则：**任何档位都不给满**（不用 99 / 不等于总层数）。
+ * ⚠️ 关键原则：**任何档位都不给满**（不用 99 / 不等于总层数）。
  *
  * 为什么不能开满：
  * 1. llama.cpp 的最后一层（output / 采样相关）放 GPU 上几乎没有加速收益，

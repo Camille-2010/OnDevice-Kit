@@ -1,6 +1,6 @@
 import {Image} from 'react-native';
 import * as RNFS from '@dr.pogodin/react-native-fs';
-// 注意：react-native-image-crop-picker 的 JS 端在模块顶层即
+// ⚠️ 注意：react-native-image-crop-picker 的 JS 端在模块顶层即
 // `getEnforcing('RNCImageCropPicker')`，而该库 0.52.0 的 Android 实现仍是
 // 旧架构 ReactContextBaseJavaModule，在 RN 0.82 新架构下没有被注册为
 // TurboModule。因此**绝不能**在模块顶层 import 它，否则 App 一加载就崩（红屏）。
@@ -11,7 +11,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
  * 头像上传前的硬性压缩：保证产物 ≤ limit 字节（默认 200KB），达不到就返回空串
  * 让调用方放弃上传——**绝不把超限文件传上云**。
  *
- * RN 0.82 已从核心移除 `ImageEditor`（`import {ImageEditor} from 'react-native'`
+ * ⚠️ RN 0.82 已从核心移除 `ImageEditor`（`import {ImageEditor} from 'react-native'`
  * 会直接类型报错、运行时是 undefined），所以重编码改用
  * `react-native-image-crop-picker` 的 `openCropper`（`cropping: false` 时不弹裁剪框，
  * 只按给定尺寸 + 质量重新编码）。
@@ -179,4 +179,37 @@ export async function ensureImageUnderLimit(
     }
   }
   return '';
+}
+
+/**
+ * 头像持久目录（2026-11-25）。
+ *
+ * image-crop-picker 返回的 path 在 Android 上通常是 cache 目录里的临时文件，
+ * 系统清理缓存 / 低端机存储紧张时会被删掉。届时 userStore.avatarUri 还指向
+ * 那个 file://，<Image> 加载失败 → 只剩黄色 fallback 底盘，就是用户看到的
+ * 「头像有时不显示」。这里把选好的头像复制进 Documents 下的固定文件，
+ * 系统不会清理，路径长期有效；上传链路读的也是这个文件，完全兼容。
+ */
+const AVATAR_DIR = `${RNFS.DocumentDirectoryPath}/avatars`;
+const AVATAR_FILE = `${AVATAR_DIR}/local-avatar.jpg`;
+
+export async function persistAvatar(uri: string): Promise<string> {
+  const src = uri.replace('file://', '');
+  if (!src) {
+    return toFileUri(uri);
+  }
+  try {
+    if (!(await RNFS.exists(AVATAR_DIR))) {
+      await RNFS.mkdir(AVATAR_DIR);
+    }
+    // 先删旧文件再复制：copyFile 在目标已存在时部分平台会失败
+    if (await RNFS.exists(AVATAR_FILE)) {
+      await RNFS.unlink(AVATAR_FILE);
+    }
+    await RNFS.copyFile(src, AVATAR_FILE);
+    return toFileUri(AVATAR_FILE);
+  } catch {
+    // 持久化失败不能挡住用户换头像：退回原临时路径，行为与改动前一致
+    return toFileUri(uri);
+  }
 }

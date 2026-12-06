@@ -87,7 +87,7 @@ export const VideoPalScreen = observer(({activePal}: VideoPalScreenProps) => {
                   .initContext(palDefaultModel, projectionModelPath)
                   .catch(error => {
                     // 此前裸调:加载失败(取消/损坏)只在控制台,相机页
-                    // 永远空白无提示(审查遗漏类 P1)
+                    // 永远空白无提示(2026-11-05 审查遗漏类 P1)
                     console.error('Failed to init context:', error);
                     Alert.alert(
                       '模型加载失败',

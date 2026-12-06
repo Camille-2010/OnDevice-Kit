@@ -818,8 +818,19 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
           if (file) {
             // Assign a default name if file.name is null or undefined
             // Not sure if this can ever happen, though.
-            let fileName =
-              file.name || file.uri.split('/').pop() || `file_${uuidv4()}`;
+            // 2026-12-05：文件选择器返回的显示名不可信 —— 去掉路径分隔符、
+            // 控制字符和开头的点（`../x.gguf`、`..` 这类会逃出 models/local）。
+            let fileName = (
+              file.name ||
+              file.uri.split('/').pop() ||
+              `file_${uuidv4()}`
+            )
+              .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+              .replace(/^\.+/, '_')
+              .trim();
+            if (!fileName) {
+              fileName = `file_${uuidv4()}`;
+            }
 
             const permanentDir = `${RNFS.DocumentDirectoryPath}/models/local`;
             let permanentPath = `${permanentDir}/${fileName}`;
@@ -1073,13 +1084,18 @@ export const ModelsScreen: React.FC<{header?: React.ReactNode}> = observer(
           />
         )}
 
+        {/* 2026-12-04：顶栏固定不随滚动消失。此前 header 放在 FlatList 的
+            ListHeaderComponent 里，向下滑会跟着列表一起滚走；用户要求
+            「模型/更多」两页顶栏钉在顶部（首页/我的保持跟随滚走）。
+            把 header 提到滚动容器外，FlatList 用 flex:1 占满剩余高度。 */}
+        {header}
         <FlatList
           testID="flat-list"
+          style={styles.listFlex}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
-              {header}
               {/* 分类一：对话与图像识别（GGUF 主模型 + 多模态） */}
               {flatListModels.length > 0 ? (
                 <CategorySection

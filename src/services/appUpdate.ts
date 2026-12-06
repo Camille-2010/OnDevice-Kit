@@ -6,7 +6,7 @@ import DeviceInfo from 'react-native-device-info';
  * 应用没有自建更新服务器，所以以仓库最新 release 的 tag 作为最新版本号。
  * 只做「比较 + 提示」，不做静默下载安装（安装仍走用户自己去 Release 页下载）。
  *
- * GitHub 未登录的 API 限流是 60 次/小时/IP，够用；失败一律降级成
+ * ⚠️ GitHub 未登录的 API 限流是 60 次/小时/IP，够用；失败一律降级成
  * status: 'error'，由调用方提示「稍后再试」，不抛异常、不阻塞 UI。
  */
 export const APP_REPO = 'Camille-2010/OnDevice-Kit';

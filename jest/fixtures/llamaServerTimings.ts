@@ -5,7 +5,7 @@
  * are as they arrived — a stand-in trimmed to the fields a reader finds
  * interesting would test the parser against a shape no server emits.
  *
- * Captured from llama-server build `b9976-e3546c794` (Linux
+ * Captured from llama-server build `b9976-e3546c794` (2026-07-11, Linux
  * aarch64). Every wire fact here was observed on that one build; cross-build
  * generalisation is unverified.
  *

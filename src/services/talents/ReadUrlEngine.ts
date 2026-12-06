@@ -9,7 +9,7 @@ import {isReadUrlAllowed} from './readUrlAllowlist';
  * Reject non-http(s) schemes and embedded credentials so a malicious page
  * can't steer a later read at an exfiltration target or non-web resource.
  *
- * 审计补强:同时拒绝内网/环回目标(SSRF 防护)——read_url 是
+ * 2026-11-11 审计补强:同时拒绝内网/环回目标(SSRF 防护)——read_url 是
  * 用户手机发起的请求,内网地址(路由器/IoT/局域网服务)与环回端口
  * 不应是模型的抓取目标。只拦明文内网形态;域名解析到内网 IP 的
  * 情形(DNS rebinding)由抓取层处理成本过高,作为已知边界记录。
